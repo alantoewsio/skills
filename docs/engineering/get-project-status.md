@@ -2,7 +2,7 @@
 
 `get-project-status` prints one compact report of where the repo stands: its open branches, open issues, open Ideas, and current release. It only reads. Nothing is created, merged or deleted, even a branch it marks as safe to delete.
 
-Each section with something to act on ends by naming the command that acts on it, so the report doubles as a pick-list for what to do next.
+Each section with something to act on ends with a pointer line: the count, and the skill that acts on it where one does (`/triage`, `/groom-next-idea`). The report doubles as a pick-list for what to do next.
 
 ## When to reach for it
 
@@ -21,10 +21,16 @@ An issue tracker configured by [setup-dev-skills](https://aihero.dev/skills-setu
 | Ideas | Open Ideas per status, and the top-scored `new` one |
 | Release | The latest release or tag, the manifest version if it differs, commits since, and pending changesets |
 
+## Common questions
+
+**Why does a branch I just pushed from another machine not show up?**
+
+The report never fetches, because fetching writes refs and the report only reads. Remote branches are shown as of the last fetch; run `git fetch` first when you want them current.
+
 ## It's working if
 
-- A section you can act on ends with the command to run (`/triage`, `/groom-next-idea`), and a quiet section ends without one.
-- A missing `gh` login blanks the sections that need it, and the git-only parts still print.
+- A section you can act on ends with a pointer line (naming `/triage` or `/groom-next-idea` where they apply), and a quiet section ends without one.
+- When the code host or the tracker can't be reached, only the parts that need it say unavailable; the git-only parts still print.
 
 ## Where it fits
 

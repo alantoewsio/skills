@@ -13,7 +13,7 @@ Size is irrelevant: a one-word fix and a rewrite face the same bar. Reactions an
 
 ## By bucket
 
-- **`engineering/`, `productivity/`, `in-progress/`**: the bar above.
+- **`engineering/`, `productivity/`, `planning/`, `in-progress/`**: the bar above.
 - **`misc/`**: frozen and unmaintained. Every issue is closed. See [`frozen-misc-skills.md`](./.out-of-scope/frozen-misc-skills.md).
 - **New skills**: proposals and contributions are closed. If the behaviour composes from existing skills, it does not get a new one. See [`new-skills.md`](./.out-of-scope/new-skills.md).
 

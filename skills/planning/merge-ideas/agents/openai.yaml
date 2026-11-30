@@ -1,0 +1,5 @@
+interface:
+  display_name: "Merge Ideas"
+  short_description: "Fold several Ideas into one"
+policy:
+  allow_implicit_invocation: false

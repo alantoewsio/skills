@@ -21,6 +21,12 @@ Reachable only when you type them (Claude Code: `disable-model-invocation: true`
 - **[grill-with-docs-visual](./grill-with-docs-visual/SKILL.md)**: `grill-with-docs`, plus a live Layer Stack overlay of the change, re-rendered after every round.
 - **[to-spec-visual](./to-spec-visual/SKILL.md)**: `to-spec`, plus a Layer Stack overlay of what the spec adds, modifies, and removes, shown before it is published.
 - **[to-tickets-visual](./to-tickets-visual/SKILL.md)**: `to-tickets`, plus an Issue board linking each draft Issue to the Layer Stack blocks it touches.
+- **[to-spec-idea](./to-spec-idea/SKILL.md)**: `to-spec` for a groomed Idea: writes the spec and links it to the Idea.
+- **[to-tickets-idea](./to-tickets-idea/SKILL.md)**: `to-tickets` for a groomed Idea: publishes the tickets and links them to the Idea.
+- **[implement-idea](./implement-idea/SKILL.md)**: `implement` for an Idea: marks it development while building, and done when its linked work is built.
+- **[implement-spec-idea](./implement-spec-idea/SKILL.md)**: `implement-spec` for an Idea: marks it development while building, and done when the spec is built.
+- **[to-spec-idea-visual](./to-spec-idea-visual/SKILL.md)**: `to-spec-idea`, plus the `to-spec-visual` change overlay.
+- **[to-tickets-idea-visual](./to-tickets-idea-visual/SKILL.md)**: `to-tickets-idea`, plus the `to-tickets-visual` Issue board.
 
 ## Model-invoked
 

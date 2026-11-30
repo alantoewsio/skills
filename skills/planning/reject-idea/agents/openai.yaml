@@ -1,0 +1,5 @@
+interface:
+  display_name: "Reject Idea"
+  short_description: "Set Ideas to rejected"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Edit Idea"
+  short_description: "Change, vote on, or restore an Idea"
+policy:
+  allow_implicit_invocation: false

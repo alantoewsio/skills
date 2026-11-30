@@ -1,0 +1,5 @@
+interface:
+  display_name: "Groom Next Idea (Visual)"
+  short_description: "Groom the top Idea, plus a change overlay"
+policy:
+  allow_implicit_invocation: false

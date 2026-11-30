@@ -1,0 +1,5 @@
+interface:
+  display_name: "Groom Idea (Visual)"
+  short_description: "Groom an Idea, plus a live change overlay"
+policy:
+  allow_implicit_invocation: false

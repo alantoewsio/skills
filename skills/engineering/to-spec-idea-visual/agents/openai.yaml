@@ -1,0 +1,5 @@
+interface:
+  display_name: "To Spec (Idea, Visual)"
+  short_description: "Spec an Idea, plus a change overlay"
+policy:
+  allow_implicit_invocation: false

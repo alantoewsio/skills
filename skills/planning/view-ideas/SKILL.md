@@ -1,0 +1,17 @@
+---
+name: view-ideas
+description: "List the new Ideas in the Idea Backlog by Score, or show the full record of the Ideas you name."
+disable-model-invocation: true
+---
+
+# View Ideas
+
+Use the **Idea operations** section of the issue tracker doc for every read. If the tracker doc has no such section, tell the user to re-run `/setup-dev-skills`, and stop.
+
+## No ids given
+
+List every `new` **Idea** as a table of id, name, Score and date added. Highest Score first; on a tie, the oldest first.
+
+## One or more ids given
+
+For each Idea, show its full record: id, name, status, Score, date added, linked spec or tickets, and the whole description. An Idea that was merged away says so, and names the survivor.

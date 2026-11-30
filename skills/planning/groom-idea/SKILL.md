@@ -1,0 +1,30 @@
+---
+name: groom-idea
+description: "Groom an Idea from the Idea Backlog: the grill-with-docs interview, seeded with the Idea's name and description."
+disable-model-invocation: true
+---
+
+# Groom Idea
+
+Groom one **Idea**, named by id, into a shared understanding ready for a spec, tickets or a build.
+
+Use the **Idea operations** section of the issue tracker doc for every read. If the tracker doc has no such section, tell the user to re-run `/setup-dev-skills`, and stop.
+
+1. Read the Idea, and go by its status:
+
+   | Status | Do |
+   |---|---|
+   | `new`, `planning` | Carry on |
+   | `rejected` | Ask whether to groom it anyway. On a yes, call the Skill tool with "set-idea-status" to set it back to `new`, then carry on; on a no, stop |
+   | `development`, `done` | Report the status, and stop |
+
+2. Call the Skill tool with "set-idea-status" to move the Idea to `planning`.
+3. Call the Skill tool twice, for "grilling" and "domain-modeling". The plan to grill is the Idea: open by stating its id, name and description.
+4. Once the user confirms the shared understanding, end with the next commands, the Idea's id filled in, then ask "Which next?" alone on the last line:
+
+   ```
+   Next for <id> <name>:
+   1. /to-spec-idea <id>: write the spec
+   2. /to-tickets-idea <id>: break it into tickets
+   3. /implement-idea <id>: build it here, now
+   ```

@@ -1,0 +1,5 @@
+interface:
+  display_name: "View Ideas"
+  short_description: "List new Ideas by Score"
+policy:
+  allow_implicit_invocation: false

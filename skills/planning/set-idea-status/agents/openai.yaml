@@ -1,0 +1,3 @@
+interface:
+  display_name: "Set Idea Status"
+  short_description: "Write an Idea's status or links"

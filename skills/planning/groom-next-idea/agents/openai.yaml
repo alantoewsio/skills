@@ -1,0 +1,5 @@
+interface:
+  display_name: "Groom Next Idea"
+  short_description: "Groom the top-scored new Idea"
+policy:
+  allow_implicit_invocation: false

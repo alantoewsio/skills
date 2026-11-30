@@ -44,7 +44,7 @@ Updates itself by default.
 
 ```bash
 codex plugin marketplace add mattpocock/skills
-codex plugin add dev-skills@mattpocock
+codex plugin add dev-skills@dev-skills
 ```
 
 Updates itself at startup.
@@ -56,7 +56,7 @@ Updates itself at startup.
 
 ```bash
 copilot plugin marketplace add mattpocock/skills
-copilot plugin install dev-skills@mattpocock
+copilot plugin install dev-skills@dev-skills
 ```
 
 Then, once, add to `~/.copilot/settings.json`:
@@ -64,7 +64,7 @@ Then, once, add to `~/.copilot/settings.json`:
 ```json
 {
   "extraKnownMarketplaces": {
-    "mattpocock": { "source": { "source": "github", "repo": "mattpocock/skills" }, "autoUpdate": true }
+    "dev-skills": { "source": { "source": "github", "repo": "mattpocock/skills" }, "autoUpdate": true }
   }
 }
 ```

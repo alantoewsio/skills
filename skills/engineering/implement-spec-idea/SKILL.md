@@ -10,4 +10,4 @@ disable-model-invocation: true
    - **Neither resolves**: ask once which Idea this is. If none, follow `../implement-spec/SKILL.md` alone and stop here.
 2. Call the Skill tool with "set-idea-status" to move the Idea to `development`.
 3. Read `../implement-spec/SKILL.md` (the `implement-spec` skill beside this one) and follow it exactly, on that spec.
-4. Once it finishes, call the Skill tool with "set-idea-status" to move the Idea to `done`.
+4. Once it finishes with the spec built, call the Skill tool with "set-idea-status" to move the Idea to `done`.

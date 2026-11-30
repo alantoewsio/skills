@@ -2,7 +2,7 @@
 
 `set-idea-status` writes one change to one Idea: a new **Idea status**, new links to a spec or tickets, or both. Every Idea skill that moves a status or records a link goes through it, so the rules for which moves are allowed live in one place.
 
-It refuses any move outside those rules: it reports the Idea's current status and writes nothing. An Idea that was merged away takes no writes at all; it names the survivor instead.
+It refuses any move outside those rules: it reports the Idea's current status and writes nothing. An Idea that was merged away takes no writes at all; it says so instead, naming the survivor where the tracker kept a "Merged into" note.
 
 ## When to reach for it
 

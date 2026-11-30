@@ -1,6 +1,6 @@
 ## What it does
 
-`implement-idea` runs [implement](https://aihero.dev/skills-implement) exactly as written on an Idea's work, and keeps the Idea's status true while it does: `development` when the build starts, `done` once everything the Idea links has been built. If the run built only part of it, the Idea stays in `development` and the skill names the linked work still to build.
+`implement-idea` runs [implement](https://aihero.dev/skills-implement) exactly as written on an Idea's work, and keeps the Idea's status true while it does: `development` when the build starts, `done` once everything the Idea links has been built. Built across several runs (one ticket at a time), the Idea moves to `done` on the run that leaves nothing it links unbuilt; until then it stays in `development`, and each run names the linked work still to build.
 
 It finds the work from whatever you hand it, so you don't have to remember which Idea a ticket came from.
 

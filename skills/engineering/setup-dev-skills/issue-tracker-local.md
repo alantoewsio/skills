@@ -48,7 +48,7 @@ Used by the Idea skills (`/add-idea`, `/view-ideas`, `/groom-idea` and the rest,
   ```
 
   `Status:` is one of `new`, `planning`, `development`, `done`, `rejected`. `Linked:` lists the spec or tickets grooming produced, as paths (`.scratch/<feature-slug>/spec.md`, or the ticket files).
-- **Create**: the next id is one more than the number in `.scratch/ideas/LAST_ID` (create it holding `0` if missing), padded to two digits; write the file, then write the new number back to `LAST_ID`, so a merged-away id is never reused.
+- **Create**: the next id is one more than the number in `.scratch/ideas/LAST_ID` (create it holding `0` if missing), padded to at least two digits; write the file, then write the new number back to `LAST_ID`, so a merged-away id is never reused.
 - **Read**: read the file whose name starts with the id.
 - **List by status**: scan `.scratch/ideas/*.md` for files with the matching `Status:` line.
 - **Edit name, description, score or links**: rewrite the heading or the lines in place. Renaming leaves the filename alone.

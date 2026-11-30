@@ -14,4 +14,4 @@ List every `new` **Idea** as a table of id, name, Score and date added. Highest 
 
 ## One or more ids given
 
-For each Idea, show its full record: id, name, status, Score, date added, linked spec or tickets, and the whole description. An Idea that was merged away says so, and names the survivor.
+For each Idea, show its full record: id, name, status, Score, date added, linked spec or tickets, and the whole description. An Idea that was merged away says so, naming the survivor where the tracker kept a "Merged into" note; an id with no Idea behind it says that.

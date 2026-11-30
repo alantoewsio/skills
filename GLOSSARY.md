@@ -74,7 +74,7 @@ A user-invoked skill named `<root>-visual` that follows its root skill exactly w
 - An **Issue tracker** holds many **Issues**
 - An **Issue** carries one **Triage role** at a time
 - An **Idea** is an **Issue**; it carries one **Idea status** and no **Triage role**
-- An **Idea** links to the spec, or to the tickets, that grooming it produced
+- An **Idea** links to the spec, or to the **Issues**, that grooming it produced
 - A **Decision ticket** is an **Issue** (a child of a `wayfinder:map`)
 
 ## Flagged ambiguities

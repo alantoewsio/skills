@@ -13,4 +13,4 @@ Where a root already has a **Visual variant**, the Idea flow gets one too (`groo
 ## Consequences
 
 - Running a plain root (`/implement`) on work linked to an Idea leaves the Idea's status alone. That is accepted.
-- The groom skills and every `-idea` variant end with the next commands written out with the ids filled in, plus one closing question. They never name a harness's question tool (see `.out-of-scope/native-question-tool.md`).
+- The groom skills, `to-spec-idea` and `to-tickets-idea` end with the next commands written out with the ids filled in, plus one closing question. They never name a harness's question tool (see `.out-of-scope/native-question-tool.md`).

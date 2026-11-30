@@ -38,6 +38,7 @@
     "./skills/engineering/code-review",
     "./skills/engineering/pr",
     "./skills/engineering/retro",
+    "./skills/engineering/get-project-status",
     "./skills/engineering/wizard",
     "./skills/engineering/map-architecture",
     "./skills/engineering/architecture-visuals",

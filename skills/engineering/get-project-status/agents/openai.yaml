@@ -1,0 +1,5 @@
+interface:
+  display_name: "Get Project Status"
+  short_description: "Report branches, issues, Ideas and release"
+policy:
+  allow_implicit_invocation: false

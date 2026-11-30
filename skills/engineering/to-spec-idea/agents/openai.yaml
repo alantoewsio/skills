@@ -1,0 +1,5 @@
+interface:
+  display_name: "To Spec (Idea)"
+  short_description: "Write a spec and link it to an Idea"
+policy:
+  allow_implicit_invocation: false

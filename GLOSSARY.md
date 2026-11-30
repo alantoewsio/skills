@@ -15,6 +15,21 @@ _Avoid_: ticket (use only when quoting external systems that call them tickets, 
 **Decision ticket**:
 A `wayfinder` unit: a child **Issue** of a `wayfinder:map` holding a *question* whose resolution is a decision, not a slice of a build to execute. The **decision** qualifier is what keeps it distinct from an implementation ticket; `wayfinder` introduces the term, then uses "ticket".
 
+**Idea**:
+An **Issue** marked as an idea: a possible piece of work captured before anyone is ready to groom it. It carries a name, a description, a date added, an **Idea status**, and a score.
+_Avoid_: feature request, suggestion
+
+**Idea Backlog**:
+Every **Idea** in the **Issue tracker**, taken together. Always written as both words; it is a view over the Issue tracker, not a separate tool.
+_Avoid_: backlog (on its own)
+
+**Idea status**:
+Where an **Idea** sits in its life: `new`, `planning`, `development`, `done`, or `rejected`. Separate from any **Triage role**.
+
+**Score**:
+A non-negative whole number ranking an **Idea** against the others. A vote raises or lowers it by one.
+_Avoid_: votes (as a separate count), priority
+
 **Triage role**:
 A canonical state-machine label applied to an **Issue** during triage (e.g. `needs-triage`, `ready-for-afk`). Each role maps to a real label string in the **Issue tracker** via `docs/agents/triage-labels.md`.
 
@@ -58,9 +73,12 @@ A user-invoked skill named `<root>-visual` that follows its root skill exactly w
 - A **Visual variant** follows exactly one root skill and leaves it untouched
 - An **Issue tracker** holds many **Issues**
 - An **Issue** carries one **Triage role** at a time
+- An **Idea** is an **Issue**; it carries one **Idea status** and no **Triage role**
+- An **Idea** links to the spec, or to the **Issues**, that grooming it produced
 - A **Decision ticket** is an **Issue** (a child of a `wayfinder:map`)
 
 ## Flagged ambiguities
 
 - "backlog" was previously used to mean both the *tool* hosting issues and the *body of work* inside it. Resolved: the tool is the **Issue tracker**; "backlog" is no longer used as a domain term.
 - "backlog backend" / "backlog manager". Resolved: collapsed into **Issue tracker**.
+- "backlog" for the store of ungroomed ideas. Resolved: it is the **Idea Backlog**, always both words, and it lives inside the **Issue tracker**.

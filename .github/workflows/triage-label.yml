@@ -11,6 +11,8 @@ permissions: {}
 
 jobs:
   label:
+    # Ideas carry an Idea status instead of triage roles (ADR 0004).
+    if: ${{ !contains(github.event.issue.labels.*.name, 'idea') }}
     runs-on: ubuntu-latest
     permissions:
       issues: write

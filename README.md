@@ -67,9 +67,10 @@ In VS Code, run **Chat: Install Plugin From Source** and enter `https://github.c
 ```bash
 gemini skills install https://github.com/alantoewsio/skills.git --path skills/engineering
 gemini skills install https://github.com/alantoewsio/skills.git --path skills/productivity
+gemini skills install https://github.com/alantoewsio/skills.git --path skills/planning
 ```
 
-Re-run both commands to update.
+Re-run all three commands to update.
 
 </details>
 
@@ -221,6 +222,12 @@ Daily code work.
 - **[grill-with-docs-visual](./skills/engineering/grill-with-docs-visual/SKILL.md)**: `grill-with-docs`, plus a live Layer Stack overlay of the change, re-rendered after every round.
 - **[to-spec-visual](./skills/engineering/to-spec-visual/SKILL.md)**: `to-spec`, plus a Layer Stack overlay of what the spec adds, modifies, and removes, shown before it is published.
 - **[to-tickets-visual](./skills/engineering/to-tickets-visual/SKILL.md)**: `to-tickets`, plus an Issue board linking each draft Issue to the Layer Stack blocks it touches, so you can judge how vertical the plan is.
+- **[to-spec-idea](./skills/engineering/to-spec-idea/SKILL.md)**: `to-spec` for a groomed Idea: writes the spec and links it to the Idea.
+- **[to-tickets-idea](./skills/engineering/to-tickets-idea/SKILL.md)**: `to-tickets` for a groomed Idea: publishes the tickets and links them to the Idea.
+- **[implement-idea](./skills/engineering/implement-idea/SKILL.md)**: `implement` for an Idea: marks it development while building, and done when its linked work is built.
+- **[implement-spec-idea](./skills/engineering/implement-spec-idea/SKILL.md)**: `implement-spec` for an Idea: marks it development while building, and done when the spec is built.
+- **[to-spec-idea-visual](./skills/engineering/to-spec-idea-visual/SKILL.md)**: `to-spec-idea`, plus the `to-spec-visual` change overlay.
+- **[to-tickets-idea-visual](./skills/engineering/to-tickets-idea-visual/SKILL.md)**: `to-tickets-idea`, plus the `to-tickets-visual` Issue board.
 
 **Model-invoked**
 
@@ -234,6 +241,26 @@ Daily code work.
 - **[pr](./skills/engineering/pr/SKILL.md)**: The shape a pull request body should take: a summary as the smallest visual that makes the change clear, before/after evidence that it works, and a merge-danger call (one-way or two-way door, plus blast radius).
 - **[wizard](./skills/engineering/wizard/SKILL.md)**: Generate an interactive bash wizard that walks a human through steps only they can perform: provisioning infrastructure, setting up credentials or CI secrets, walking an unfamiliar third-party dashboard, or running a one-off migration or cutover.
 - **[architecture-visuals](./skills/engineering/architecture-visuals/SKILL.md)**: Render Architecture Diagrams (Layer Stack, change overlay, Issue board) from the repo's Architecture Model as one self-contained HTML page, shown inline where the harness can, or as a link.
+
+### Planning
+
+The Idea Backlog: ideas you aren't ready to groom yet, kept as Issues in your tracker.
+
+**User-invoked**
+
+- **[add-idea](./skills/planning/add-idea/SKILL.md)**: Capture an idea in the Idea Backlog for later, without grooming it.
+- **[view-ideas](./skills/planning/view-ideas/SKILL.md)**: List the new Ideas by Score, or show the full record of the Ideas you name.
+- **[edit-idea](./skills/planning/edit-idea/SKILL.md)**: Change an Idea's name, description or Score, vote on it, or set a rejected Idea back to new.
+- **[reject-idea](./skills/planning/reject-idea/SKILL.md)**: Set one or more Ideas to rejected, leaving their contents as they are.
+- **[merge-ideas](./skills/planning/merge-ideas/SKILL.md)**: Merge two or more new Ideas into the first one listed, combining their descriptions and Scores.
+- **[groom-idea](./skills/planning/groom-idea/SKILL.md)**: Groom an Idea: the `grill-with-docs` interview, seeded with the Idea's name and description, ending with the next commands filled in.
+- **[groom-next-idea](./skills/planning/groom-next-idea/SKILL.md)**: `groom-idea` on the top-scored new Idea.
+- **[groom-idea-visual](./skills/planning/groom-idea-visual/SKILL.md)**: `groom-idea`, plus a live Layer Stack overlay of the change, re-rendered after every round.
+- **[groom-next-idea-visual](./skills/planning/groom-next-idea-visual/SKILL.md)**: `groom-next-idea`, plus the same live overlay.
+
+**Model-invoked**
+
+- **[set-idea-status](./skills/planning/set-idea-status/SKILL.md)**: Write an Idea's status or its linked spec and tickets. Every Idea skill and `-idea` variant writes status and links through it.
 
 ### Productivity
 

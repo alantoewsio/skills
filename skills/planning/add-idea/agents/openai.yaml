@@ -1,0 +1,5 @@
+interface:
+  display_name: "Add Idea"
+  short_description: "Capture an idea for later"
+policy:
+  allow_implicit_invocation: false

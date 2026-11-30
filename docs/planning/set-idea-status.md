@@ -1,0 +1,30 @@
+## What it does
+
+`set-idea-status` writes one change to one Idea: a new **Idea status**, new links to a spec or tickets, or both. Every Idea skill that moves a status or records a link goes through it, so the rules for which moves are allowed live in one place.
+
+It refuses any move outside those rules: it reports the Idea's current status and writes nothing. An Idea that was merged away takes no writes at all; it says so instead, naming the survivor where the tracker kept a "Merged into" note.
+
+## When to reach for it
+
+Type `/set-idea-status`, or the [agent](https://www.aihero.dev/ai-coding-dictionary/agent) reaches for it automatically when a task fits. In practice you rarely call it yourself: the other Idea skills call it at the right moments.
+
+| To | Allowed from | Normally moved by |
+| --- | --- | --- |
+| `planning` | `new`, `planning` | [groom-idea](https://aihero.dev/skills-groom-idea) |
+| `development` | `new`, `planning`, `development` | [implement-idea](https://aihero.dev/skills-implement-idea), [implement-spec-idea](https://aihero.dev/skills-implement-spec-idea) |
+| `done` | `development` | [implement-idea](https://aihero.dev/skills-implement-idea), [implement-spec-idea](https://aihero.dev/skills-implement-spec-idea) |
+| `rejected` | `new`, `planning` | [reject-idea](https://aihero.dev/skills-reject-idea) |
+| `new` | `rejected` | [edit-idea](https://aihero.dev/skills-edit-idea), or [groom-idea](https://aihero.dev/skills-groom-idea) once you say yes |
+
+## Prerequisites
+
+An issue tracker configured by [setup-dev-skills](https://aihero.dev/skills-setup-dev-skills), whose tracker doc has an `## Idea operations` section. A setup made before the Idea skills existed lacks it: re-run `/setup-dev-skills` to add it. On GitHub and GitLab it also opens or closes the Issue to match: `done` closes it as completed, `rejected` as not planned.
+
+## It's working if
+
+- Each change reports one line, such as `#42 Offline mode: planning → development`.
+- Links accumulate on the Idea: a new link is added beside the old ones, never in place of them.
+
+## Where it fits
+
+The shared primitive under the whole Idea chain, called by the groom skills and every `-idea` variant. The `-idea` variants of [to-spec](https://aihero.dev/skills-to-spec), [to-tickets](https://aihero.dev/skills-to-tickets), [implement](https://aihero.dev/skills-implement) and [implement-spec](https://aihero.dev/skills-implement-spec) exist so that this call happens without those roots changing. [ask-matt](https://aihero.dev/skills-ask-matt) routes the rest.

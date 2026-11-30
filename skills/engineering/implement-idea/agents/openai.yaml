@@ -1,0 +1,5 @@
+interface:
+  display_name: "Implement (Idea)"
+  short_description: "Build an Idea's work, tracking its status"
+policy:
+  allow_implicit_invocation: false

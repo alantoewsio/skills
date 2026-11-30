@@ -53,6 +53,10 @@ A starting situation that generates work, then merges onto the main flow.
 
   When the map clears, **it hands off, it doesn't build**: merge onto the main flow at **`/to-spec`**, which collapses the map's linked decisions into a buildable plan, then `/to-tickets` and `/implement` as usual. Looping the map straight into `/implement` skips that collapse and throws the linked detail away, so go straight to `/implement` only when the effort turned out genuinely small.
 
+- **An idea you're not ready to groom** → the **Idea Backlog**. **`/add-idea`** captures it as an **Idea** in the issue tracker with a **Score**, without an interview. While it waits, **`/view-ideas`** lists the `new` Ideas by Score, **`/edit-idea`** renames, rewrites or votes on one, **`/merge-ideas`** folds duplicates into one, and **`/reject-idea`** sets one aside.
+
+  When you're ready, **`/groom-idea <id>`** (or **`/groom-next-idea`** for the top-scored one) merges onto the main flow at step 1: it runs the same interview as `/grill-with-docs`, seeded with the Idea. From there, take the **`-idea`** form of each step: **`/to-spec-idea`**, **`/to-tickets-idea`**, **`/implement-idea`** or **`/implement-spec-idea`**. Each runs its plain skill untouched and keeps the Idea's status (`planning` → `development` → `done`) and its linked spec or tickets up to date. Grooming and each `-idea` step end by offering the next command with the id filled in. The plain skills work on an Idea's spec too; they just leave its status alone.
+
 ## Codebase health
 
 Not feature work, just upkeep.
@@ -68,6 +72,8 @@ Three steps of the main flow come in a **visual variant**: the same skill, untou
 | `/grill-with-docs` | **`/grill-with-docs-visual`** | A change overlay of the Layer Stack (added, modified, removed, untouched), re-rendered after every round |
 | `/to-spec` | **`/to-spec-visual`** | The same overlay for the spec's change, shown before the spec is published |
 | `/to-tickets` | **`/to-tickets-visual`** | An Issue board in dependency waves, with coloured lines from each draft Issue to the blocks it touches: a slice that stays in one band is a horizontal slice |
+
+The Idea Backlog flow has the same three: **`/groom-idea-visual`** (and **`/groom-next-idea-visual`**), **`/to-spec-idea-visual`**, and **`/to-tickets-idea-visual`**.
 
 They all draw on the repo's committed **Architecture Model**, so run **`/map-architecture`** once first (and again when the architecture moves on). It also renders the repo's full set of diagrams on its own: Layer Stack, Context, Component, Service Topology, and Sequence. Without a model the variants still run their skill and skip only the picture. **`/architecture-visuals`** is the model-invoked renderer underneath all four.
 

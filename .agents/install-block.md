@@ -26,7 +26,7 @@ Nobody has run Auggie, Droid, Qwen or Goose against this repo, so they stay on s
 <canonical-block name="claude-code">
 
 ```bash
-claude plugin install mattpocock-skills@claude-plugins-official
+claude plugin install dev-skills@claude-plugins-official
 ```
 
 Updates itself by default.
@@ -39,7 +39,7 @@ Updates itself by default.
 
 ```bash
 codex plugin marketplace add mattpocock/skills
-codex plugin add mattpocock-skills@mattpocock
+codex plugin add dev-skills@mattpocock
 ```
 
 Updates itself at startup.
@@ -54,7 +54,7 @@ Use the marketplace, not `copilot plugin install mattpocock/skills`. Copilot has
 
 ```bash
 copilot plugin marketplace add mattpocock/skills
-copilot plugin install mattpocock-skills@mattpocock
+copilot plugin install dev-skills@mattpocock
 ```
 
 Then, once, add to `~/.copilot/settings.json`:
@@ -96,7 +96,7 @@ Re-run both commands to update.
 npx skills@latest add mattpocock/skills -a <agent>  # cursor, opencode, devin, windsurf, amp, pi; omit -a to choose
 ```
 
-When the installer asks which skills to take, include `setup-matt-pocock-skills`. To update, run `npx skills@latest update`, and re-run `add` to pick up new skills.
+When the installer asks which skills to take, include `setup-dev-skills`. To update, run `npx skills@latest update`, and re-run `add` to pick up new skills.
 
 </canonical-block>
 

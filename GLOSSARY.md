@@ -18,8 +18,44 @@ A `wayfinder` unit: a child **Issue** of a `wayfinder:map` holding a *question* 
 **Triage role**:
 A canonical state-machine label applied to an **Issue** during triage (e.g. `needs-triage`, `ready-for-afk`). Each role maps to a real label string in the **Issue tracker** via `docs/agents/triage-labels.md`.
 
+### Architecture visuals
+
+**Architecture Model**:
+The committed, structured description of a repo's architecture (layers, components with stable identities, and the edges between them) from which every **Architecture Diagram** is rendered.
+_Avoid_: architecture map, architecture snapshot
+
+**Architecture Diagram**:
+A picture rendered from the **Architecture Model**. One of: **Layer Stack**, **Context Diagram**, **Component Diagram**, **Service Topology**, **Sequence Diagram**.
+
+**Layer Stack**:
+An **Architecture Diagram** of horizontal layer bands, each holding its components, with downward dependency arrows and external systems in a side column. The base that every overlay is drawn on.
+_Avoid_: layered diagram (ambiguous), layer cake
+
+**Context Diagram**:
+An **Architecture Diagram** showing the whole system as one box among its users and external systems.
+
+**Component Diagram**:
+An **Architecture Diagram** of modules, each listing its responsibilities, and the dependencies between them.
+
+**Service Topology**:
+An **Architecture Diagram** of separately deployed services, their data stores, gateways, and message buses.
+_Avoid_: microservices diagram
+
+**Sequence Diagram**:
+An **Architecture Diagram** of one key flow: lifelines named after **Layer Stack** components, with time running down the page.
+_Avoid_: layered diagram (it is not one)
+
+**Dependency wave**:
+A set of **Issues** whose blockers all sit in earlier waves; wave 1 has no blockers. The columns of the board in a `to-tickets` visual.
+_Avoid_: swimlane, status column
+
+**Visual variant**:
+A user-invoked skill named `<root>-visual` that follows its root skill exactly while `architecture-visuals` supplements it with **Architecture Diagrams** at the root's own checkpoints.
+
 ## Relationships
 
+- An **Architecture Model** renders to many **Architecture Diagrams**; the **Layer Stack** is always one of them
+- A **Visual variant** follows exactly one root skill and leaves it untouched
 - An **Issue tracker** holds many **Issues**
 - An **Issue** carries one **Triage role** at a time
 - A **Decision ticket** is an **Issue** (a child of a `wayfinder:map`)

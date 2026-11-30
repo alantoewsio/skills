@@ -1,0 +1,3 @@
+interface:
+  display_name: "Architecture Visuals"
+  short_description: "Render Architecture Diagrams as HTML"

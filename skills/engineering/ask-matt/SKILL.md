@@ -59,6 +59,18 @@ Not feature work, just upkeep.
 
 - **`/improve-codebase-architecture`** runs whenever you have a spare moment to keep the codebase good for agents to operate in. It surfaces **deepening opportunities**; picking one _generates an idea_ you can take into the main flow at `/grill-with-docs`. It's the survey that finds the candidates; **`/codebase-design`** (below) is the bench you design the chosen one on.
 
+## Visual variants
+
+Three steps of the main flow come in a **visual variant**: the same skill, untouched, plus a self-contained HTML page of **Architecture Diagrams**, shown inline where your harness can display files or as a link where it can't. Reach for the variant whenever seeing the change on the architecture would help you judge it; the plain skill is still the default.
+
+| Instead of | Use | What you also get |
+|---|---|---|
+| `/grill-with-docs` | **`/grill-with-docs-visual`** | A change overlay of the Layer Stack (added, modified, removed, untouched), re-rendered after every round |
+| `/to-spec` | **`/to-spec-visual`** | The same overlay for the spec's change, shown before the spec is published |
+| `/to-tickets` | **`/to-tickets-visual`** | An Issue board in dependency waves, with coloured lines from each draft Issue to the blocks it touches: a slice that stays in one band is a horizontal slice |
+
+They all draw on the repo's committed **Architecture Model**, so run **`/map-architecture`** once first (and again when the architecture moves on). It also renders the repo's full set of diagrams on its own: Layer Stack, Context, Component, Service Topology, and Sequence. Without a model the variants still run their skill and skip only the picture. **`/architecture-visuals`** is the model-invoked renderer underneath all four.
+
 ## Vocabulary underneath
 
 Two model-invoked references that run *beneath* the other skills, each the single source of truth for its vocabulary. Reach for them directly when the **words**, not the process, are the problem; or let the skills above pull them in.

@@ -1,0 +1,5 @@
+interface:
+  display_name: "To Spec (Visual)"
+  short_description: "Write a spec, plus a change overlay"
+policy:
+  allow_implicit_invocation: false

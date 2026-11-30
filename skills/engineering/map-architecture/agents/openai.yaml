@@ -1,0 +1,5 @@
+interface:
+  display_name: "Map Architecture"
+  short_description: "Map a repo into an Architecture Model"
+policy:
+  allow_implicit_invocation: false

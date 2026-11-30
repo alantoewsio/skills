@@ -1,0 +1,5 @@
+interface:
+  display_name: "Grill with Docs (Visual)"
+  short_description: "Grill with docs, plus a live change overlay"
+policy:
+  allow_implicit_invocation: false

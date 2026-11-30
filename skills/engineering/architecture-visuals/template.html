@@ -1,0 +1,995 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture</title>
+<!--
+  architecture-visuals template. Self-contained: no network, no build step.
+  To use it, replace ONLY the JSON inside <script id="architecture-data">.
+  Everything else is the renderer; leave it as it is.
+-->
+<style>
+  :root {
+    --bg: #fafaf9; --panel: #ffffff; --fg: #1c1917; --muted: #78716c; --border: #d6d3d1;
+    --added: #16a34a; --modified: #d97706; --removed: #dc2626; --untouched: #a8a29e;
+    --edge: #57534e; --warn-bg: #fef3c7; --warn-fg: #78350f; --err-bg: #fee2e2; --err-fg: #7f1d1d;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1c1917; --panel: #292524; --fg: #f5f5f4; --muted: #a8a29e; --border: #44403c;
+      --added: #4ade80; --modified: #fbbf24; --removed: #f87171; --untouched: #78716c;
+      --edge: #d6d3d1; --warn-bg: #451a03; --warn-fg: #fde68a; --err-bg: #450a0a; --err-fg: #fecaca;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 28px 24px 64px; }
+  header h1 { margin: 0; font-size: 22px; font-weight: 650; }
+  header .sub { color: var(--muted); margin-top: 4px; }
+  header .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .banner { border-radius: 8px; padding: 10px 14px; margin: 14px 0; font-size: 13px; }
+  .banner.warn { background: var(--warn-bg); color: var(--warn-fg); }
+  .banner.err { background: var(--err-bg); color: var(--err-fg); }
+  .banner ul { margin: 6px 0 0; padding-left: 18px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 20px 0 12px; border-bottom: 1px solid var(--border); }
+  .tabs button { font: inherit; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); padding: 8px 10px; cursor: pointer; }
+  .tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--fg); font-weight: 600; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px; margin-top: 16px; }
+  .panel h2 { margin: 0 0 10px; font-size: 15px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 16px; font-size: 12px; color: var(--muted); margin: 14px 0 0; align-items: center; }
+  .legend .sw { display: inline-block; width: 14px; height: 14px; border-radius: 3px; border: 2px solid; vertical-align: -3px; margin-right: 6px; }
+  .legend svg { vertical-align: middle; margin-right: 6px; }
+  svg.diagram { width: 100%; height: auto; display: block; overflow: visible; }
+  svg text { fill: var(--fg); font-family: inherit; }
+  svg .muted { fill: var(--muted); }
+  .band-rect { stroke-width: 1.2; }
+  .box rect.body, .box path.body { fill: var(--panel); stroke: var(--edge); stroke-width: 1.2; }
+  .box text { font-size: 12.5px; }
+  .edge { fill: none; stroke: var(--edge); stroke-width: 1.3; opacity: 0.75; }
+  .edge.event { stroke-dasharray: 6 4; }
+  .edge.data { stroke-dasharray: 2 3; }
+  .delta .box.st-untouched, .delta .edge.st-untouched { opacity: 0.45; }
+  .delta .box.st-added rect.body, .delta .box.st-added path.body { stroke: var(--added); stroke-width: 2.4; }
+  .delta .box.st-modified rect.body { stroke: var(--modified); stroke-width: 2.4; }
+  .delta .box.st-removed rect.body { stroke: var(--removed); stroke-width: 2; stroke-dasharray: 5 4; }
+  .delta .band.st-added .band-rect { stroke: var(--added) !important; stroke-width: 2.4; }
+  .delta .band.st-removed .band-rect { stroke: var(--removed) !important; stroke-width: 2; stroke-dasharray: 6 4; }
+  .delta .edge.st-added { stroke: var(--added); opacity: 1; stroke-width: 2; }
+  .delta .edge.st-modified { stroke: var(--modified); opacity: 1; stroke-width: 2; }
+  .delta .band.st-modified .band-rect { stroke: var(--modified) !important; stroke-width: 2.4; }
+  .delta .edge.st-removed { stroke: var(--removed); opacity: 0.9; stroke-dasharray: 5 4; }
+  .delta .box.st-removed text { fill: var(--removed); }
+  .strike { stroke: var(--removed); stroke-width: 1.4; }
+  .tag { font-size: 10px; font-weight: 700; letter-spacing: .04em; }
+  .tag.added { fill: var(--added); } .tag.modified { fill: var(--modified); } .tag.removed { fill: var(--removed); }
+  .changes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; font-size: 13px; }
+  .changes h3 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+  .changes ul { margin: 0; padding-left: 18px; }
+  .changes .added h3 { color: var(--added); } .changes .modified h3 { color: var(--modified); } .changes .removed h3 { color: var(--removed); }
+  .skipped { font-size: 12px; color: var(--muted); margin-top: 18px; }
+  .skipped ul { margin: 4px 0 0; padding-left: 18px; }
+  /* Issue board */
+  .board-wrap { position: relative; }
+  .board-wrap > div { position: relative; z-index: 1; }
+  .board-wrap > svg.lines { z-index: 0; }
+  .board { display: grid; gap: 14px; margin-top: 56px; align-items: start; }
+  .wave h3 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .card { position: relative; background: var(--panel); border: 1px solid var(--border); border-left: 6px solid var(--issue); border-radius: 8px; padding: 9px 11px; margin-bottom: 10px; cursor: pointer; font-size: 13px; }
+  .card .id { color: var(--muted); font-size: 11px; }
+  .card .title { font-weight: 600; margin: 1px 0 6px; }
+  .card .badges { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11px; }
+  .card .badge { border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; color: var(--muted); }
+  .card .badge.horizontal { border-color: var(--removed); color: var(--removed); font-weight: 600; }
+  .card .after { color: var(--muted); font-size: 11px; margin-top: 6px; }
+  svg.lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+  svg.lines path { fill: none; stroke-width: 1.6; opacity: 0.55; transition: opacity .12s; }
+  .focus svg.lines path { opacity: 0.06; }
+  .focus svg.lines path.hl { opacity: 1; stroke-width: 2.6; }
+  .focus .card { opacity: 0.35; }
+  .focus .card.hl { opacity: 1; box-shadow: 0 0 0 2px var(--issue); }
+  .focus .box { opacity: 0.3; }
+  .focus .box.hl { opacity: 1; }
+  .focus .box.hl rect.body, .focus .box.hl path.body { stroke-width: 3; }
+  .box { cursor: default; }
+  .board-wrap .box { cursor: pointer; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+
+<!-- Replace this JSON. See the skill's reference files for the shape. Escape "</" as "<\/". -->
+<script type="application/json" id="architecture-data">
+{
+  "view": "board",
+  "title": "Checkout refunds",
+  "subtitle": "Issue board: 4 Issues in 3 dependency waves",
+  "warnings": [],
+  "model": {
+    "system": "Shop",
+    "summary": "Online store: browse, order, pay.",
+    "mappedAt": "1a2b3c4",
+    "layers": [
+      { "id": "presentation", "name": "Presentation Layer" },
+      { "id": "application", "name": "Application Layer" },
+      { "id": "domain", "name": "Business Logic Layer" },
+      { "id": "data", "name": "Data Storage Layer" }
+    ],
+    "components": [
+      { "id": "web", "name": "Web Interface", "layer": "presentation", "responsibility": "Customer storefront", "paths": ["apps/web/**"] },
+      { "id": "mobile", "name": "Mobile App", "layer": "presentation", "responsibility": "Native storefront", "paths": ["apps/mobile/**"] },
+      { "id": "gateway", "name": "API Gateway", "layer": "application", "responsibility": "Routing and auth", "paths": ["services/gateway/**"] },
+      { "id": "auth", "name": "Authentication Service", "layer": "application", "responsibility": "Sessions and tokens", "paths": ["services/auth/**"] },
+      { "id": "users", "name": "User Service", "layer": "domain", "responsibility": "Profiles", "paths": ["services/users/**"] },
+      { "id": "orders", "name": "Order Service", "layer": "domain", "responsibility": "Order lifecycle", "paths": ["services/orders/**"] },
+      { "id": "payments", "name": "Payment Service", "layer": "domain", "responsibility": "Charges and payouts", "paths": ["services/payments/**"] },
+      { "id": "userdb", "name": "User Database", "layer": "data", "paths": ["db/users/**"] },
+      { "id": "orderdb", "name": "Order Database", "layer": "data", "paths": ["db/orders/**"] },
+      { "id": "paydb", "name": "Payment Database", "layer": "data", "paths": ["db/payments/**"] }
+    ],
+    "externals": [
+      { "id": "stripe", "name": "Payment Gateway" },
+      { "id": "email", "name": "Email Service" }
+    ],
+    "actors": [{ "id": "customer", "name": "Customer" }],
+    "edges": [
+      { "from": "customer", "to": "web", "kind": "call" },
+      { "from": "web", "to": "gateway", "kind": "call" },
+      { "from": "mobile", "to": "gateway", "kind": "call" },
+      { "from": "gateway", "to": "auth", "kind": "call" },
+      { "from": "gateway", "to": "orders", "kind": "call" },
+      { "from": "gateway", "to": "users", "kind": "call" },
+      { "from": "orders", "to": "payments", "kind": "event" },
+      { "from": "users", "to": "userdb", "kind": "data" },
+      { "from": "orders", "to": "orderdb", "kind": "data" },
+      { "from": "payments", "to": "paydb", "kind": "data" },
+      { "from": "payments", "to": "stripe", "kind": "call" },
+      { "from": "orders", "to": "email", "kind": "event" }
+    ],
+    "flows": [
+      { "id": "checkout", "name": "Checkout", "steps": [
+        { "from": "customer", "to": "web", "label": "Place order" },
+        { "from": "web", "to": "gateway", "label": "POST /orders" },
+        { "from": "gateway", "to": "orders", "label": "createOrder" },
+        { "from": "orders", "to": "payments", "label": "OrderPlaced" },
+        { "from": "payments", "to": "stripe", "label": "charge" },
+        { "from": "stripe", "to": "payments", "label": "charged", "reply": true },
+        { "from": "orders", "to": "web", "label": "order id", "reply": true }
+      ]}
+    ],
+    "skipped": [{ "diagram": "Service Topology", "reason": "one deployable" }]
+  },
+  "delta": {
+    "components": [
+      { "id": "refunds", "name": "Refund Service", "layer": "domain", "state": "added", "note": "New: owns refund rules" },
+      { "id": "payments", "state": "modified", "note": "Exposes refund()" },
+      { "id": "mobile", "state": "removed", "note": "Retired in favour of the web app" }
+    ],
+    "edges": [
+      { "from": "gateway", "to": "refunds", "kind": "call", "state": "added" },
+      { "from": "refunds", "to": "payments", "kind": "call", "state": "added" },
+      { "from": "mobile", "to": "gateway", "state": "removed" }
+    ]
+  },
+  "issues": [
+    { "id": "1", "title": "Prefactor: extract payment client", "kind": "prefactor", "blockedBy": [], "touches": ["payments"] },
+    { "id": "2", "title": "Refund a whole order from the web", "blockedBy": ["1"], "touches": ["web", "gateway", "refunds", "payments", "paydb", "stripe"] },
+    { "id": "3", "title": "Refund ledger table", "blockedBy": ["1"], "touches": ["paydb"] },
+    { "id": "4", "title": "Partial refunds", "blockedBy": ["2", "3"], "touches": ["web", "refunds", "payments", "paydb"] }
+  ]
+}
+</script>
+
+<script id="arch-core">
+(function () {
+  // Wave n holds Issues whose blockers all sit in earlier waves; wave 1 has none.
+  function computeWaves(issues) {
+    var byId = {};
+    issues.forEach(function (issue) { byId[issue.id] = issue; });
+    var waves = {};
+    var visiting = {};
+    function waveOf(id) {
+      if (waves[id]) return waves[id];
+      if (visiting[id]) throw new Error("Blocking cycle through Issue " + id);
+      visiting[id] = true;
+      var wave = 1;
+      (byId[id].blockedBy || []).forEach(function (blocker) {
+        if (byId[blocker]) wave = Math.max(wave, waveOf(blocker) + 1);
+      });
+      visiting[id] = false;
+      waves[id] = wave;
+      return wave;
+    }
+    issues.forEach(function (issue) { waveOf(issue.id); });
+    return waves;
+  }
+
+  function assign(target, source) {
+    Object.keys(source || {}).forEach(function (key) { target[key] = source[key]; });
+    return target;
+  }
+
+  function edgeKey(edge) { return edge.from + "->" + edge.to; }
+
+  // Overlay a delta on the model. Every layer, component, external and edge
+  // comes back with a state: added, modified, removed, or untouched.
+  function merge(model, delta) {
+    delta = delta || {};
+    var layers = (model.layers || []).map(function (l) {
+      return assign({ state: "untouched" }, l);
+    });
+    (delta.layers || []).forEach(function (change) {
+      var existing = layers.filter(function (l) { return l.id === change.id; })[0];
+      if (existing) { assign(existing, change); return; }
+      var entry = assign({}, change);
+      var at = layers.map(function (l) { return l.id; }).indexOf(change.before);
+      if (at < 0) layers.push(entry); else layers.splice(at, 0, entry);
+    });
+
+    function mergeNodes(base, changes) {
+      var nodes = (base || []).map(function (n) { return assign({ state: "untouched" }, n); });
+      (changes || []).forEach(function (change) {
+        var existing = nodes.filter(function (n) { return n.id === change.id; })[0];
+        if (existing) assign(existing, change);
+        else nodes.push(assign({}, change));
+      });
+      return nodes;
+    }
+    var externalIds = (model.externals || []).map(function (e) { return e.id; });
+    var componentChanges = [];
+    var externalChanges = [];
+    (delta.components || []).forEach(function (change) {
+      var isExternal = externalIds.indexOf(change.id) >= 0 || change.external === true;
+      (isExternal ? externalChanges : componentChanges).push(change);
+    });
+
+    var edges = (model.edges || []).map(function (e) { return assign({ state: "untouched" }, e); });
+    (delta.edges || []).forEach(function (change) {
+      var existing = edges.filter(function (e) { return edgeKey(e) === edgeKey(change); })[0];
+      if (existing) assign(existing, change);
+      else edges.push(assign({}, change));
+    });
+
+    return {
+      layers: layers,
+      components: mergeNodes(model.components, componentChanges),
+      externals: mergeNodes(model.externals, externalChanges),
+      edges: edges,
+    };
+  }
+
+  // Kinds of Issue that to-tickets legitimately allows to stay in one layer.
+  var HORIZONTAL_ALLOWED = ["prefactor", "refactor-batch"];
+
+  function alignment(issue, merged) {
+    var layerOf = {};
+    merged.components.forEach(function (c) { layerOf[c.id] = c.layer; });
+    var layers = [];
+    (issue.touches || []).forEach(function (id) {
+      var layer = layerOf[id];
+      if (layer && layers.indexOf(layer) < 0) layers.push(layer);
+    });
+    var allowed = HORIZONTAL_ALLOWED.indexOf(issue.kind) >= 0;
+    return { layersCrossed: layers.length, horizontal: layers.length <= 1 && !allowed };
+  }
+
+  // Every problem the page would otherwise draw wrongly, as readable sentences.
+  function validate(data) {
+    var problems = [];
+    var model = data.model || {};
+    var delta = data.delta || {};
+    // Layers and nodes (components, externals, actors, services) are separate namespaces.
+    var seen = {};
+    var layerIds = {};
+    function note(id) {
+      if (seen[id]) problems.push("Duplicate id \"" + id + "\"");
+      seen[id] = true;
+    }
+    function noteLayer(id) {
+      if (layerIds[id]) problems.push("Duplicate layer id \"" + id + "\"");
+      layerIds[id] = true;
+    }
+    (model.layers || []).forEach(function (l) { noteLayer(l.id); });
+    (delta.layers || []).forEach(function (l) {
+      if (l.state === "added") noteLayer(l.id);
+      else if (!layerIds[l.id]) problems.push("Delta changes unknown layer \"" + l.id + "\"");
+    });
+    ["components", "externals", "actors"].forEach(function (key) {
+      (model[key] || []).forEach(function (n) { note(n.id); });
+    });
+    (model.services || []).forEach(function (s) { note(s.id); });
+    (delta.components || []).forEach(function (c) {
+      if (c.state === "added") note(c.id);
+      else if (!seen[c.id]) {
+        problems.push("Delta " + (c.state === "removed" ? "removes" : "modifies") + " unknown \"" + c.id + "\"");
+      }
+    });
+    (model.components || []).concat((delta.components || []).filter(function (c) {
+      return c.state === "added" && !c.external;
+    })).forEach(function (c) {
+      if (!c.layer) problems.push("Component \"" + c.id + "\" has no layer");
+      else if (!layerIds[c.layer]) {
+        problems.push("Component \"" + c.id + "\" is in unknown layer \"" + c.layer + "\"");
+      }
+    });
+    var modelEdges = {};
+    (model.edges || []).forEach(function (e) { modelEdges[edgeKey(e)] = true; });
+    (delta.edges || []).forEach(function (e) {
+      if (e.state !== "added" && !modelEdges[edgeKey(e)]) {
+        problems.push("Delta " + (e.state === "removed" ? "removes" : "modifies") + " edge " +
+          e.from + " -> " + e.to + ", which the model does not have");
+      }
+    });
+    (model.edges || []).concat(delta.edges || []).forEach(function (e) {
+      [e.from, e.to].forEach(function (end) {
+        if (!seen[end]) problems.push("Edge " + e.from + " -> " + e.to + ": unknown \"" + end + "\"");
+      });
+    });
+    (model.serviceEdges || []).forEach(function (e) {
+      [e.from, e.to].forEach(function (end) {
+        if (!seen[end]) problems.push("Service edge " + e.from + " -> " + e.to + ": unknown \"" + end + "\"");
+      });
+    });
+    (model.flows || []).forEach(function (flow) {
+      (flow.steps || []).forEach(function (step) {
+        [step.from, step.to].forEach(function (end) {
+          if (!seen[end]) problems.push("Flow \"" + flow.name + "\" names unknown \"" + end + "\"");
+        });
+      });
+    });
+    var issues = data.issues || [];
+    var issueIds = {};
+    issues.forEach(function (i) {
+      if (issueIds[i.id]) problems.push("Duplicate Issue id \"" + i.id + "\"");
+      issueIds[i.id] = true;
+    });
+    issues.forEach(function (i) {
+      (i.touches || []).forEach(function (id) {
+        if (!seen[id]) problems.push("Issue " + i.id + " touches unknown \"" + id + "\"");
+      });
+      (i.blockedBy || []).forEach(function (id) {
+        if (!issueIds[id]) problems.push("Issue " + i.id + " is blocked by unknown Issue \"" + id + "\"");
+      });
+    });
+    try { computeWaves(issues); } catch (err) { problems.push(err.message); }
+    return problems;
+  }
+
+  // Geometry for the Layer Stack: one band per layer, components in rows inside
+  // their band, externals stacked in a column to the right.
+  var LAYOUT = {
+    pad: 14, header: 28, gap: 16, bandGap: 40, boxH: 48, boxMaxW: 190, boxMinW: 120,
+    extW: 190, extGap: 32,
+  };
+  function layoutLayerStack(merged, width) {
+    var L = LAYOUT;
+    var hasExternals = merged.externals.length > 0;
+    var stackW = width - (hasExternals ? L.extW + L.extGap : 0);
+    var inner = stackW - 2 * L.pad;
+    var perRow = Math.max(1, Math.floor((inner + L.gap) / (L.boxMinW + L.gap)));
+    var bands = {};
+    var boxes = {};
+    var y = 0;
+    merged.layers.forEach(function (layer) {
+      var members = merged.components.filter(function (c) { return c.layer === layer.id; });
+      var cols = Math.max(1, Math.min(perRow, members.length));
+      var boxW = Math.min(L.boxMaxW, (inner - (cols - 1) * L.gap) / cols);
+      var rowW = cols * boxW + (cols - 1) * L.gap;
+      var x0 = L.pad + (inner - rowW) / 2;
+      var rows = Math.max(1, Math.ceil(members.length / perRow));
+      members.forEach(function (c, i) {
+        var col = i % perRow;
+        var row = Math.floor(i / perRow);
+        boxes[c.id] = {
+          x: x0 + col * (boxW + L.gap),
+          y: y + L.header + L.pad + row * (L.boxH + L.gap),
+          w: boxW, h: L.boxH,
+        };
+      });
+      var h = L.header + 2 * L.pad + rows * L.boxH + (rows - 1) * L.gap;
+      bands[layer.id] = { x: 0, y: y, w: stackW, h: h };
+      y += h + L.bandGap;
+    });
+    var height = Math.max(0, y - L.bandGap);
+    var column = null;
+    if (hasExternals) {
+      var colX = stackW + L.extGap;
+      var needed = L.header + L.pad + merged.externals.length * (L.boxH + L.gap) - L.gap + L.pad;
+      height = Math.max(height, needed);
+      column = { x: colX, y: 0, w: L.extW, h: height };
+      var step = (height - L.header - 2 * L.pad - L.boxH) / Math.max(1, merged.externals.length - 1);
+      step = Math.max(L.boxH + L.gap, Math.min(step, L.boxH + 3 * L.gap));
+      merged.externals.forEach(function (e, i) {
+        boxes[e.id] = {
+          x: colX + L.pad, y: L.header + L.pad + i * step, w: L.extW - 2 * L.pad, h: L.boxH,
+        };
+      });
+    }
+    return { width: width, height: height, bands: bands, boxes: boxes, externalsColumn: column };
+  }
+
+  globalThis.ArchCore = {
+    computeWaves: computeWaves, merge: merge, alignment: alignment, validate: validate,
+    layoutLayerStack: layoutLayerStack,
+  };
+})();
+</script>
+
+<script id="arch-render">
+(function () {
+  var Core = globalThis.ArchCore;
+  var SVGNS = "http://www.w3.org/2000/svg";
+  var app = document.getElementById("app");
+  var data;
+  try {
+    data = JSON.parse(document.getElementById("architecture-data").textContent);
+  } catch (err) {
+    banner(app, "err", "The embedded JSON does not parse", [err.message]);
+    return;
+  }
+  var model = data.model || {};
+  ["layers", "components", "externals", "actors", "edges", "flows", "services", "serviceEdges", "skipped"]
+    .forEach(function (key) { model[key] = model[key] || []; });
+
+  // ---------- DOM helpers (text always goes in as textContent) ----------
+  function h(tag, cls, parent, text) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    if (parent) parent.appendChild(node);
+    return node;
+  }
+  function s(tag, attrs, parent, text) {
+    var node = document.createElementNS(SVGNS, tag);
+    Object.keys(attrs || {}).forEach(function (k) { node.setAttribute(k, attrs[k]); });
+    if (text != null) node.textContent = text;
+    if (parent) parent.appendChild(node);
+    return node;
+  }
+  function banner(parent, kind, title, items) {
+    var box = h("div", "banner " + kind, parent);
+    h("strong", null, box, title);
+    if (items && items.length) {
+      var ul = h("ul", null, box);
+      items.forEach(function (t) { h("li", null, ul, t); });
+    }
+  }
+  function svgRoot(parent, width, height, margin) {
+    margin = margin == null ? 12 : margin;
+    var root = s("svg", {
+      "class": "diagram",
+      viewBox: (-margin) + " " + (-margin) + " " + (width + 2 * margin) + " " + (height + 2 * margin),
+      role: "img",
+      style: "max-width:" + (width + 2 * margin) + "px;margin:0 auto",
+    }, parent);
+    var defs = s("defs", {}, root);
+    ["edge", "added", "modified", "removed"].forEach(function (name) {
+      var marker = s("marker", {
+        id: "arrow-" + name, viewBox: "0 0 10 10", refX: "9", refY: "5",
+        markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse",
+      }, defs);
+      s("path", { d: "M0,0 L10,5 L0,10 z", style: "fill: var(--" + name + ")" }, marker);
+    });
+    return root;
+  }
+  // Split a label into at most two lines that fit roughly `chars` characters.
+  function wrap(text, chars) {
+    var words = String(text).split(/\s+/);
+    var lines = [""];
+    words.forEach(function (w) {
+      var cur = lines[lines.length - 1];
+      if (!cur) lines[lines.length - 1] = w;
+      else if ((cur + " " + w).length <= chars) lines[lines.length - 1] = cur + " " + w;
+      else lines.push(w);
+    });
+    if (lines.length > 2) lines = [lines[0], lines.slice(1).join(" ")];
+    if (lines[1] && lines[1].length > chars) lines[1] = lines[1].slice(0, chars - 1) + "…";
+    return lines;
+  }
+  function label(parent, text, cx, cy, chars, cls) {
+    var lines = wrap(text, chars);
+    var t = s("text", { x: cx, y: cy - (lines.length - 1) * 7.5 + 4.5, "text-anchor": "middle", "class": cls || "" }, parent);
+    lines.forEach(function (line, i) {
+      s("tspan", { x: cx, dy: i === 0 ? 0 : 15 }, t, line);
+    });
+    return t;
+  }
+  function tooltip(node, parts) {
+    var text = parts.filter(Boolean).join("\n");
+    if (text) s("title", {}, node, text);
+  }
+  var LAYER_HUES = [212, 140, 28, 275, 190, 340, 90, 0];
+  function layerStyle(i) {
+    var hue = LAYER_HUES[i % LAYER_HUES.length];
+    return {
+      fill: "hsla(" + hue + ",70%,60%,0.09)",
+      head: "hsla(" + hue + ",70%,60%,0.22)",
+      stroke: "hsla(" + hue + ",55%,50%,0.65)",
+    };
+  }
+  function nameOf(id) {
+    var all = model.components.concat(model.externals, model.actors, model.services,
+      (data.delta && data.delta.components) || []);
+    var hit = all.filter(function (n) { return n.id === id; })[0];
+    return hit ? hit.name : id;
+  }
+  // Point where the segment from a box's centre towards (tx, ty) leaves the box.
+  function clip(box, tx, ty) {
+    var cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+    var dx = tx - cx, dy = ty - cy;
+    if (!dx && !dy) return { x: cx, y: cy };
+    var sx = dx ? (box.w / 2) / Math.abs(dx) : Infinity;
+    var sy = dy ? (box.h / 2) / Math.abs(dy) : Infinity;
+    var k = Math.min(sx, sy);
+    return { x: cx + dx * k, y: cy + dy * k };
+  }
+  function straightEdge(parent, a, b, edge, withLabel) {
+    var p = clip(a, b.x + b.w / 2, b.y + b.h / 2);
+    var q = clip(b, a.x + a.w / 2, a.y + a.h / 2);
+    var cls = "edge " + (edge.kind || "call") + (edge.state ? " st-" + edge.state : "");
+    var marker = edge.state === "added" || edge.state === "modified" || edge.state === "removed" ? edge.state : "edge";
+    s("path", { d: "M" + p.x + "," + p.y + " L" + q.x + "," + q.y, "class": cls, "marker-end": "url(#arrow-" + marker + ")" }, parent);
+    if (withLabel && edge.label) {
+      s("text", { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 - 4, "text-anchor": "middle", "class": "muted", "font-size": "11" }, parent, edge.label);
+    }
+  }
+
+  // ---------- Layer Stack ----------
+  function drawLayerStack(parent, merged, opts) {
+    var layout = Core.layoutLayerStack(merged, 960);
+    var root = svgRoot(parent, layout.width, layout.height);
+    if (opts.delta) root.classList.add("delta");
+    var bandLayer = s("g", {}, root);
+    merged.layers.forEach(function (layer, i) {
+      var b = layout.bands[layer.id];
+      var st = layerStyle(i);
+      var g = s("g", { "class": "band st-" + layer.state }, bandLayer);
+      s("rect", { x: b.x, y: b.y, width: b.w, height: b.h, rx: 6, "class": "band-rect", style: "fill:" + st.fill + ";stroke:" + st.stroke }, g);
+      s("rect", { x: b.x, y: b.y, width: b.w, height: 28, rx: 6, style: "fill:" + st.head }, g);
+      s("text", { x: b.x + b.w / 2, y: b.y + 18.5, "text-anchor": "middle", "font-weight": "600", "font-size": "13" }, g, layer.name);
+      if (opts.delta && layer.state !== "untouched") {
+        s("text", { x: b.x + b.w - 10, y: b.y + 18.5, "text-anchor": "end", "class": "tag " + layer.state }, g, layer.state.toUpperCase());
+      }
+      tooltip(g, [layer.name, layer.note]);
+    });
+    if (layout.externalsColumn) {
+      var c = layout.externalsColumn;
+      var st = layerStyle(3);
+      s("rect", { x: c.x, y: c.y, width: c.w, height: c.h, rx: 6, style: "fill:" + st.fill + ";stroke:" + st.stroke, "class": "band-rect" }, bandLayer);
+      s("rect", { x: c.x, y: c.y, width: c.w, height: 28, rx: 6, style: "fill:" + st.head }, bandLayer);
+      s("text", { x: c.x + c.w / 2, y: c.y + 18.5, "text-anchor": "middle", "font-weight": "600", "font-size": "13" }, bandLayer, "External Systems");
+    }
+    // Dependency arrows between bands, the classic convention, when no edges are mapped.
+    var edgeLayer = s("g", {}, root);
+    var hasEdges = merged.edges.some(function (e) { return layout.boxes[e.from] && layout.boxes[e.to]; });
+    if (!hasEdges) {
+      for (var i = 1; i < merged.layers.length; i++) {
+        var up = layout.bands[merged.layers[i - 1].id], down = layout.bands[merged.layers[i].id];
+        var x = up.w / 2;
+        s("path", { d: "M" + x + "," + (up.y + up.h + 4) + " L" + x + "," + (down.y - 4), "class": "edge", "marker-end": "url(#arrow-edge)" }, edgeLayer);
+      }
+    }
+    merged.edges.forEach(function (e) {
+      var a = layout.boxes[e.from], b = layout.boxes[e.to];
+      if (!a || !b) return;
+      var d;
+      var ax = a.x + a.w / 2, bx = b.x + b.w / 2;
+      var toExternal = layout.externalsColumn && b.x >= layout.externalsColumn.x && a.x < layout.externalsColumn.x;
+      var fromExternal = layout.externalsColumn && a.x >= layout.externalsColumn.x && b.x < layout.externalsColumn.x;
+      if (toExternal || fromExternal) {
+        var left = toExternal ? a : b, right = toExternal ? b : a;
+        var x1 = left.x + left.w, y1 = left.y + left.h / 2, x2 = right.x, y2 = right.y + right.h / 2;
+        var mid = (x1 + x2) / 2;
+        d = toExternal
+          ? "M" + x1 + "," + y1 + " C" + mid + "," + y1 + " " + mid + "," + y2 + " " + x2 + "," + y2
+          : "M" + x2 + "," + y2 + " C" + mid + "," + y2 + " " + mid + "," + y1 + " " + x1 + "," + y1;
+      } else if (Math.abs(a.y - b.y) < 1) {
+        var lx = a.x < b.x ? a.x + a.w : a.x, rx = a.x < b.x ? b.x : b.x + b.w, yy = a.y + a.h / 2;
+        d = "M" + lx + "," + yy + " L" + rx + "," + yy;
+      } else if (b.y > a.y) {
+        var y1d = a.y + a.h, y2d = b.y, md = (y1d + y2d) / 2;
+        d = "M" + ax + "," + y1d + " C" + ax + "," + md + " " + bx + "," + md + " " + bx + "," + y2d;
+      } else {
+        var y1u = a.y, y2u = b.y + b.h, mu = (y1u + y2u) / 2;
+        d = "M" + ax + "," + y1u + " C" + ax + "," + mu + " " + bx + "," + mu + " " + bx + "," + y2u;
+      }
+      var marker = e.state === "added" || e.state === "modified" || e.state === "removed" ? e.state : "edge";
+      var path = s("path", { d: d, "class": "edge " + (e.kind || "call") + " st-" + e.state, "marker-end": "url(#arrow-" + marker + ")" }, edgeLayer);
+      tooltip(path, [nameOf(e.from) + " → " + nameOf(e.to), e.kind, e.label, e.note]);
+    });
+    var boxLayer = s("g", {}, root);
+    merged.components.concat(merged.externals).forEach(function (n) {
+      var b = layout.boxes[n.id];
+      if (!b) return;
+      var g = s("g", { "class": "box st-" + n.state, "data-id": n.id }, boxLayer);
+      s("rect", { x: b.x, y: b.y, width: b.w, height: b.h, rx: 8, "class": "body" }, g);
+      label(g, n.name, b.x + b.w / 2, b.y + b.h / 2, Math.max(8, Math.floor(b.w / 7.2)));
+      if (opts.delta && n.state === "removed") {
+        s("line", { x1: b.x + 10, y1: b.y + b.h / 2, x2: b.x + b.w - 10, y2: b.y + b.h / 2, "class": "strike" }, g);
+      }
+      if (opts.delta && n.state !== "untouched") {
+        s("text", { x: b.x + b.w - 6, y: b.y - 4, "text-anchor": "end", "class": "tag " + n.state }, g, n.state.toUpperCase());
+      }
+      tooltip(g, [n.name, n.responsibility, n.note, (n.paths || []).join(", ")]);
+    });
+    return root;
+  }
+
+  // ---------- Context Diagram ----------
+  function drawContext(parent) {
+    var colW = 170, boxH = 48, gap = 18, sysW = 300, sysH = 130, spread = 120;
+    var actors = model.actors, ext = model.externals;
+    var rows = Math.max(actors.length, ext.length, 1);
+    var height = Math.max(sysH, rows * (boxH + gap) - gap);
+    var width = colW * 2 + spread * 2 + sysW;
+    var root = svgRoot(parent, width, height);
+    var sys = { x: colW + spread, y: (height - sysH) / 2, w: sysW, h: sysH };
+    var g = s("g", { "class": "box" }, root);
+    s("rect", { x: sys.x, y: sys.y, width: sys.w, height: sys.h, rx: 12, "class": "body", "stroke-width": "2.4" }, g);
+    s("text", { x: sys.x + sys.w / 2, y: sys.y + 50, "text-anchor": "middle", "font-weight": "700", "font-size": "16" }, g, model.system || "System");
+    if (model.summary) label(g, model.summary, sys.x + sys.w / 2, sys.y + 86, 38, "muted");
+    var componentIds = model.components.map(function (c) { return c.id; });
+    function place(list, x) {
+      var top = (height - (list.length * (boxH + gap) - gap)) / 2;
+      return list.map(function (n, i) { return { node: n, box: { x: x, y: top + i * (boxH + gap), w: colW, h: boxH } }; });
+    }
+    function linked(id, outward) {
+      return model.edges.filter(function (e) {
+        return outward ? (componentIds.indexOf(e.from) >= 0 && e.to === id)
+                       : (e.from === id && componentIds.indexOf(e.to) >= 0);
+      });
+    }
+    place(actors, 0).forEach(function (p) {
+      var bg = s("g", { "class": "box" }, root);
+      s("rect", { x: p.box.x, y: p.box.y, width: p.box.w, height: p.box.h, rx: 24, "class": "body" }, bg);
+      label(bg, p.node.name, p.box.x + p.box.w / 2, p.box.y + p.box.h / 2, 22);
+      straightEdge(root, p.box, sys, { kind: "call", label: "uses" }, true);
+    });
+    place(ext, colW + spread * 2 + sysW).forEach(function (p) {
+      var bg = s("g", { "class": "box" }, root);
+      s("rect", { x: p.box.x, y: p.box.y, width: p.box.w, height: p.box.h, rx: 8, "class": "body", "stroke-dasharray": "5 3" }, bg);
+      label(bg, p.node.name, p.box.x + p.box.w / 2, p.box.y + p.box.h / 2, 22);
+      var out = linked(p.node.id, true), back = linked(p.node.id, false);
+      if (out.length || !back.length) straightEdge(root, sys, p.box, { kind: (out[0] || {}).kind || "call" }, false);
+      if (back.length) straightEdge(root, p.box, sys, { kind: back[0].kind || "call" }, false);
+    });
+  }
+
+  // ---------- Component Diagram ----------
+  function drawComponents(parent) {
+    var boxW = 210, gap = 26, rowGap = 46, perRow = 4;
+    var boxes = {}, y = 0;
+    model.layers.forEach(function (layer) {
+      var members = model.components.filter(function (c) { return c.layer === layer.id; });
+      for (var r = 0; r * perRow < members.length; r++) {
+        var row = members.slice(r * perRow, r * perRow + perRow);
+        var rowH = 0;
+        row.forEach(function (c) { rowH = Math.max(rowH, 34 + 17 * (c.responsibilities || [c.responsibility].filter(Boolean)).length); });
+        var rowW = row.length * boxW + (row.length - 1) * gap;
+        var x0 = (perRow * boxW + (perRow - 1) * gap - rowW) / 2;
+        row.forEach(function (c, i) { boxes[c.id] = { x: x0 + i * (boxW + gap), y: y, w: boxW, h: rowH }; });
+        y += rowH + rowGap;
+      }
+    });
+    var width = perRow * boxW + (perRow - 1) * gap;
+    var root = svgRoot(parent, width, Math.max(0, y - rowGap));
+    var edgeLayer = s("g", {}, root);
+    model.edges.forEach(function (e) {
+      if (boxes[e.from] && boxes[e.to]) straightEdge(edgeLayer, boxes[e.from], boxes[e.to], e, false);
+    });
+    model.components.forEach(function (c) {
+      var b = boxes[c.id];
+      if (!b) return;
+      var g = s("g", { "class": "box" }, root);
+      s("rect", { x: b.x, y: b.y, width: b.w, height: b.h, rx: 4, "class": "body" }, g);
+      s("text", { x: b.x + b.w / 2, y: b.y + 19, "text-anchor": "middle", "font-weight": "700" }, g, c.name);
+      s("line", { x1: b.x, y1: b.y + 27, x2: b.x + b.w, y2: b.y + 27, stroke: "var(--edge)", "stroke-width": "1" }, g);
+      (c.responsibilities || [c.responsibility].filter(Boolean)).forEach(function (r, i) {
+        s("text", { x: b.x + 10, y: b.y + 44 + i * 17, "font-size": "11.5" }, g, "+ " + r);
+      });
+      tooltip(g, [c.name, (c.paths || []).join(", ")]);
+    });
+  }
+
+  // ---------- Service Topology ----------
+  function drawTopology(parent) {
+    var rowsOrder = ["gateway", "service", "bus", "store"];
+    var boxW = 150, boxH = 54, gap = 34, rowGap = 70;
+    var main = model.services.filter(function (n) { return n.kind !== "external"; });
+    var ext = model.services.filter(function (n) { return n.kind === "external"; });
+    var rows = rowsOrder.map(function (k) { return main.filter(function (n) { return (n.kind || "service") === k; }); })
+      .filter(function (r) { return r.length; });
+    var maxCols = Math.max.apply(null, rows.map(function (r) { return r.length; }).concat([1]));
+    var mainW = maxCols * boxW + (maxCols - 1) * gap;
+    var width = mainW + (ext.length ? boxW + 90 : 0);
+    var boxes = {};
+    rows.forEach(function (row, ri) {
+      var rowW = row.length * boxW + (row.length - 1) * gap;
+      row.forEach(function (n, i) {
+        boxes[n.id] = { x: (mainW - rowW) / 2 + i * (boxW + gap), y: ri * (boxH + rowGap), w: boxW, h: boxH };
+      });
+    });
+    var height = Math.max(rows.length * (boxH + rowGap) - rowGap, ext.length * (boxH + gap) - gap);
+    ext.forEach(function (n, i) { boxes[n.id] = { x: mainW + 90, y: i * (boxH + gap), w: boxW, h: boxH }; });
+    var root = svgRoot(parent, width, height);
+    var edgeLayer = s("g", {}, root);
+    model.serviceEdges.forEach(function (e) {
+      if (boxes[e.from] && boxes[e.to]) straightEdge(edgeLayer, boxes[e.from], boxes[e.to], e, true);
+    });
+    model.services.forEach(function (n) {
+      var b = boxes[n.id];
+      var g = s("g", { "class": "box" }, root);
+      var kind = n.kind || "service";
+      if (kind === "store") {
+        var ry = 8;
+        s("path", { "class": "body", d: "M" + b.x + "," + (b.y + ry) + " a" + b.w / 2 + "," + ry + " 0 0,1 " + b.w + ",0 v" + (b.h - 2 * ry) + " a" + b.w / 2 + "," + ry + " 0 0,1 " + (-b.w) + ",0 z" }, g);
+        s("path", { d: "M" + b.x + "," + (b.y + ry) + " a" + b.w / 2 + "," + ry + " 0 0,0 " + b.w + ",0", fill: "none", stroke: "var(--edge)" }, g);
+      } else {
+        var rx = kind === "bus" ? b.h / 2 : kind === "external" ? 18 : 8;
+        var attrs = { x: b.x, y: b.y, width: b.w, height: b.h, rx: rx, "class": "body" };
+        if (kind === "external") attrs["stroke-dasharray"] = "5 3";
+        s("rect", attrs, g);
+      }
+      label(g, n.name, b.x + b.w / 2, b.y + b.h / 2 + (kind === "store" ? 4 : 0), 20);
+      tooltip(g, [n.name, kind, (n.components || []).map(nameOf).join(", ")]);
+    });
+  }
+
+  // ---------- Sequence Diagram ----------
+  function drawSequence(parent, flow) {
+    var order = [];
+    flow.steps.forEach(function (st) {
+      [st.from, st.to].forEach(function (id) { if (order.indexOf(id) < 0) order.push(id); });
+    });
+    var colW = 170, headH = 40, rowH = 42;
+    var width = order.length * colW;
+    var height = headH + 24 + flow.steps.length * rowH;
+    var root = svgRoot(parent, width, height);
+    var xOf = {};
+    order.forEach(function (id, i) {
+      var x = i * colW + colW / 2;
+      xOf[id] = x;
+      var g = s("g", { "class": "box" }, root);
+      s("rect", { x: x - 70, y: 0, width: 140, height: headH, rx: 6, "class": "body" }, g);
+      label(g, nameOf(id), x, headH / 2, 19);
+      s("line", { x1: x, y1: headH, x2: x, y2: height, stroke: "var(--untouched)", "stroke-dasharray": "4 4" }, root);
+    });
+    flow.steps.forEach(function (st, i) {
+      var y = headH + 34 + i * rowH;
+      var x1 = xOf[st.from], x2 = xOf[st.to];
+      var cls = "edge" + (st.reply ? " event" : "");
+      if (x1 === x2) {
+        s("path", { d: "M" + x1 + "," + (y - 8) + " h40 v16 h-40", "class": cls, "marker-end": "url(#arrow-edge)" }, root);
+        s("text", { x: x1 + 46, y: y + 4, "font-size": "11.5" }, root, st.label || "");
+      } else {
+        s("path", { d: "M" + x1 + "," + y + " L" + (x2 + (x2 > x1 ? -2 : 2)) + "," + y, "class": cls, "marker-end": "url(#arrow-edge)", style: "opacity:1" }, root);
+        s("text", { x: (x1 + x2) / 2, y: y - 7, "text-anchor": "middle", "font-size": "11.5" }, root, st.label || "");
+      }
+    });
+  }
+
+  // ---------- Legends and change list ----------
+  function stateLegend(parent) {
+    var lg = h("div", "legend", parent);
+    [["added", "Added", ""], ["modified", "Modified", ""], ["removed", "Removed", "dashed"], ["untouched", "Untouched", ""]]
+      .forEach(function (row) {
+        var item = h("span", null, lg);
+        var sw = h("span", "sw", item);
+        sw.style.borderColor = "var(--" + row[0] + ")";
+        if (row[2]) sw.style.borderStyle = "dashed";
+        if (row[0] === "untouched") sw.style.opacity = "0.5";
+        item.appendChild(document.createTextNode(row[1]));
+      });
+    return lg;
+  }
+  function edgeLegend(parent) {
+    var lg = h("div", "legend", parent);
+    [["call", "call"], ["event", "event"], ["data", "data access"]].forEach(function (row) {
+      var item = h("span", null, lg);
+      var sv = s("svg", { width: "34", height: "10" }, item);
+      s("line", { x1: 0, y1: 5, x2: 34, y2: 5, "class": "edge " + row[0], style: "opacity:1" }, sv);
+      item.appendChild(document.createTextNode(row[1]));
+    });
+    return lg;
+  }
+  function changeList(parent, merged) {
+    var groups = { added: [], modified: [], removed: [] };
+    merged.layers.forEach(function (l) { if (groups[l.state]) groups[l.state].push(l.name + " (layer)" + (l.note ? ": " + l.note : "")); });
+    merged.components.concat(merged.externals).forEach(function (c) {
+      if (groups[c.state]) groups[c.state].push(c.name + (c.note ? ": " + c.note : ""));
+    });
+    merged.edges.forEach(function (e) {
+      if (groups[e.state]) groups[e.state].push(nameOf(e.from) + " → " + nameOf(e.to) + (e.note ? ": " + e.note : ""));
+    });
+    var box = h("div", "changes", parent);
+    Object.keys(groups).forEach(function (k) {
+      if (!groups[k].length) return;
+      var col = h("div", k, box);
+      h("h3", null, col, k);
+      var ul = h("ul", null, col);
+      groups[k].forEach(function (t) { h("li", null, ul, t); });
+    });
+  }
+
+  // ---------- Issue board ----------
+  function issueColor(i) { return "hsl(" + Math.round((i * 137.508) % 360) + ",68%,48%)"; }
+
+  function drawBoard(parent, merged) {
+    var wrap = h("div", "board-wrap", parent);
+    var stackHolder = h("div", null, wrap);
+    var stack = drawLayerStack(stackHolder, merged, { delta: true });
+    var issues = data.issues || [];
+    var waves = Core.computeWaves(issues);
+    var count = Math.max.apply(null, issues.map(function (i) { return waves[i.id]; }).concat([1]));
+    var board = h("div", "board", wrap);
+    board.style.gridTemplateColumns = "repeat(" + count + ", minmax(180px, 1fr))";
+    var columns = [];
+    for (var w = 1; w <= count; w++) {
+      var col = h("div", "wave", board);
+      h("h3", null, col, "Wave " + w + (w === 1 ? " · can start now" : ""));
+      columns.push(col);
+    }
+    var cards = {};
+    issues.forEach(function (issue, idx) {
+      var color = issueColor(idx);
+      var a = Core.alignment(issue, merged);
+      var card = h("div", "card", columns[waves[issue.id] - 1]);
+      card.style.setProperty("--issue", color);
+      card.dataset.issue = issue.id;
+      h("div", "id", card, "#" + issue.id + (issue.kind && issue.kind !== "slice" ? " · " + issue.kind : ""));
+      h("div", "title", card, issue.title);
+      var badges = h("div", "badges", card);
+      h("span", "badge", badges, "crosses " + a.layersCrossed + " layer" + (a.layersCrossed === 1 ? "" : "s"));
+      if (a.horizontal) h("span", "badge horizontal", badges, "horizontal");
+      if ((issue.blockedBy || []).length) {
+        h("div", "after", card, "after " + issue.blockedBy.map(function (b) { return "#" + b; }).join(", "));
+      }
+      cards[issue.id] = { el: card, color: color, issue: issue };
+    });
+    var lines = s("svg", { "class": "lines" }, wrap);
+    var blocks = {};
+    stack.querySelectorAll(".box").forEach(function (g) { blocks[g.getAttribute("data-id")] = g; });
+
+    function redraw() {
+      while (lines.firstChild) lines.removeChild(lines.firstChild);
+      var origin = wrap.getBoundingClientRect();
+      Object.keys(cards).forEach(function (id) {
+        var c = cards[id];
+        var cr = c.el.getBoundingClientRect();
+        var touches = (c.issue.touches || []).filter(function (t) { return blocks[t]; });
+        touches.forEach(function (t, i) {
+          var br = blocks[t].getBoundingClientRect();
+          var x1 = cr.left - origin.left + cr.width * (i + 1) / (touches.length + 1);
+          var y1 = cr.top - origin.top;
+          var x2 = br.left - origin.left + br.width / 2;
+          var y2 = br.bottom - origin.top;
+          var my = y1 - Math.max(30, (y1 - y2) * 0.45);
+          s("path", {
+            d: "M" + x1 + "," + y1 + " C" + x1 + "," + my + " " + x2 + "," + (y2 + 40) + " " + x2 + "," + y2,
+            stroke: c.color, "data-issue": id, "data-block": t,
+          }, lines);
+        });
+      });
+      if (current) focus(current[0], current[1]);
+    }
+
+    var pinned = null;
+    var current = null;
+    function focus(issueIds, blockIds) {
+      current = [issueIds, blockIds];
+      wrap.classList.add("focus");
+      Object.keys(cards).forEach(function (id) { cards[id].el.classList.toggle("hl", issueIds.indexOf(id) >= 0); });
+      Object.keys(blocks).forEach(function (id) { blocks[id].classList.toggle("hl", blockIds.indexOf(id) >= 0); });
+      lines.querySelectorAll("path").forEach(function (p) {
+        p.classList.toggle("hl", issueIds.indexOf(p.getAttribute("data-issue")) >= 0 &&
+          (blockIds.indexOf(p.getAttribute("data-block")) >= 0));
+      });
+    }
+    function clear() {
+      if (pinned) { pinned(); return; }
+      current = null;
+      wrap.classList.remove("focus");
+    }
+    function focusIssue(id) { focus([id], cards[id].issue.touches || []); }
+    function focusBlock(blockId) {
+      var ids = Object.keys(cards).filter(function (id) { return (cards[id].issue.touches || []).indexOf(blockId) >= 0; });
+      focus(ids, [blockId]);
+    }
+    Object.keys(cards).forEach(function (id) {
+      var el = cards[id].el;
+      el.addEventListener("mouseenter", function () { focusIssue(id); });
+      el.addEventListener("mouseleave", clear);
+      el.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        pinned = pinned && pinned.id === id ? null : Object.assign(function () { focusIssue(id); }, { id: id });
+        focusIssue(id);
+      });
+    });
+    Object.keys(blocks).forEach(function (id) {
+      blocks[id].addEventListener("mouseenter", function () { focusBlock(id); });
+      blocks[id].addEventListener("mouseleave", clear);
+      blocks[id].addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        pinned = pinned && pinned.id === "b:" + id ? null : Object.assign(function () { focusBlock(id); }, { id: "b:" + id });
+        focusBlock(id);
+      });
+    });
+    document.addEventListener("click", function () { pinned = null; clear(); });
+    redraw();
+    window.addEventListener("resize", redraw);
+    if (window.ResizeObserver) new ResizeObserver(redraw).observe(wrap);
+  }
+
+  // ---------- Page ----------
+  document.title = data.title || model.system || "Architecture";
+  var head = h("header", null, app);
+  h("h1", null, head, data.title || model.system || "Architecture");
+  if (data.subtitle) h("div", "sub", head, data.subtitle);
+  var meta = [];
+  if (model.mappedAt) meta.push("Architecture Model mapped at " + model.mappedAt);
+  if (data.generatedAt) meta.push("rendered " + data.generatedAt);
+  if (meta.length) h("div", "meta", head, meta.join(" · "));
+  if ((data.warnings || []).length) banner(app, "warn", "Heads up", data.warnings);
+  var problems = Core.validate(data);
+  if (problems.length) {
+    banner(app, "err", "This data has problems; the diagram below may be wrong", problems);
+    if (problems.some(function (p) { return /cycle/i.test(p); })) return;
+  }
+
+  var view = data.view || "map";
+  if (view === "overlay") {
+    var mergedO = Core.merge(model, data.delta);
+    var po = h("section", "panel", app);
+    h("h2", null, po, "Layer Stack: proposed change");
+    drawLayerStack(po, mergedO, { delta: true });
+    stateLegend(po);
+    var pc = h("section", "panel", app);
+    h("h2", null, pc, "Changes");
+    changeList(pc, mergedO);
+  } else if (view === "board") {
+    var mergedB = Core.merge(model, data.delta);
+    var pb = h("section", "panel", app);
+    h("h2", null, pb, "Issues by dependency wave, linked to the blocks they touch");
+    drawBoard(pb, mergedB);
+    var lgB = stateLegend(pb);
+    h("span", null, lgB, "Hover or click a card or block to isolate its links.");
+  } else {
+    var tabs = [];
+    tabs.push(["Layer Stack", function (p) { drawLayerStack(p, Core.merge(model), { delta: false }); edgeLegend(p); }]);
+    tabs.push(["Context Diagram", drawContext]);
+    if (model.components.some(function (c) { return (c.responsibilities || []).length; })) {
+      tabs.push(["Component Diagram", function (p) { drawComponents(p); edgeLegend(p); }]);
+    }
+    if (model.services.length) tabs.push(["Service Topology", drawTopology]);
+    model.flows.forEach(function (flow) {
+      tabs.push(["Sequence: " + flow.name, function (p) { drawSequence(p, flow); }]);
+    });
+    var bar = h("nav", "tabs", app);
+    bar.setAttribute("role", "tablist");
+    var panel = h("section", "panel", app);
+    function show(i) {
+      bar.querySelectorAll("button").forEach(function (b, j) { b.setAttribute("aria-selected", String(i === j)); });
+      while (panel.firstChild) panel.removeChild(panel.firstChild);
+      tabs[i][1](panel);
+      if (history.replaceState) history.replaceState(null, "", "#" + encodeURIComponent(tabs[i][0]));
+    }
+    tabs.forEach(function (t, i) {
+      var b = h("button", null, bar, t[0]);
+      b.setAttribute("role", "tab");
+      b.addEventListener("click", function () { show(i); });
+    });
+    var wanted = decodeURIComponent(location.hash.slice(1));
+    var start = Math.max(0, tabs.map(function (t) { return t[0]; }).indexOf(wanted));
+    show(start);
+    if (model.skipped.length) {
+      var sk = h("div", "skipped", app);
+      h("strong", null, sk, "Not drawn");
+      var ul = h("ul", null, sk);
+      model.skipped.forEach(function (x) { h("li", null, ul, x.diagram + ": " + x.reason); });
+    }
+  }
+})();
+</script>
+</body>
+</html>

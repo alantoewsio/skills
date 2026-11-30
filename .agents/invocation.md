@@ -21,6 +21,8 @@ The Skill tool takes one skill per call. A step that needs two skills is two cal
 
 This whole convention only holds when the named skill is **model-invoked**. A user-invoked skill can never be reached this way, full stop: per the invariant above, no other skill can call it, including by naming it to the Skill tool. When a step's precondition is a user-invoked skill (e.g. `setup-dev-skills`), phrase it as an instruction for the human to act on: "tell the user to run `/setup-dev-skills`", never as a Skill tool call.
 
+**The one exception is a Visual variant** (`<root>-visual`, see [ADR 0003](./adr/0003-visuals-as-composed-variants.md)). Every root it wraps (`grill-with-docs`, `to-spec`, `to-tickets`) is user-invoked, so the variant calls `architecture-visuals` with the Skill tool, then reads the root's `SKILL.md` from beside it (`../to-spec/SKILL.md`) and follows it exactly. The root stays untouched, and a change to the root reaches its variant with no edit. This works because a variant lives in the same bucket as its root, and every install keeps sibling skills side by side. Nothing else reaches across folders.
+
 ## Passive vs active domain work
 
 Merely _reading_ `GLOSSARY.md` for vocabulary is a one-line prose pointer, not the `domain-modeling` skill. Only the active build/sharpen discipline (challenge terms, edge-case scenarios, write ADRs, update `GLOSSARY.md` inline) is `domain-modeling`.

@@ -33,6 +33,18 @@ _Avoid_: votes (as a separate count), priority
 **Triage role**:
 A canonical state-machine label applied to an **Issue** during triage (e.g. `needs-triage`, `ready-for-afk`). Each role maps to a real label string in the **Issue tracker** via `docs/agents/triage-labels.md`.
 
+### Flows
+
+**Flow**:
+A named, structured workflow that carries work through a series of **Steps**, such as grooming an **Idea**, then writing a spec, revising it until approved, breaking it into **Issues**, implementing, and running a retro. "Workflow" is fine in prose; **Flow** is the feature's name.
+_Avoid_: pipeline
+
+**Step**:
+One skill run inside a **Flow**.
+
+**Transition**:
+A way out of a **Step** that the user chooses: on to a later **Step**, or back to revise the same one (a loop), or approve and move on (a gate).
+
 ### Architecture visuals
 
 **Architecture Model**:
@@ -76,6 +88,7 @@ A user-invoked skill named `<root>-visual` that follows its root skill exactly w
 - An **Idea** is an **Issue**; it carries one **Idea status** and no **Triage role**
 - An **Idea** links to the spec, or to the **Issues**, that grooming it produced
 - A **Decision ticket** is an **Issue** (a child of a `wayfinder:map`)
+- A **Flow** holds many **Steps**; each **Step** has one or more **Transitions**, each leading to a **Step** in the same **Flow** (possibly itself, to revise)
 
 ## Flagged ambiguities
 

@@ -21,6 +21,8 @@ Every `SKILL.md` is either user-invoked (`disable-model-invocation: true` plus `
 
 [`ask-matt`](./skills/engineering/ask-matt/SKILL.md) is the router that maps every user-reachable skill and how they relate. The same trigger that re-syncs a docs page applies to it: whenever you add, rename, remove, or change how a user-reachable skill fits the flows, re-read `ask-matt`'s `SKILL.md` and update it so the map stays accurate: a new skill it never mentions, or a stale one it still routes to, is a router that lies.
 
+The dev-skills pane (`hooks/`, `types/`, [docs/ui.md](./docs/ui.md)) is a Claude Code mod that runs skills by name and reads the tracker doc's **List by status** line. When you rename or remove a skill it presses, or change that line's shape in the `setup-dev-skills` tracker templates, update the pane in the same change and run `claude plugin test .`. No skill may mention or depend on the pane ([ADR 0006](./.agents/adr/0006-harness-specific-helpers-over-neutral-skills.md)).
+
 To (re)link every skill outside `deprecated/` and `misc/` into the local harness skill directories (`~/.claude/skills`, `~/.agents/skills`), run `scripts/link-skills.sh`. Each entry is a symlink into this repo, so a `git pull` keeps installed skills current; re-run the script after adding, removing, or renaming a skill.
 
 No em-dashes anywhere in this repo's prose (`SKILL.md` files, docs, `README.md`, `CHANGELOG.md`, ADRs, changesets, code comments). Where a sentence reaches for one, rewrite it instead with a comma, colon, period, parentheses, or a conjunction, whichever the sentence actually wants; never do a blind character substitution.

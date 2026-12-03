@@ -95,6 +95,10 @@ In your agent, run it once per repo. It will:
 
 ### 3. Bam - you're ready to go.
 
+### Optional: the dev-skills pane (Claude Code)
+
+The Claude Code plugin also brings a pane. Type `/dev-skills` to open it beside the chat, in the desktop app's Code tab or the terminal. It lists your Idea Backlog by Score, with buttons to add, vote on, groom, edit, reject or merge Ideas, plus the skills only you start, your `GLOSSARY.md`, and a **What next?** button that runs `ask-matt`. Every button just runs the matching slash command in the chat, so the skills work the same with or without it. See [docs/ui.md](./docs/ui.md).
+
 ## Why These Skills Exist
 
 _This section is Matt Pocock's original write-up, in his words._

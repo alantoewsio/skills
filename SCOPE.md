@@ -9,6 +9,8 @@ An idea or feedback issue stays open only if it clears **both** parts:
 1. **Observed failure.** It describes something that went wrong in a real session: what you ran, what the skill did, what you expected. A hypothetical improvement ("it would be better if...") does not clear this part.
 2. **Fits the philosophy.** It does not match anything in [`.out-of-scope/`](./.out-of-scope/) or a past rejection, and it is not a config option, a harness-specific branch, or a tweak to suit one person's workflow. Those belong in your own `CLAUDE.md` / `AGENTS.md`, or in a fork (skills.sh gives you an editable copy).
 
+One exception to "harness-specific": a **helper** for one harness, or one kind of harness (desktop or CLI), is in scope when it only exposes what the harness-neutral skills already do. It never changes what a skill does, and no skill depends on it or mentions it. The test: delete the helper, and every skill still works, unchanged, from a typed command. The dev-skills pane is the first such helper. [ADR 0006](./.agents/adr/0006-harness-specific-helpers-over-neutral-skills.md) records why.
+
 Size is irrelevant: a one-word fix and a rewrite face the same bar. Reactions and +1 comments do not count towards it.
 
 ## By bucket

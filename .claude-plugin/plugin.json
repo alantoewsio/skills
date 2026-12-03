@@ -18,6 +18,7 @@
     "domain-modeling",
     "productivity"
   ],
+  "types": "./types/index.d.ts",
   "skills": [
     "./skills/engineering/ask-matt",
     "./skills/engineering/diagnosing-bugs",

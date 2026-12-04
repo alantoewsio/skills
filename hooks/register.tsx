@@ -1,28 +1,39 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { IdeaRow, IdeasView, ListedStatus, PaneTab, SkillRow } from '../types'
+import type { EditForm, IdeaRow, IdeaStatus, IdeasView, ListedStatus, PaneTab, SkillRow } from '../types'
 import {
   commandFor,
+  composeBody,
+  draftProblem,
+  fillArgv,
   findListCommand,
+  findRecordCommands,
   listArgv,
   parseIdeas,
+  parseRecord,
   parseSkill,
   skillPaths,
   sortIdeas,
 } from './backlog'
-import type { SkillEntry } from './backlog'
+import type { IdeaRecord, RecordCommands, SkillEntry } from './backlog'
+import { mayRename, parseIdeaCommand, titleFor } from './session-title'
 
 // The dev-skills pane: a view over the skills, never a second home for
 // their work. Every write is a skill's slash command sent into the session
-// (ADR 0006); the only reads are repo files and the tracker doc's own
-// "List by status" command.
+// (ADR 0006), except an Idea's name, description and Score, which the edit
+// form and the votes write with the tracker doc's own Read and Edit commands,
+// out of the chat (ADR 0007). The other reads are repo files and the doc's
+// "List by status" command. Typing an Idea skill also names the session
+// after the Idea (session-title.ts).
 
 const PANE = 'dev-skills'
 const TITLE = 'Dev skills'
 const TRACKER_DOC = 'docs/agents/issue-tracker.md'
 const GLOSSARY = 'GLOSSARY.md'
 const LISTED: readonly ListedStatus[] = ['new', 'planning']
+// The prompt waits on the title lookup, so it gives up quickly.
+const TITLE_LOOKUP_MS = 10_000
 
 const tab = atom({ plugin: 'dev-skills', key: 'tab' } as const, 'ideas' as PaneTab)
 const ideas = atom({ plugin: 'dev-skills', key: 'ideas' } as const, { kind: 'loading' } as IdeasView, {
@@ -32,45 +43,103 @@ const selected = atom({ plugin: 'dev-skills', key: 'selected' } as const, [] as 
 const skills = atom({ plugin: 'dev-skills', key: 'skills' } as const, [] as SkillRow[], {
   shape: 'skills-1',
 })
+const editing = atom({ plugin: 'dev-skills', key: 'editing' } as const, null as EditForm | null, {
+  shape: 'editing-1',
+})
 const glossary = atom({ plugin: 'dev-skills', key: 'glossary' } as const, '')
 const isOpen = atom({ plugin: 'dev-skills', key: 'isOpen' } as const, false)
 
 const firstLine = (text: string): string => text.trim().split(/\r?\n/)[0] ?? ''
 
-const loadIdeas = async ($: EngineInterface): Promise<IdeasView> => {
+// The tracker doc's "List by status" command, or why there is none.
+const readListCommand = async ($: EngineInterface): Promise<{ command: string } | { reason: string }> => {
   let doc: string
 
   try {
     doc = await $.fs.read(TRACKER_DOC)
   } catch {
-    return { kind: 'manual', reason: `No ${TRACKER_DOC} here. Run /setup-dev-skills first.` }
+    return { reason: `No ${TRACKER_DOC} here. Run /setup-dev-skills first.` }
   }
 
   const command = findListCommand(doc)
 
-  if (command === null) {
-    return { kind: 'manual', reason: "This tracker's list isn't one command the pane can run." }
+  return command === null ? { reason: "This tracker's list isn't one command the pane can run." } : { command }
+}
+
+// Every Idea in these statuses, by the tracker's own List command; throws
+// when one of the lists fails.
+const listIdeas = async (
+  $: EngineInterface,
+  command: string,
+  statuses: readonly IdeaStatus[],
+  timeoutMs: number,
+): Promise<IdeaRow[]> => {
+  const lists = await Promise.all(
+    statuses.map(async status => {
+      const { exitCode, stdout, stderr } = await $.process.run(listArgv(command, status), { timeoutMs })
+
+      if (exitCode !== 0) {
+        throw new Error(firstLine(stderr) || `exit code ${exitCode}`)
+      }
+
+      return parseIdeas(stdout, status)
+    }),
+  )
+
+  return sortIdeas(lists.flat())
+}
+
+const loadIdeas = async ($: EngineInterface): Promise<IdeasView> => {
+  const list = await readListCommand($)
+
+  if ('reason' in list) {
+    return { kind: 'manual', reason: list.reason }
   }
 
   try {
-    const lists = await Promise.all(
-      LISTED.map(async status => {
-        const { exitCode, stdout, stderr } = await $.process.run(listArgv(command, status), {
-          timeoutMs: 30_000,
-        })
-
-        if (exitCode !== 0) {
-          throw new Error(firstLine(stderr) || `exit code ${exitCode}`)
-        }
-
-        return parseIdeas(stdout, status)
-      }),
-    )
-
-    return { kind: 'ready', items: sortIdeas(lists.flat()) }
+    return { kind: 'ready', items: await listIdeas($, list.command, LISTED, 30_000) }
   } catch (error) {
     return { kind: 'manual', reason: `Couldn't list Ideas: ${error instanceof Error ? error.message : String(error)}` }
   }
+}
+
+// The session's name for an Idea skill the person typed, or null to leave
+// it as it is. A tracker that can't be listed still names an Idea given by
+// id, without its name; one given by id that isn't an Idea (a ticket) names
+// nothing.
+const titleForPrompt = async ($: EngineInterface, prompt: string): Promise<string | null> => {
+  const parsed = parseIdeaCommand(prompt)
+
+  if (parsed === null) {
+    return null
+  }
+
+  const list = await readListCommand($)
+  const statuses = parsed.kind === 'next' ? (['new'] as const) : parsed.statuses
+  let ideas: IdeaRow[] | null = null
+
+  if ('command' in list) {
+    try {
+      ideas = await listIdeas($, list.command, statuses, TITLE_LOOKUP_MS)
+    } catch {
+      ideas = null
+    }
+  }
+
+  if (parsed.kind === 'next') {
+    // /groom-next-idea's own pick: the top of the same order.
+    const top = ideas?.[0]
+
+    return top === undefined ? null : titleFor(parsed.verb, top.id, top.name)
+  }
+
+  if (ideas === null) {
+    return titleFor(parsed.verb, parsed.id)
+  }
+
+  const idea = ideas.find(one => one.id === parsed.id)
+
+  return idea === undefined ? null : titleFor(parsed.verb, idea.id, idea.name)
 }
 
 const refreshIdeas = async ($: EngineInterface): Promise<void> => {
@@ -78,7 +147,157 @@ const refreshIdeas = async ($: EngineInterface): Promise<void> => {
   const ids = view.kind === 'ready' ? view.items.map(idea => idea.id) : []
 
   await update($, ideas, () => view)
-  await update($, selected, list => list.filter(id => ids.includes(id)))
+  const picked = await update($, selected, list => list.filter(id => ids.includes(id)))
+
+  // A form whose Idea left the list (or the selection) goes with it.
+  await update($, editing, form => (form === null || picked.includes(form.id) ? form : null))
+}
+
+// The tracker's Read and Edit commands, or null when the pane can't run them
+// (no tracker doc, a local-files tracker, an older doc's prose Edit line).
+const readRecordCommands = async ($: EngineInterface): Promise<RecordCommands | null> => {
+  try {
+    return findRecordCommands(await $.fs.read(TRACKER_DOC))
+  } catch {
+    return null
+  }
+}
+
+const runOrThrow = async ($: EngineInterface, argv: string[]): Promise<string> => {
+  const { exitCode, stdout, stderr } = await $.process.run(argv, { timeoutMs: 30_000 })
+
+  if (exitCode !== 0) {
+    throw new Error(firstLine(stderr) || `exit code ${exitCode}`)
+  }
+
+  return stdout
+}
+
+const readRecord = async ($: EngineInterface, commands: RecordCommands, id: number): Promise<IdeaRecord> =>
+  parseRecord(await runOrThrow($, fillArgv(commands.read, { n: String(id) })))
+
+const writeRecord = ($: EngineInterface, commands: RecordCommands, id: number, name: string, body: string) =>
+  runOrThrow($, fillArgv(commands.edit, { n: String(id), name, body }))
+
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+// The Idea as the tracker holds it now, with the commands to write it back;
+// or, when the pane can't read or write this tracker, /edit-idea in the chat
+// with `fallbackArgs` instead, as before, and null.
+const readForEdit = async (
+  $: EngineInterface,
+  id: number,
+  fallbackArgs: string,
+): Promise<{ commands: RecordCommands; record: IdeaRecord } | null> => {
+  const commands = await readRecordCommands($)
+
+  if (commands !== null) {
+    try {
+      return { commands, record: await readRecord($, commands, id) }
+    } catch {
+      // Falls through to the chat.
+    }
+  }
+
+  await runSkill($, 'edit-idea', fallbackArgs)
+
+  return null
+}
+
+// Opens the edit form on the Idea as the tracker holds it now.
+const openEditor = async ($: EngineInterface, id: number): Promise<void> => {
+  const found = await readForEdit($, id, String(id))
+
+  if (found === null) {
+    return
+  }
+
+  const { record } = found
+
+  await update($, editing, () => ({
+    id,
+    draft: { name: record.name, description: record.description, score: String(record.score) },
+    base: { title: record.title, body: record.body },
+    notice: null,
+  }))
+}
+
+const setNotice = ($: EngineInterface, notice: string) =>
+  update($, editing, form => (form === null ? form : { ...form, notice }))
+
+// Writes the form, unless the Idea changed since it was read: then the form
+// keeps the person's text and takes the new record as its base, so a second
+// Save is a choice to overwrite.
+const saveEdit = async ($: EngineInterface): Promise<void> => {
+  const form = await read($, editing)
+  const commands = await readRecordCommands($)
+
+  if (form === null || commands === null) {
+    return
+  }
+
+  const problem = draftProblem(form.draft)
+
+  if (problem !== null) {
+    await setNotice($, problem)
+
+    return
+  }
+
+  try {
+    const latest = await readRecord($, commands, form.id)
+
+    if (latest.title !== form.base.title || latest.body !== form.base.body) {
+      await update($, editing, current =>
+        current === null
+          ? current
+          : {
+              ...current,
+              base: { title: latest.title, body: latest.body },
+              notice: `#${form.id} changed since you opened it (now "${latest.name}", ${latest.score} pts). Save again to write your text over it.`,
+            },
+      )
+
+      return
+    }
+
+    const body = composeBody(latest.body, Number(form.draft.score.trim()), form.draft.description)
+
+    await writeRecord($, commands, form.id, form.draft.name.trim(), body)
+  } catch (error) {
+    await setNotice($, `Couldn't save #${form.id}: ${errorMessage(error)}`)
+
+    return
+  }
+
+  await update($, editing, () => null)
+  $.ui.toast(`Saved #${form.id}.`)
+  await refreshIdeas($)
+}
+
+// Vote + or - by one, never below 0: written directly where the tracker
+// allows, else (or when the write fails) by /edit-idea in the chat.
+const vote = async ($: EngineInterface, id: number, by: 1 | -1): Promise<void> => {
+  const fallbackArgs = `${id} vote ${by > 0 ? 'up' : 'down'}`
+  const found = await readForEdit($, id, fallbackArgs)
+
+  if (found === null) {
+    return
+  }
+
+  const { commands, record } = found
+  const score = Math.max(0, record.score + by)
+
+  try {
+    await writeRecord($, commands, id, record.title, composeBody(record.body, score, record.description))
+  } catch {
+    await runSkill($, 'edit-idea', fallbackArgs)
+
+    return
+  }
+
+  $.ui.toast(`#${id}: ${score} pts.`)
+  await refreshIdeas($)
 }
 
 const loadSkills = async ($: EngineInterface): Promise<SkillRow[]> => {
@@ -158,6 +377,20 @@ export const register: Register = on => {
     }
   })
 
+  // Typing /groom-idea 42 (or another Idea skill) names the session
+  // "Grooming idea #42 - <name>", unless the person named it themselves.
+  on('classic.UserPromptSubmit', async ($, e, next) => {
+    const result = await next(e)
+
+    if (!mayRename(e.session_title) || !mayRename(result.sessionTitle)) {
+      return result
+    }
+
+    const title = await titleForPrompt($, e.prompt).catch(() => null)
+
+    return title === null ? result : { ...result, sessionTitle: title }
+  })
+
   // A skill run from the pane (or typed) may have changed the backlog.
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
@@ -232,6 +465,7 @@ export const register: Register = on => {
     const picked = await read($, selected)
     const pickedIds = picked.join(' ')
     const pickedId = picked.length === 1 ? String(picked[0]) : null
+    const form = await read($, editing)
     // /merge-ideas takes only `new` Ideas, the first picked surviving.
     const isMergeable =
       picked.length > 1 &&
@@ -246,11 +480,13 @@ export const register: Register = on => {
         <Button
           key={`idea-${idea.id}`}
           plain
-          onPress={() =>
-            update($, selected, list =>
+          onPress={async () => {
+            // Picking another Idea throws an open form away.
+            await update($, editing, () => null)
+            await update($, selected, list =>
               list.includes(idea.id) ? list.filter(id => id !== idea.id) : [...list, idea.id],
             )
-          }
+          }}
         >
           {isPicked ? '> ' : '  '}#{idea.id} {truncate(idea.name, Math.max(8, width - meta.length - 10))}{' '}
           <Text dimColor>{meta}</Text>
@@ -278,13 +514,51 @@ export const register: Register = on => {
       ) : (
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
           {pickedId !== null && <Button key="groom" label="Groom" variant="primary" onPress={() => runSkill($, 'groom-idea', pickedId)} />}
-          {pickedId !== null && <Button key="vote-up" label="Vote +" hotkey="u" onPress={() => runSkill($, 'edit-idea', `${pickedId} vote up`)} />}
-          {pickedId !== null && <Button key="vote-down" label="Vote -" hotkey="d" onPress={() => runSkill($, 'edit-idea', `${pickedId} vote down`)} />}
-          {pickedId !== null && <Button key="edit" label="Edit" onPress={() => runSkill($, 'edit-idea', pickedId)} />}
+          {pickedId !== null && <Button key="vote-up" label="Vote +" hotkey="u" onPress={() => vote($, Number(pickedId), 1)} />}
+          {pickedId !== null && <Button key="vote-down" label="Vote -" hotkey="d" onPress={() => vote($, Number(pickedId), -1)} />}
+          {pickedId !== null && <Button key="edit" label="Edit" onPress={() => openEditor($, Number(pickedId))} />}
           {isMergeable && <Button key="merge" label={`Merge into #${picked[0]}`} onPress={() => runSkill($, 'merge-ideas', pickedIds)} />}
           <Button key="view" label="Details" onPress={() => runSkill($, 'view-ideas', pickedIds)} />
           <Button key="reject" label="Reject" onPress={() => runSkill($, 'reject-idea', pickedIds)} />
-          <Button key="clear" label="Clear" onPress={() => update($, selected, () => [])} />
+          <Button
+            key="clear"
+            label="Clear"
+            onPress={async () => {
+              await update($, editing, () => null)
+              await update($, selected, () => [])
+            }}
+          />
+        </Box>
+      )
+
+    // Each field keeps the person's typing in the form; Enter in any of them saves.
+    const field = (name: keyof EditForm['draft']) => ({
+      value: form?.draft[name] ?? '',
+      onInput: (value: string) =>
+        void update($, editing, current =>
+          current === null ? current : { ...current, draft: { ...current.draft, [name]: value }, notice: null },
+        ),
+      onSubmit: async (value: string) => {
+        await update($, editing, current =>
+          current === null ? current : { ...current, draft: { ...current.draft, [name]: value } },
+        )
+        await saveEdit($)
+      },
+    })
+    const problem = form === null ? null : draftProblem(form.draft)
+
+    const editor =
+      form === null || String(form.id) !== pickedId ? null : (
+        <Box flexDirection="column" marginTop={1}>
+          <Text bold>Edit #{form.id}</Text>
+          <Input key="edit-name" label="Name " {...field('name')} submitLabel="save" />
+          <Input key="edit-description" label="Description " rows={4} {...field('description')} submitLabel="save" />
+          <Input key="edit-score" label="Score " {...field('score')} submitLabel="save" />
+          {(form.notice ?? problem) !== null && <Text dimColor>{form.notice ?? problem}</Text>}
+          <Box flexDirection="row" flexWrap="wrap" gap={1}>
+            {problem === null && <Button key="edit-save" label="Save" variant="primary" onPress={() => saveEdit($)} />}
+            <Button key="edit-cancel" label="Cancel" onPress={() => update($, editing, () => null)} />
+          </Box>
         </Box>
       )
 
@@ -293,6 +567,7 @@ export const register: Register = on => {
         {header}
         {list}
         <Box marginTop={1}>{actions}</Box>
+        {editor}
         <Input
           key="add"
           label="New Idea "

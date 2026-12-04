@@ -63,6 +63,6 @@ Used by the Idea skills (`/add-idea`, `/view-ideas`, `/groom-idea` and the rest,
 - **Create**: `glab issue create --title "<name>" --description "<body>" --label idea,idea:new`.
 - **Read**: `glab issue view <n> -F json`.
 - **List by status**: `glab issue list --label idea,idea:<status> --all -O json`.
-- **Edit name, description, score or links**: rewrite the title or the description lines in place with `glab issue update <n> --title "..."` / `--description "..."`.
+- **Edit name, description, score or links**: write the title and the whole description back in one command, every line you are not changing kept as it was: `glab issue update <n> --title "<name>" --description "<body>"`.
 - **Set status**: `glab issue update <n> --unlabel idea:<old> --label idea:<new>`. Then match the issue's state to the status: `done` or `rejected` → `glab issue close <n>` (the label tells the two apart); any other status on a closed issue → `glab issue reopen <n>`.
 - **Merge away**: `glab issue note <n> --message "Merged into #<survivor>."`, then `glab issue update <n> --unlabel idea:new`, then `glab issue close <n>`. A closed Idea with no status label was merged away; its last note names the survivor.

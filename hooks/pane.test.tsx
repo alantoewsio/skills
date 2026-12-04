@@ -31,19 +31,39 @@ const SKILLS: Record<string, string> = {
   tdd: '---\nname: tdd\ndescription: Test-driven development.\n---\n',
 }
 
+// A tracker doc whose Read and Edit lines the pane can run itself (ADR 0007).
+const WRITABLE_DOC = [
+  '- **Read**: `gh issue view <n> --json number,title,body,labels,state,createdAt`.',
+  TRACKER_DOC,
+  '- **Edit name, description, score or links**: write the title and the whole body back in one command, every body line you are not changing kept as it was: `gh issue edit <n> --title "<name>" --body "<body>"`.',
+].join('\n')
+
 type Run = { command: string; args: string }
+type Issue = { number: number; title: string; body: string }
 
 // Stands in for the engine: the tracker, the repo's files and the session's
-// commands. `runs` collects every command the pane sends into the session.
+// commands. `runs` collects every command the pane sends into the session;
+// `issues` is the tracker, and `edits` every edit the pane wrote to it.
 const engine = (
   on: On,
-  options: { trackerDoc?: string } = {},
-): Run[] => {
-  const runs: Run[] = []
+  options: { trackerDoc?: string; isEditFailing?: boolean } = {},
+): Run[] & { issues: Map<number, Issue>; edits: string[][] } => {
+  const runs = Object.assign([] as Run[], {
+    issues: new Map<number, Issue>(
+      Object.values(LISTS)
+        .flat()
+        .map(one => one as Issue)
+        .map(({ number, title, body }) => [number, { number, title, body }]),
+    ),
+    edits: [] as string[][],
+  })
 
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'dev-skills' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.toast', () => ({ value: undefined }))
+  // No settings hooks beneath: the prompt goes in as it is.
+  on('classic.UserPromptSubmit', () => ({}))
   on('fs.read', (_, e) => {
     const path = String(e.path).replaceAll('\\', '/')
 
@@ -68,6 +88,28 @@ const engine = (
     throw new Error(`ENOENT: ${path}`)
   })
   on('process.run', (_, e) => {
+    const done = (stdout: string) => ({
+      value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+    })
+    const [, , verb, n] = e.argv
+    const issue = runs.issues.get(Number(n))
+
+    if (verb === 'view' && issue !== undefined) {
+      return done(JSON.stringify(issue))
+    }
+
+    if (verb === 'edit' && options.isEditFailing === true) {
+      return { value: { exitCode: 1, stdout: '', stderr: 'HTTP 403', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+
+    if (verb === 'edit' && issue !== undefined) {
+      runs.edits.push([...e.argv])
+      issue.title = String(e.argv[e.argv.indexOf('--title') + 1])
+      issue.body = String(e.argv[e.argv.indexOf('--body') + 1])
+
+      return done('')
+    }
+
     const status = String(e.argv.find(one => one.startsWith('idea:'))).slice('idea:'.length)
 
     return {
@@ -181,4 +223,165 @@ test('the skills tab lists only the skills the person starts', async ($, on) => 
     { command: 'dev-skills:add-idea', args: '' },
     { command: 'ask-matt', args: '' },
   ])
+})
+
+test('typing an Idea skill names the session after the Idea', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+
+  expect((await $.classic.UserPromptSubmit({ prompt: '/groom-idea 9' })).sessionTitle).toBe(
+    'Grooming idea #9 - offline mode',
+  )
+  expect((await $.classic.UserPromptSubmit({ prompt: '/dev-skills:implement-idea 5' })).sessionTitle).toBe(
+    'Implementing idea #5 - ui plugin',
+  )
+  // The top-scored new Idea, as /groom-next-idea picks it.
+  expect((await $.classic.UserPromptSubmit({ prompt: '/groom-next-idea' })).sessionTitle).toBe(
+    'Grooming idea #9 - offline mode',
+  )
+  // The mod's own name gives way to the next step.
+  expect(
+    (
+      await $.classic.UserPromptSubmit({
+        prompt: '/implement-idea 9',
+        session_title: 'Grooming idea #9 - offline mode',
+      })
+    ).sessionTitle,
+  ).toBe('Implementing idea #9 - offline mode')
+})
+
+test("the session keeps its name when it isn't the mod's to change", async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+
+  // A name the person gave it.
+  expect(
+    (await $.classic.UserPromptSubmit({ prompt: '/groom-idea 9', session_title: 'pane work' })).sessionTitle,
+  ).toBeUndefined()
+  // A number that isn't an Idea (a ticket), and a prompt that isn't an Idea skill.
+  expect((await $.classic.UserPromptSubmit({ prompt: '/implement-idea 77' })).sessionTitle).toBeUndefined()
+  expect((await $.classic.UserPromptSubmit({ prompt: 'groom idea 9 please' })).sessionTitle).toBeUndefined()
+})
+
+test('a tracker the mod cannot list still names an Idea given by id', async ($, on) => {
+  engine(on, {
+    trackerDoc: '- **List by status**: scan `.scratch/ideas/*.md` for files with the matching `Status:` line.',
+  })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+
+  expect((await $.classic.UserPromptSubmit({ prompt: '/groom-idea 12' })).sessionTitle).toBe('Grooming idea #12')
+  expect((await $.classic.UserPromptSubmit({ prompt: '/groom-next-idea' })).sessionTitle).toBeUndefined()
+})
+
+const openEditOn9 = async ($: Engine, on: On) => {
+  const runs = engine(on, { trackerDoc: WRITABLE_DOC })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await openPane($)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'idea-9' })
+  await ui.press({ key: 'edit' })
+
+  return { runs, ui }
+}
+
+test('Edit fills a form from the tracker and Save writes it there, not in the chat', async ($, on) => {
+  const { runs, ui } = await openEditOn9($, on)
+
+  expect((await ui.find({ key: 'edit-name' }))?.text).toMatch(/offline mode/)
+  await ui.input({ key: 'edit-name', text: 'offline first', kind: 'change' })
+  await ui.input({ key: 'edit-description', text: 'Works offline.\nSyncs later.', kind: 'change' })
+  await ui.input({ key: 'edit-score', text: '5', kind: 'change' })
+  await ui.press({ key: 'edit-save' })
+
+  expect(await ui.find({ key: 'edit-save' })).toBeUndefined()
+  await ui.unmount()
+
+  expect(runs.edits).toEqual([
+    ['gh', 'issue', 'edit', '9', '--title', 'offline first', '--body', 'Score: 5\nLinked: none\n\nWorks offline.\nSyncs later.'],
+  ])
+  expect([...runs]).toEqual([])
+})
+
+test('a save over a change made since the form opened is refused once, keeping the text', async ($, on) => {
+  const { runs, ui } = await openEditOn9($, on)
+
+  await ui.input({ key: 'edit-name', text: 'mine', kind: 'change' })
+  // A vote in the chat lands while the form is open.
+  runs.issues.set(9, { number: 9, title: 'offline mode', body: 'Score: 4\nLinked: none\n\nWorks offline.' })
+  await ui.press({ key: 'edit-save' })
+
+  expect(runs.edits).toEqual([])
+  expect(await ui.find({ type: 'Text', text: /changed since you opened it.*4 pts/ })).toBeDefined()
+  expect((await ui.find({ key: 'edit-name' }))?.text).toMatch(/mine/)
+
+  await ui.press({ key: 'edit-save' })
+  await ui.unmount()
+
+  // The second Save is the person's choice: their whole text, Score included.
+  expect(runs.edits).toEqual([
+    ['gh', 'issue', 'edit', '9', '--title', 'mine', '--body', 'Score: 3\nLinked: none\n\nWorks offline.'],
+  ])
+})
+
+test('an invalid draft offers no Save, and picking another Idea throws the form away', async ($, on) => {
+  const { runs, ui } = await openEditOn9($, on)
+
+  await ui.input({ key: 'edit-score', text: '-2', kind: 'change' })
+  expect(await ui.find({ key: 'edit-save' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /whole number/ })).toBeDefined()
+
+  await ui.press({ key: 'idea-5' })
+  expect(await ui.find({ key: 'edit-name' })).toBeUndefined()
+  await ui.unmount()
+
+  expect(runs.edits).toEqual([])
+})
+
+test('votes write the Score directly, never below 0', async ($, on) => {
+  const runs = engine(on, { trackerDoc: WRITABLE_DOC })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await openPane($)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'idea-9' })
+  await ui.press({ key: 'vote-up' })
+  await ui.press({ key: 'idea-9' })
+  await ui.press({ key: 'idea-5' })
+  await ui.press({ key: 'vote-down' })
+  await ui.unmount()
+
+  expect(runs.edits).toEqual([
+    ['gh', 'issue', 'edit', '9', '--title', 'offline mode', '--body', 'Score: 4\nLinked: none\n\nWorks offline.'],
+    ['gh', 'issue', 'edit', '5', '--title', 'ui plugin', '--body', 'Score: 0\nLinked: none\n\nA pane.'],
+  ])
+  expect([...runs]).toEqual([])
+})
+
+test('a tracker doc the pane cannot write with edits in the chat, as before', async ($, on) => {
+  const runs = engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await openPane($)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'idea-9' })
+  await ui.press({ key: 'edit' })
+  expect(await ui.find({ key: 'edit-name' })).toBeUndefined()
+  await ui.unmount()
+
+  expect(runs.edits).toEqual([])
+  expect([...runs]).toEqual([{ command: 'dev-skills:edit-idea', args: '9' }])
+})
+
+test('a vote the tracker refuses goes to /edit-idea in the chat', async ($, on) => {
+  const runs = engine(on, { trackerDoc: WRITABLE_DOC, isEditFailing: true })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await openPane($)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'idea-9' })
+  await ui.press({ key: 'vote-up' })
+  await ui.unmount()
+
+  expect([...runs]).toEqual([{ command: 'dev-skills:edit-idea', args: '9 vote up' }])
 })

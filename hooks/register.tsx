@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { IdeaRow, IdeasView, ListedStatus, PaneTab, SkillRow } from '../types'
+import type { IdeaRow, IdeaStatus, IdeasView, ListedStatus, PaneTab, SkillRow } from '../types'
 import {
   commandFor,
   findListCommand,
@@ -12,17 +12,21 @@ import {
   sortIdeas,
 } from './backlog'
 import type { SkillEntry } from './backlog'
+import { mayRename, parseIdeaCommand, titleFor } from './session-title'
 
 // The dev-skills pane: a view over the skills, never a second home for
 // their work. Every write is a skill's slash command sent into the session
 // (ADR 0006); the only reads are repo files and the tracker doc's own
-// "List by status" command.
+// "List by status" command. Typing an Idea skill also names the session
+// after the Idea (session-title.ts).
 
 const PANE = 'dev-skills'
 const TITLE = 'Dev skills'
 const TRACKER_DOC = 'docs/agents/issue-tracker.md'
 const GLOSSARY = 'GLOSSARY.md'
 const LISTED: readonly ListedStatus[] = ['new', 'planning']
+// The prompt waits on the title lookup, so it gives up quickly.
+const TITLE_LOOKUP_MS = 10_000
 
 const tab = atom({ plugin: 'dev-skills', key: 'tab' } as const, 'ideas' as PaneTab)
 const ideas = atom({ plugin: 'dev-skills', key: 'ideas' } as const, { kind: 'loading' } as IdeasView, {
@@ -37,40 +41,95 @@ const isOpen = atom({ plugin: 'dev-skills', key: 'isOpen' } as const, false)
 
 const firstLine = (text: string): string => text.trim().split(/\r?\n/)[0] ?? ''
 
-const loadIdeas = async ($: EngineInterface): Promise<IdeasView> => {
+// The tracker doc's "List by status" command, or why there is none.
+const readListCommand = async ($: EngineInterface): Promise<{ command: string } | { reason: string }> => {
   let doc: string
 
   try {
     doc = await $.fs.read(TRACKER_DOC)
   } catch {
-    return { kind: 'manual', reason: `No ${TRACKER_DOC} here. Run /setup-dev-skills first.` }
+    return { reason: `No ${TRACKER_DOC} here. Run /setup-dev-skills first.` }
   }
 
   const command = findListCommand(doc)
 
-  if (command === null) {
-    return { kind: 'manual', reason: "This tracker's list isn't one command the pane can run." }
+  return command === null ? { reason: "This tracker's list isn't one command the pane can run." } : { command }
+}
+
+// Every Idea in these statuses, by the tracker's own List command; throws
+// when one of the lists fails.
+const listIdeas = async (
+  $: EngineInterface,
+  command: string,
+  statuses: readonly IdeaStatus[],
+  timeoutMs: number,
+): Promise<IdeaRow[]> => {
+  const lists = await Promise.all(
+    statuses.map(async status => {
+      const { exitCode, stdout, stderr } = await $.process.run(listArgv(command, status), { timeoutMs })
+
+      if (exitCode !== 0) {
+        throw new Error(firstLine(stderr) || `exit code ${exitCode}`)
+      }
+
+      return parseIdeas(stdout, status)
+    }),
+  )
+
+  return sortIdeas(lists.flat())
+}
+
+const loadIdeas = async ($: EngineInterface): Promise<IdeasView> => {
+  const list = await readListCommand($)
+
+  if ('reason' in list) {
+    return { kind: 'manual', reason: list.reason }
   }
 
   try {
-    const lists = await Promise.all(
-      LISTED.map(async status => {
-        const { exitCode, stdout, stderr } = await $.process.run(listArgv(command, status), {
-          timeoutMs: 30_000,
-        })
-
-        if (exitCode !== 0) {
-          throw new Error(firstLine(stderr) || `exit code ${exitCode}`)
-        }
-
-        return parseIdeas(stdout, status)
-      }),
-    )
-
-    return { kind: 'ready', items: sortIdeas(lists.flat()) }
+    return { kind: 'ready', items: await listIdeas($, list.command, LISTED, 30_000) }
   } catch (error) {
     return { kind: 'manual', reason: `Couldn't list Ideas: ${error instanceof Error ? error.message : String(error)}` }
   }
+}
+
+// The session's name for an Idea skill the person typed, or null to leave
+// it as it is. A tracker that can't be listed still names an Idea given by
+// id, without its name; one given by id that isn't an Idea (a ticket) names
+// nothing.
+const titleForPrompt = async ($: EngineInterface, prompt: string): Promise<string | null> => {
+  const parsed = parseIdeaCommand(prompt)
+
+  if (parsed === null) {
+    return null
+  }
+
+  const list = await readListCommand($)
+  const statuses = parsed.kind === 'next' ? (['new'] as const) : parsed.statuses
+  let ideas: IdeaRow[] | null = null
+
+  if ('command' in list) {
+    try {
+      ideas = await listIdeas($, list.command, statuses, TITLE_LOOKUP_MS)
+    } catch {
+      ideas = null
+    }
+  }
+
+  if (parsed.kind === 'next') {
+    // /groom-next-idea's own pick: the top of the same order.
+    const top = ideas?.[0]
+
+    return top === undefined ? null : titleFor(parsed.verb, top.id, top.name)
+  }
+
+  if (ideas === null) {
+    return titleFor(parsed.verb, parsed.id)
+  }
+
+  const idea = ideas.find(one => one.id === parsed.id)
+
+  return idea === undefined ? null : titleFor(parsed.verb, idea.id, idea.name)
 }
 
 const refreshIdeas = async ($: EngineInterface): Promise<void> => {
@@ -156,6 +215,20 @@ export const register: Register = on => {
         ? 'Dev skills pane opened.'
         : 'Dev skills pane is ready, but this session has no screen to draw it on.',
     }
+  })
+
+  // Typing /groom-idea 42 (or another Idea skill) names the session
+  // "Grooming idea #42 - <name>", unless the person named it themselves.
+  on('classic.UserPromptSubmit', async ($, e, next) => {
+    const result = await next(e)
+
+    if (!mayRename(e.session_title) || !mayRename(result.sessionTitle)) {
+      return result
+    }
+
+    const title = await titleForPrompt($, e.prompt).catch(() => null)
+
+    return title === null ? result : { ...result, sessionTitle: title }
   })
 
   // A skill run from the pane (or typed) may have changed the backlog.

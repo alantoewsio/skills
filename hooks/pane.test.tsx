@@ -44,6 +44,8 @@ const engine = (
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'dev-skills' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
+  // No settings hooks beneath: the prompt goes in as it is.
+  on('classic.UserPromptSubmit', () => ({}))
   on('fs.read', (_, e) => {
     const path = String(e.path).replaceAll('\\', '/')
 
@@ -181,4 +183,52 @@ test('the skills tab lists only the skills the person starts', async ($, on) => 
     { command: 'dev-skills:add-idea', args: '' },
     { command: 'ask-matt', args: '' },
   ])
+})
+
+test('typing an Idea skill names the session after the Idea', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+
+  expect((await $.classic.UserPromptSubmit({ prompt: '/groom-idea 9' })).sessionTitle).toBe(
+    'Grooming idea #9 - offline mode',
+  )
+  expect((await $.classic.UserPromptSubmit({ prompt: '/dev-skills:implement-idea 5' })).sessionTitle).toBe(
+    'Implementing idea #5 - ui plugin',
+  )
+  // The top-scored new Idea, as /groom-next-idea picks it.
+  expect((await $.classic.UserPromptSubmit({ prompt: '/groom-next-idea' })).sessionTitle).toBe(
+    'Grooming idea #9 - offline mode',
+  )
+  // The mod's own name gives way to the next step.
+  expect(
+    (
+      await $.classic.UserPromptSubmit({
+        prompt: '/implement-idea 9',
+        session_title: 'Grooming idea #9 - offline mode',
+      })
+    ).sessionTitle,
+  ).toBe('Implementing idea #9 - offline mode')
+})
+
+test("the session keeps its name when it isn't the mod's to change", async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+
+  // A name the person gave it.
+  expect(
+    (await $.classic.UserPromptSubmit({ prompt: '/groom-idea 9', session_title: 'pane work' })).sessionTitle,
+  ).toBeUndefined()
+  // A number that isn't an Idea (a ticket), and a prompt that isn't an Idea skill.
+  expect((await $.classic.UserPromptSubmit({ prompt: '/implement-idea 77' })).sessionTitle).toBeUndefined()
+  expect((await $.classic.UserPromptSubmit({ prompt: 'groom idea 9 please' })).sessionTitle).toBeUndefined()
+})
+
+test('a tracker the mod cannot list still names an Idea given by id', async ($, on) => {
+  engine(on, {
+    trackerDoc: '- **List by status**: scan `.scratch/ideas/*.md` for files with the matching `Status:` line.',
+  })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+
+  expect((await $.classic.UserPromptSubmit({ prompt: '/groom-idea 12' })).sessionTitle).toBe('Grooming idea #12')
+  expect((await $.classic.UserPromptSubmit({ prompt: '/groom-next-idea' })).sessionTitle).toBeUndefined()
 })

@@ -1,6 +1,6 @@
 // Pure logic for the dev-skills pane: no `$`, so tests run it directly.
 
-import type { IdeaRow, ListedStatus, SkillRow } from '../types'
+import type { IdeaRow, IdeaStatus, SkillRow } from '../types'
 
 export type SkillEntry = SkillRow & { isUserInvoked: boolean }
 
@@ -80,7 +80,7 @@ const addedOf = (body: string, createdAt: string): string =>
   body.match(/^Added:\s*(\d{4}-\d{2}-\d{2})/m)?.[1] ?? createdAt.slice(0, 10)
 
 // Reads a tracker's JSON list (GitHub's or GitLab's field names) as Ideas.
-export const parseIdeas = (json: string, status: ListedStatus): IdeaRow[] => {
+export const parseIdeas = (json: string, status: IdeaStatus): IdeaRow[] => {
   const raw: unknown = JSON.parse(json)
 
   if (!Array.isArray(raw)) {

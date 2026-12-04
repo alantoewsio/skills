@@ -4,10 +4,13 @@
 // The Idea statuses the pane lists.
 export type ListedStatus = 'new' | 'planning'
 
+// Every Idea status.
+export type IdeaStatus = ListedStatus | 'development' | 'done' | 'rejected'
+
 export type IdeaRow = {
   id: number
   name: string
-  status: ListedStatus
+  status: IdeaStatus
   score: number
   added: string
 }

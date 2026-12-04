@@ -16,6 +16,17 @@ Under every tab: **What next?** runs `/ask-matt`, **Status** runs `/get-project-
 
 The pane never does a skill's work itself. Every button sends the matching slash command into the chat, as if you had typed it (Groom on Idea 9 sends `/groom-idea 9`), and the conversation runs as normal. To read the Idea Backlog it runs your tracker doc's own **List by status** command, read-only, and it re-reads the list after every turn, so a change a skill makes shows up on its own.
 
+It also names the session after the **Idea** you are working on. Type `/groom-idea 42` and the session is named `Grooming idea #42 - Offline mode`, the name read from the same list. The other Idea skills do the same:
+
+| You type | The session is named |
+| --- | --- |
+| `/groom-idea <id>`, `/groom-next-idea` | `Grooming idea #<id> - <name>` |
+| `/to-spec-idea <id>` | `Writing spec for idea #<id> - <name>` |
+| `/to-tickets-idea <id>` | `Writing tickets for idea #<id> - <name>` |
+| `/implement-idea <id>`, `/implement-spec-idea <id>` | `Implementing idea #<id> - <name>` |
+
+The `-visual` variants count too. This works whether or not the pane is open.
+
 ## When to reach for it
 
 Open it with `/dev-skills` when you want to see the backlog, or forget which skill comes next. It opens only when you ask, and closes like any other pane.
@@ -30,10 +41,15 @@ Open it with `/dev-skills` when you want to see the backlog, or forget which ski
 
 **Why isn't Merge offered?** `/merge-ideas` merges only `new` Ideas, so the pane offers Merge only when every Idea you picked is `new`. The first one you picked survives.
 
+**The session kept its old name.** The mod never replaces a name you gave the session (with `/rename`, `--name`, or the sidebar). It renames only a session with no name of its own, or one it named itself, so a session that moves from grooming to implementing follows along. It also leaves the name alone when the number you typed is not an Idea (a ticket's number, say), when you named no id (`/to-spec-idea` alone, or a spec or ticket path), and on `/groom-next-idea` when the tracker can't be listed. A tracker it can't list (local files) still gets `Grooming idea #42`, without the name.
+
+**Does a pane button name the session too?** Only if Claude Code treats the pane's command as a submitted prompt, as it does a typed one. Typing the command always works.
+
 ## It's working if
 
 - `/dev-skills` opens the pane, and the Ideas tab matches what `/view-ideas` lists (plus the Ideas in `planning`).
 - Pressing Groom puts `/groom-idea <id>` into the chat, and the Idea moves to `planning` in the list once the turn ends.
+- Typing `/groom-idea <id>` in a fresh session names it `Grooming idea #<id> - <name>` in the session list.
 - Deleting the plugin's `hooks/` folder leaves every skill working, unchanged, from a typed command.
 
 ## Where it fits

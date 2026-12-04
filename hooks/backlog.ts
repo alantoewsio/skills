@@ -8,17 +8,107 @@ export type SkillEntry = SkillRow & { isUserInvoked: boolean }
 // command: the text in its first backticks, with `<status>` still in it.
 // A pipe, redirect or subshell means it needs a shell, which the pane
 // doesn't run, so the pane falls back to its Refresh button.
-export const findListCommand = (trackerDoc: string): string | null => {
+export const findListCommand = (trackerDoc: string): string | null =>
+  findCommand(trackerDoc, 'List by status', ['status'])
+
+// The command in the first backticks of the operation labelled `label`, when
+// it holds every placeholder and needs no shell once they are taken out.
+const findCommand = (trackerDoc: string, label: string, placeholders: readonly string[]): string | null => {
   const line = trackerDoc
     .split(/\r?\n/)
-    .find(one => /\*\*List by status\*\*/.test(one))
+    .find(one => one.includes(`**${label}**`))
   const command = line?.match(/`([^`]+)`/)?.[1]?.trim()
 
-  if (command === undefined || !command.includes('<status>')) {
+  if (command === undefined || placeholders.some(name => !command.includes(`<${name}>`))) {
     return null
   }
 
-  return /[|<>;&$`]/.test(command.replace('<status>', '')) ? null : command
+  const bare = placeholders.reduce((text, name) => text.replaceAll(`<${name}>`, ''), command)
+
+  return /[|<>;&$`]/.test(bare) ? null : command
+}
+
+export type RecordCommands = { read: string; edit: string }
+
+// The tracker's Read and Edit operations, when both are single commands the
+// pane can fill in (ADR 0007). A local-files tracker has neither.
+export const findRecordCommands = (trackerDoc: string): RecordCommands | null => {
+  const read = findCommand(trackerDoc, 'Read', ['n'])
+  const edit = findCommand(trackerDoc, 'Edit name, description, score or links', ['n', 'name', 'body'])
+
+  return read === null || edit === null ? null : { read, edit }
+}
+
+// Splits the command first, then swaps each `<placeholder>` inside a token,
+// so a value is always whole arguments' text and never parsed as a command.
+export const fillArgv = (command: string, values: Record<string, string>): string[] =>
+  splitArgv(command).map(token =>
+    token.replace(/<(\w+)>/g, (whole, name: string) => values[name] ?? whole),
+  )
+
+export type IdeaRecord = {
+  id: number
+  name: string
+  description: string
+  score: number
+  // The title and body as read, to tell whether they changed before a write.
+  title: string
+  body: string
+}
+
+const RECORD_LINE = /^(Score|Linked|Added):/
+
+// The record lines (`Score:`, `Linked:`, `Added:`) the body opens with, and
+// the description after them. A body that opens with anything else (an issue
+// written outside the skills) is all description.
+const splitBody = (body: string): { head: string[]; description: string } => {
+  const lines = body.replace(/\r\n/g, '\n').split('\n')
+  const end = lines.findIndex(line => !RECORD_LINE.test(line))
+  const head = end === -1 ? lines : lines.slice(0, end)
+
+  return { head, description: lines.slice(head.length).join('\n').trim() }
+}
+
+// Reads the tracker's Read output (GitHub's or GitLab's field names).
+export const parseRecord = (json: string): IdeaRecord => {
+  const issue = JSON.parse(json) as RawIssue
+  const body = issue.body ?? issue.description ?? ''
+  const title = issue.title ?? ''
+
+  return {
+    id: issue.number ?? issue.iid ?? 0,
+    name: title,
+    description: splitBody(body).description,
+    score: scoreOf(body),
+    title,
+    body,
+  }
+}
+
+// The body to write: the new Score and description, every other record line
+// kept as it was, in its place. A body with no record lines gets the Record
+// format's own.
+export const composeBody = (body: string, score: number, description: string): string => {
+  const { head } = splitBody(body)
+  const scoreLine = `Score: ${score}`
+  const lines = head.length === 0 ? [scoreLine, 'Linked: none'] : head.map(line => (/^Score:/.test(line) ? scoreLine : line))
+
+  return [...(lines.some(line => line === scoreLine) ? lines : [scoreLine, ...lines]), '', description.trim()].join('\n')
+}
+
+export type Draft = { name: string; description: string; score: string }
+
+// Why a draft can't be saved, or null when it can.
+export const draftProblem = (draft: Draft): string | null => {
+  if (draft.name.trim() === '') {
+    return 'The name is empty.'
+  }
+
+  if (/[\r\n]/.test(draft.name.trim())) {
+    return 'The name must be one line.'
+  }
+
+  return /^\d+$/.test(draft.score.trim()) ? null : 'The Score must be a whole number, 0 or more.'
 }
 
 // Splits a command line into argv, honouring single and double quotes.

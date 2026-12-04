@@ -14,7 +14,9 @@ It has three tabs:
 
 Under every tab: **What next?** runs `/ask-matt`, **Status** runs `/get-project-status`, and **Architecture** runs `/architecture-visuals`.
 
-The pane never does a skill's work itself. Every button sends the matching slash command into the chat, as if you had typed it (Groom on Idea 9 sends `/groom-idea 9`), and the conversation runs as normal. To read the Idea Backlog it runs your tracker doc's own **List by status** command, read-only, and it re-reads the list after every turn, so a change a skill makes shows up on its own.
+The pane never does a skill's work itself. Almost every button sends the matching slash command into the chat, as if you had typed it (Groom on Idea 9 sends `/groom-idea 9`), and the conversation runs as normal. To read the Idea Backlog it runs your tracker doc's own **List by status** command, read-only, and it re-reads the list after every turn, so a change a skill makes shows up on its own.
+
+The exceptions are **Edit**, **Vote +** and **Vote -**, which leave the chat alone. **Edit** opens a form in the pane with the Idea's name, description and Score as the tracker holds them; **Save** writes them back with your tracker doc's own **Read** and **Edit** commands and shows a toast. The votes write the Score the same way, one up or down, never below 0. The chat sees nothing, and Claude doesn't spend a turn on it.
 
 It also names the session after the **Idea** you are working on. Type `/groom-idea 42` and the session is named `Grooming idea #42 - Offline mode`, the name read from the same list. The other Idea skills do the same:
 
@@ -39,6 +41,12 @@ Open it with `/dev-skills` when you want to see the backlog, or forget which ski
 
 **A button says the skill isn't available.** The pane runs the plugin's own command (`/dev-skills:groom-idea`) where the session has it, else the bare name (`/groom-idea`). If neither is installed, it tells you so and runs nothing.
 
+**Edit sent `/edit-idea` into the chat instead of opening the form.** The form needs your tracker doc's **Read** and **Edit name, description, score or links** lines to each be one command, the Edit one with `<n>`, `<name>` and `<body>` in it. A local-files tracker has no such command, and a tracker doc written before the form still spells Edit out in prose. Re-run `/setup-dev-skills` to rewrite it. Until then, and whenever reading the Idea fails, Edit and the votes run `/edit-idea` in the chat as before. So does a vote the tracker refuses to write. A Save the tracker refuses stays in the form with the error, so your text isn't lost.
+
+**Save said the Idea changed since I opened it.** Something else (a skill in the chat, a teammate on GitHub) changed the Idea while your form was open. The pane refuses that first save, keeps your text in the form, and shows what the Idea holds now. Press **Save** again to write your text over it, or **Cancel** to keep theirs.
+
+**Where did my half-typed edit go?** Picking another Idea, **Clear** or **Cancel** throws the form away. Nothing is written until you press **Save** (or Enter in a field).
+
 **Why isn't Merge offered?** `/merge-ideas` merges only `new` Ideas, so the pane offers Merge only when every Idea you picked is `new`. The first one you picked survives.
 
 **The session kept its old name.** The mod never replaces a name you gave the session (with `/rename`, `--name`, or the sidebar). It renames only a session with no name of its own, or one it named itself, so a session that moves from grooming to implementing follows along. It also leaves the name alone when the number you typed is not an Idea (a ticket's number, say), when you named no id (`/to-spec-idea` alone, or a spec or ticket path), and on `/groom-next-idea` when the tracker can't be listed. A tracker it can't list (local files) still gets `Grooming idea #42`, without the name.
@@ -49,6 +57,7 @@ Open it with `/dev-skills` when you want to see the backlog, or forget which ski
 
 - `/dev-skills` opens the pane, and the Ideas tab matches what `/view-ideas` lists (plus the Ideas in `planning`).
 - Pressing Groom puts `/groom-idea <id>` into the chat, and the Idea moves to `planning` in the list once the turn ends.
+- Pressing Edit on a GitHub or GitLab tracker opens a form; Save changes the Idea on the tracker and in the list, and nothing appears in the chat.
 - Typing `/groom-idea <id>` in a fresh session names it `Grooming idea #<id> - <name>` in the session list.
 - Deleting the plugin's `hooks/` folder leaves every skill working, unchanged, from a typed command.
 

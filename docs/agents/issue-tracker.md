@@ -67,6 +67,6 @@ Used by the Idea skills (`/add-idea`, `/view-ideas`, `/groom-idea` and the rest,
 - **Create**: `gh issue create --title "<name>" --body "<body>" --label idea --label idea:new`.
 - **Read**: `gh issue view <n> --json number,title,body,labels,state,createdAt`.
 - **List by status**: `gh issue list --label idea --label idea:<status> --state all --limit 1000 --json number,title,body,createdAt`.
-- **Edit name, description, score or links**: rewrite the title or the body lines in place with `gh issue edit <n> --title "..."` / `--body "..."`.
+- **Edit name, description, score or links**: write the title and the whole body back in one command, every body line you are not changing kept as it was: `gh issue edit <n> --title "<name>" --body "<body>"`.
 - **Set status**: `gh issue edit <n> --remove-label idea:<old> --add-label idea:<new>`. Then match the issue's state to the status: `done` → `gh issue close <n> --reason completed`; `rejected` → `gh issue close <n> --reason "not planned"`; any other status on a closed issue → `gh issue reopen <n>`.
 - **Merge away**: `gh issue comment <n> --body "Merged into #<survivor>."`, then `gh issue edit <n> --remove-label idea:new`, then `gh issue close <n> --reason "not planned"`. A closed Idea with no status label was merged away; its last comment names the survivor.

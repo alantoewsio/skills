@@ -29,12 +29,22 @@ export type IdeasView =
   | { kind: 'ready'; items: IdeaRow[] }
   | { kind: 'manual'; reason: string }
 
+// The open edit form: the Idea, the person's text, and the title and body
+// as read when it opened, to refuse a save over a change made since.
+export type EditForm = {
+  id: number
+  draft: { name: string; description: string; score: string }
+  base: { title: string; body: string }
+  notice: string | null
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'dev-skills': {
       tab: PaneTab
       ideas: Shaped<IdeasView>
       selected: number[]
+      editing: Shaped<EditForm | null>
       skills: Shaped<SkillRow[]>
       glossary: string
       isOpen: boolean

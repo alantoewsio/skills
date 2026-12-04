@@ -2,7 +2,7 @@
 
 The skills are harness-neutral text, and `SCOPE.md` turns away harness-specific branches. A desktop UI that guides the user (a live **Idea Backlog**, the next skill one click away) can only be built with one harness's extension mechanism. We allow it, on one condition: a harness-specific (or harness-type-specific, such as desktop vs CLI) helper is in scope when it only exposes capabilities the harness-neutral skills already provide. It never changes what a skill does, and no skill depends on it or mentions it. The test: delete the helper, and every skill still works, unchanged, from a typed command.
 
-The first helper is a Claude Code mod (the dev-skills pane, `hooks/` and `types/` at the plugin root), shipped inside the `dev-skills` plugin so one install brings skills and UI together. Every write it offers sends a skill's slash command into the session; it never writes to the **Issue tracker** itself. Where it reads, it reads repo files or the same tracker operations the skills use. A Codex UI waits for Codex to render MCP Apps reliably, and will be a second view over the same core.
+The first helper is a Claude Code mod (the dev-skills pane, `hooks/` and `types/` at the plugin root), shipped inside the `dev-skills` plugin so one install brings skills and UI together. Every write it offers sends a skill's slash command into the session, except an **Idea**'s name, description and Score, which [ADR 0007](./0007-pane-writes-through-tracker-commands.md) lets it write through the tracker doc's own commands. Where it reads, it reads repo files or the same tracker operations the skills use. A Codex UI waits for Codex to render MCP Apps reliably, and will be a second view over the same core.
 
 ## Considered Options
 

@@ -26,6 +26,8 @@ Under every tab: **What next?** runs `/ask-matt`, **Status** runs `/get-project-
 
 The pane never does a skill's work itself. Almost every button sends the matching slash command into the chat, as if you had typed it (Groom on Idea 9 sends `/groom-idea 9`), and the conversation runs as normal. To read the Idea Backlog it runs your tracker doc's own **List by status** command, read-only, and it re-reads the list after every turn, so a change a skill makes shows up on its own.
 
+Every button that sends a command has a Copy icon (⧉) right after it. Press it to copy that command instead of sending it, so you can paste it into another session: it copies exactly what the button would send, plugin prefix included (`/dev-skills:implement-idea 14`), and a toast says `Copied /dev-skills:implement-idea 14`. Where the surface you pressed it on has no clipboard path, the toast shows the whole command instead, for you to select and copy by hand. Buttons that send nothing (Edit, Vote +, Vote -, Details, Clear, Refresh) have no Copy icon.
+
 The exceptions are **Edit**, **Vote +** and **Vote -**, which leave the chat alone. **Edit** opens a form in the pane with the Idea's name, description and Score as the tracker holds them; **Save** writes them back with your tracker doc's own **Read** and **Edit** commands and shows a toast. The votes write the Score the same way, one up or down, never below 0. The chat sees nothing, and Claude doesn't spend a turn on it.
 
 It also names the session after the **Idea** you are working on. Type `/groom-idea 42` and the session is named `Grooming idea #42 - Offline mode`, the name read from the same list. The other Idea skills do the same:
@@ -59,6 +61,8 @@ Open it with `/dev-skills` when you want to see the backlog, or forget which ski
 
 **How does the pane tell whether a `has-tickets` Idea links a spec?** From its `Linked:` line. `to-spec-idea` links the one spec, and `to-tickets-idea` links tickets only to an Idea that links no spec, so one link reads as the spec (and offers `implement-spec-idea`), several as tickets (and offer `implement-idea`). An Idea whose tickets came to a single ticket, with no spec, reads as linking a spec; type `/implement-idea <ticket>` yourself for that one.
 
+**Copy said it couldn't copy, and showed the command.** The surface you pressed it on had no way to reach a clipboard. The desktop app often has none yet, so this is the expected fallback, not a bug: copy the command from the toast. In the terminal, Copy writes the clipboard as `/copy` does.
+
 **Why isn't Merge offered?** `/merge-ideas` merges only `new` Ideas, so the pane offers Merge only when every Idea you picked is `new`. The first one you picked survives.
 
 **The session kept its old name.** The mod never replaces a name you gave the session (with `/rename`, `--name`, or the sidebar). It renames only a session with no name of its own, or one it named itself, so a session that moves from grooming to implementing follows along. It also leaves the name alone when the number you typed is not an Idea (a ticket's number, say), when you named no id (`/to-spec-idea` alone, or a spec or ticket path), and on `/groom-next-idea` when the tracker can't be listed. A tracker it can't list (local files) still gets `Grooming idea #42`, without the name.
@@ -70,6 +74,7 @@ Open it with `/dev-skills` when you want to see the backlog, or forget which ski
 - `/dev-skills` opens the pane, and the Ideas tab matches what `/view-ideas` lists, plus the Ideas being groomed, each with its status.
 - Pressing Groom puts `/groom-idea <id>` into the chat, and the Idea moves to `grooming` in the list once the turn ends.
 - Picking a `has-spec` Idea offers `to-tickets-idea`, `to-tickets-idea-visual` and `implement-idea`, and pressing one puts that command, with the Idea's id, into the chat.
+- Pressing the Copy icon after Groom on Idea 9 copies `/dev-skills:groom-idea 9` (or toasts it, where the surface has no clipboard) and puts nothing into the chat.
 - Pressing Edit on a GitHub or GitLab tracker opens a form; Save changes the Idea on the tracker and in the list, and nothing appears in the chat.
 - Typing `/groom-idea <id>` in a fresh session names it `Grooming idea #<id> - <name>` in the session list.
 - Deleting the plugin's `hooks/` folder leaves every skill working, unchanged, from a typed command.

@@ -20,7 +20,10 @@ const TRACKER_DOC =
   '- **List by status**: `gh issue list --label idea --label idea:<status> --state all --limit 1000 --json number,title,body,createdAt`.'
 
 const LISTS: Record<string, unknown[]> = {
-  new: [{ number: 9, title: 'offline mode', body: 'Score: 3\nLinked: none\n\nWorks offline.', createdAt: '2026-12-02T10:00:00Z' }],
+  new: [
+    { number: 9, title: 'offline mode', body: 'Score: 3\nLinked: none\n\nWorks offline.', createdAt: '2026-12-02T10:00:00Z' },
+    { number: 30, title: 'sync', body: 'Score: 2\nLinked: none\n\nSyncs.', createdAt: '2026-12-06T10:00:00Z' },
+  ],
   planning: [{ number: 5, title: 'ui plugin', body: 'Score: 0\nLinked: none\n\nA pane.', createdAt: '2026-12-01T21:21:03Z' }],
   grooming: [{ number: 12, title: 'dark mode', body: 'Score: 7\nLinked: none\n\nA dark theme.', createdAt: '2026-12-03T10:00:00Z' }],
   'has-spec': [{ number: 14, title: 'statuses', body: 'Score: 5\nLinked: #15\n\nMore statuses.', createdAt: '2026-12-04T10:00:00Z' }],
@@ -46,15 +49,21 @@ const WRITABLE_DOC = [
 
 type Run = { command: string; args: string }
 type Issue = { number: number; title: string; body: string }
+type Copy = { text: string; surface: string | undefined }
 
 // Stands in for the engine: the tracker, the repo's files and the session's
 // commands. `runs` collects every command the pane sends into the session;
 // `issues` is the tracker, and `edits` every edit the pane wrote to it;
-// `toasts` every toast the pane raised.
+// `toasts` every toast the pane raised; `copies` every clipboard write, which
+// fails with `copyFailure` when one is given.
 const engine = (
   on: On,
-  options: { trackerDoc?: string; isEditFailing?: boolean } = {},
-): Run[] & { issues: Map<number, Issue>; edits: string[][]; toasts: string[] } => {
+  options: {
+    trackerDoc?: string
+    isEditFailing?: boolean
+    copyFailure?: 'no-surface' | 'no-clipboard' | 'unanswered' | 'refused'
+  } = {},
+): Run[] & { issues: Map<number, Issue>; edits: string[][]; toasts: string[]; copies: Copy[] } => {
   const runs = Object.assign([] as Run[], {
     issues: new Map<number, Issue>(
       Object.values(LISTS)
@@ -64,6 +73,7 @@ const engine = (
     ),
     edits: [] as string[][],
     toasts: [] as string[],
+    copies: [] as Copy[],
   })
 
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -73,6 +83,15 @@ const engine = (
     runs.toasts.push(e.text)
 
     return { value: undefined }
+  })
+  on('ui.copy', (_, e) => {
+    if (options.copyFailure !== undefined) {
+      return { value: { isCopied: false as const, reason: options.copyFailure } }
+    }
+
+    runs.copies.push({ text: e.text, surface: e.surface })
+
+    return { value: { isCopied: true as const } }
   })
   // No settings hooks beneath: the prompt goes in as it is.
   on('classic.UserPromptSubmit', () => ({}))
@@ -216,6 +235,7 @@ test('the Ideas tab lists every grooming status by Score, each row with its stat
     '#14 statuses 5 pts · has-spec',
     '#20 export csv 4 pts · has-tickets',
     '#9 offline mode 3 pts · new',
+    '#30 sync 2 pts · new',
     '#22 tag filter 1 pts · has-tickets',
     '#5 ui plugin 0 pts · planning',
   ])
@@ -328,6 +348,103 @@ test('Groom, votes, Edit, Details and Reject stay for every listed status; Merge
 
   expect(missing).toEqual([])
   expect(isMergeOfferedForGrooming).toBe(false)
+})
+
+test("Copy puts the button's exact command on the pressing surface's clipboard, and sends nothing", async ($, on) => {
+  const runs = engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await openPane($)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'idea-20' })
+  await ui.press({ key: 'copy-groom' })
+  await ui.press({ key: 'copy-next-implement-spec-idea' })
+  await ui.unmount()
+
+  expect(runs.copies).toEqual([
+    { text: '/dev-skills:groom-idea 20', surface: 'terminal' },
+    { text: '/implement-spec-idea 20', surface: 'terminal' },
+  ])
+  expect(runs.toasts).toEqual(['Copied /dev-skills:groom-idea 20', 'Copied /implement-spec-idea 20'])
+  expect([...runs]).toEqual([])
+})
+
+test('a copy the surface refuses toasts the whole command to copy by hand', async ($, on) => {
+  const runs = engine(on, { copyFailure: 'no-clipboard' })
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await openPane($)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'idea-14' })
+  await ui.press({ key: 'copy-next-implement-idea' })
+  await ui.unmount()
+
+  expect(runs.copies).toEqual([])
+  expect(runs.toasts).toEqual(["Couldn't copy, so here it is to copy by hand: /dev-skills:implement-idea 14"])
+  expect([...runs]).toEqual([])
+})
+
+// The keys of the Copy icons drawn, and of the buttons they follow.
+const copyKeys = async (ui: Pick<Mounted, 'findAll'>): Promise<string[]> =>
+  (await ui.findAll({ type: 'Button' })).map(button => button.key ?? '').filter(key => key.startsWith('copy-'))
+
+test('every command button has a Copy icon, and Edit, the votes and Details have none', async ($, on) => {
+  const runs = engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await openPane($)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const onIdeas = await copyKeys(ui)
+  await ui.press({ key: 'idea-12' })
+  const onGrooming = await copyKeys(ui)
+  await ui.press({ key: 'idea-9' })
+  const onTwo = await copyKeys(ui)
+  await ui.press({ key: 'clear' })
+  await ui.press({ key: 'idea-9' })
+  await ui.press({ key: 'idea-30' })
+  const onMergeable = await copyKeys(ui)
+  await ui.press({ key: 'tab-skills' })
+  const onSkills = await copyKeys(ui)
+  await ui.press({ key: 'copy-skill-add-idea' })
+  await ui.press({ key: 'copy-what-next' })
+  await ui.unmount()
+
+  const footer = ['copy-what-next', 'copy-status', 'copy-architecture']
+
+  expect(onIdeas).toEqual(['copy-groom-next', ...footer])
+  expect(onGrooming).toEqual([
+    'copy-groom',
+    'copy-next-to-spec-idea',
+    'copy-next-to-spec-idea-visual',
+    'copy-next-to-tickets-idea',
+    'copy-next-to-tickets-idea-visual',
+    'copy-next-implement-idea',
+    'copy-reject',
+    'copy-groom-next',
+    ...footer,
+  ])
+  // #12 and #9 together: no Groom, no next steps, no Merge (one is grooming).
+  expect(onTwo).toEqual(['copy-reject', 'copy-groom-next', ...footer])
+  expect(onMergeable).toEqual(['copy-merge', 'copy-reject', 'copy-groom-next', ...footer])
+  expect(onSkills).toEqual(['copy-skill-add-idea', ...footer])
+  for (const key of ['vote-up', 'vote-down', 'edit', 'view', 'clear', 'refresh']) {
+    expect([...onGrooming, ...onTwo]).not.toContain(`copy-${key}`)
+  }
+  expect(runs.copies.map(copy => copy.text)).toEqual(['/dev-skills:add-idea', '/ask-matt'])
+})
+
+test('a copy of a skill the session lacks copies nothing and says so', async ($, on) => {
+  const runs = engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await openPane($)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'idea-12' })
+  await ui.press({ key: 'copy-next-to-tickets-idea-visual' })
+  await ui.unmount()
+
+  expect(runs.copies).toEqual([])
+  expect(runs.toasts).toEqual(["/to-tickets-idea-visual isn't available in this session."])
 })
 
 test('a new Idea typed into the pane goes to /add-idea', async ($, on) => {

@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, RenderChildren, RenderSurface } from 'claude-code'
 
 import type { EditForm, IdeaRow, IdeaStatus, IdeasView, ListedStatus, PaneTab, SkillRow } from '../types'
 import {
@@ -35,6 +35,8 @@ const GLOSSARY = 'GLOSSARY.md'
 const LISTED: readonly ListedStatus[] = ['new', 'planning', 'grooming', 'has-spec', 'has-tickets']
 // The prompt waits on the title lookup, so it gives up quickly.
 const TITLE_LOOKUP_MS = 10_000
+// Drawn after every button that sends a command: two overlapping squares.
+const COPY_ICON = '⧉'
 
 const tab = atom({ plugin: 'dev-skills', key: 'tab' } as const, 'ideas' as PaneTab)
 const ideas = atom({ plugin: 'dev-skills', key: 'ideas' } as const, { kind: 'loading' } as IdeasView, {
@@ -328,18 +330,43 @@ const loadGlossary = async ($: EngineInterface): Promise<string> => {
   }
 }
 
-// Sends `/skill args` into the session, as if the person typed it.
-const runSkill = async ($: EngineInterface, skill: string, args = ''): Promise<void> => {
+// The command a button for `skill` sends: the plugin's own where the session
+// has it, else the bare name; null, after a toast, when neither is there.
+// Running and copying both go through it, so a copy is what the button sends.
+const resolveSkill = async ($: EngineInterface, skill: string): Promise<string | null> => {
   const names = (await $.command.list()).map(command => command.name)
   const command = commandFor(skill, names, $.plugin.name)
 
   if (command === null) {
     $.ui.toast(`/${skill} isn't available in this session.`)
+  }
 
+  return command
+}
+
+// Sends `/skill args` into the session, as if the person typed it.
+const runSkill = async ($: EngineInterface, skill: string, args = ''): Promise<void> => {
+  const command = await resolveSkill($, skill)
+
+  if (command !== null) {
+    await $.command.run({ command, args })
+  }
+}
+
+// Puts `/skill args`, exactly as runSkill would send it, on the clipboard of
+// the surface pressed. Where that surface has no clipboard path the toast
+// carries the whole command, to copy by hand.
+const copySkill = async ($: EngineInterface, surface: RenderSurface, skill: string, args = ''): Promise<void> => {
+  const command = await resolveSkill($, skill)
+
+  if (command === null) {
     return
   }
 
-  await $.command.run({ command, args })
+  const text = args === '' ? `/${command}` : `/${command} ${args}`
+  const { isCopied } = await $.ui.copy({ text, surface })
+
+  $.ui.toast(isCopied ? `Copied ${text}` : `Couldn't copy, so here it is to copy by hand: ${text}`)
 }
 
 const openPane = async ($: EngineInterface): Promise<boolean> => {
@@ -408,6 +435,31 @@ export const register: Register = on => {
     const width = Math.max(20, e.props.bodyColumns)
     const current = await read($, tab)
 
+    // A button that sends `/skill args`, followed by its Copy icon, which
+    // copies the same command for pasting elsewhere. Any command button gets
+    // its icon by being drawn through here; buttons that send nothing don't.
+    const commandButton = (
+      key: string,
+      skill: string,
+      args: string,
+      { children, ...button }: { label?: string; hotkey?: string; variant?: 'primary'; plain?: true; children?: RenderChildren },
+    ) => [
+      children === undefined ? (
+        <Button key={key} {...button} onPress={() => runSkill($, skill, args)} />
+      ) : (
+        <Button key={key} {...button} onPress={() => runSkill($, skill, args)}>
+          {children}
+        </Button>
+      ),
+      <Button
+        key={`copy-${key}`}
+        label={COPY_ICON}
+        plain
+        dimColor
+        onPress={press => copySkill($, press.surface, skill, args)}
+      />,
+    ]
+
     const tabButton = (id: PaneTab, label: string, hotkey: string) => (
       <Button
         key={`tab-${id}`}
@@ -428,9 +480,9 @@ export const register: Register = on => {
 
     const footer = (
       <Box flexDirection="row" flexWrap="wrap" gap={1} marginTop={1}>
-        <Button key="what-next" label="What next?" hotkey="w" onPress={() => runSkill($, 'ask-matt')} />
-        <Button key="status" label="Status" onPress={() => runSkill($, 'get-project-status')} />
-        <Button key="architecture" label="Architecture" onPress={() => runSkill($, 'architecture-visuals')} />
+        {commandButton('what-next', 'ask-matt', '', { label: 'What next?', hotkey: 'w' })}
+        {commandButton('status', 'get-project-status', '', { label: 'Status' })}
+        {commandButton('architecture', 'architecture-visuals', '', { label: 'Architecture' })}
       </Box>
     )
 
@@ -453,9 +505,15 @@ export const register: Register = on => {
           <Text dimColor>The skills only you start. Pressing one runs it in the chat.</Text>
           {rows.length === 0 && <Text dimColor>Loading the skills…</Text>}
           {rows.map(row => (
-            <Button key={`skill-${row.name}`} plain onPress={() => runSkill($, row.name)}>
-              /{row.name} <Text dimColor>{truncate(row.description, Math.max(10, width - row.name.length - 4))}</Text>
-            </Button>
+            <Box key={`skill-row-${row.name}`} flexDirection="row" gap={1}>
+              {commandButton(`skill-${row.name}`, row.name, '', {
+                plain: true,
+                children: [
+                  `/${row.name} `,
+                  <Text dimColor>{truncate(row.description, Math.max(10, width - row.name.length - 6))}</Text>,
+                ],
+              })}
+            </Box>
           ))}
           {footer}
         </Box>
@@ -472,9 +530,9 @@ export const register: Register = on => {
     const steps =
       pickedIdea === undefined
         ? []
-        : nextSkills(pickedIdea).map(skill => (
-            <Button key={`next-${skill}`} label={skill} onPress={() => runSkill($, skill, String(pickedIdea.id))} />
-          ))
+        : nextSkills(pickedIdea).flatMap(skill =>
+            commandButton(`next-${skill}`, skill, String(pickedIdea.id), { label: skill }),
+          )
     // /merge-ideas takes only `new` Ideas, the first picked surviving.
     const isMergeable =
       picked.length > 1 &&
@@ -509,7 +567,9 @@ export const register: Register = on => {
       ) : view.kind === 'manual' ? (
         <Box flexDirection="column">
           <Text dimColor>{view.reason}</Text>
-          <Button key="view-ideas" label="List new Ideas in the chat" onPress={() => runSkill($, 'view-ideas')} />
+          <Box flexDirection="row" gap={1}>
+            {commandButton('view-ideas', 'view-ideas', '', { label: 'List new Ideas in the chat' })}
+          </Box>
         </Box>
       ) : view.items.length === 0 ? (
         <Text dimColor>No new Ideas, and none being groomed. Add one below.</Text>
@@ -522,14 +582,14 @@ export const register: Register = on => {
         <Text dimColor>Pick an Idea to vote on, groom, edit, reject or merge it.</Text>
       ) : (
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
-          {pickedId !== null && <Button key="groom" label="Groom" variant="primary" onPress={() => runSkill($, 'groom-idea', pickedId)} />}
+          {pickedId !== null && commandButton('groom', 'groom-idea', pickedId, { label: 'Groom', variant: 'primary' })}
           {steps}
           {pickedId !== null && <Button key="vote-up" label="Vote +" hotkey="u" onPress={() => vote($, Number(pickedId), 1)} />}
           {pickedId !== null && <Button key="vote-down" label="Vote -" hotkey="d" onPress={() => vote($, Number(pickedId), -1)} />}
           {pickedId !== null && <Button key="edit" label="Edit" onPress={() => openEditor($, Number(pickedId))} />}
-          {isMergeable && <Button key="merge" label={`Merge into #${picked[0]}`} onPress={() => runSkill($, 'merge-ideas', pickedIds)} />}
+          {isMergeable && commandButton('merge', 'merge-ideas', pickedIds, { label: `Merge into #${picked[0]}` })}
           <Button key="view" label="Details" onPress={() => runSkill($, 'view-ideas', pickedIds)} />
-          <Button key="reject" label="Reject" onPress={() => runSkill($, 'reject-idea', pickedIds)} />
+          {commandButton('reject', 'reject-idea', pickedIds, { label: 'Reject' })}
           <Button
             key="clear"
             label="Clear"
@@ -586,7 +646,7 @@ export const register: Register = on => {
           onSubmit={text => (text.trim() === '' ? undefined : void runSkill($, 'add-idea', text.trim()))}
         />
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
-          <Button key="groom-next" label="Groom next" hotkey="n" onPress={() => runSkill($, 'groom-next-idea')} />
+          {commandButton('groom-next', 'groom-next-idea', '', { label: 'Groom next', hotkey: 'n' })}
           <Button key="refresh" label="Refresh" hotkey="r" onPress={() => refreshIdeas($)} />
         </Box>
         {footer}

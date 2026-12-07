@@ -33,7 +33,7 @@ const LISTS: Record<string, unknown[]> = {
   ],
 }
 
-const MANIFEST = '{"name":"dev-skills","skills":["./skills/planning/add-idea","./skills/engineering/tdd"]}'
+const MANIFEST = '{"name":"dev-skills","version":"1.5.0-dev","skills":["./skills/planning/add-idea","./skills/engineering/tdd"]}'
 
 const SKILLS: Record<string, string> = {
   'add-idea': '---\nname: add-idea\ndescription: "Capture an idea."\ndisable-model-invocation: true\n---\n',
@@ -55,16 +55,31 @@ type Copy = { text: string; surface: string | undefined }
 // commands. `runs` collects every command the pane sends into the session;
 // `issues` is the tracker, and `edits` every edit the pane wrote to it;
 // `toasts` every toast the pane raised; `copies` every clipboard write, which
-// fails with `copyFailure` when one is given.
+// fails with `copyFailure` when one is given; `spawned` every `claude` CLI
+// run, `install` saying how the plugin is installed and `failingStep` which
+// run (`plugin marketplace update`, `plugin update`) fails.
 const engine = (
   on: On,
   options: {
     trackerDoc?: string
     isEditFailing?: boolean
     copyFailure?: 'no-surface' | 'no-clipboard' | 'unanswered' | 'refused'
+    install?: 'marketplace' | 'folder'
+    failingStep?: string
   } = {},
-): Run[] & { issues: Map<number, Issue>; edits: string[][]; toasts: string[]; copies: Copy[] } => {
+): Run[] & {
+  issues: Map<number, Issue>
+  edits: string[][]
+  toasts: string[]
+  copies: Copy[]
+  spawned: string[][]
+  isUpdated: boolean
+  root: string
+} => {
   const runs = Object.assign([] as Run[], {
+    spawned: [] as string[][],
+    isUpdated: false,
+    root: '',
     issues: new Map<number, Issue>(
       Object.values(LISTS)
         .flat()
@@ -103,6 +118,9 @@ const engine = (
     }
 
     if (path.endsWith('.claude-plugin/plugin.json')) {
+      // Where the pane's plugin is: the folder its manifest is read from.
+      runs.root = String(e.path).slice(0, -'/.claude-plugin/plugin.json'.length)
+
       return { value: MANIFEST }
     }
 
@@ -122,6 +140,33 @@ const engine = (
     const done = (stdout: string) => ({
       value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
     })
+
+    // The plugin CLI: an install from the `dev-skills` marketplace, at
+    // 1.3.2 until `claude plugin update` brings 1.4.0, or one read from its
+    // folder, or none (a `--plugin-dir` session).
+    if (e.argv[0] === 'claude') {
+      runs.spawned.push([...e.argv])
+      const step = e.argv.slice(1, e.argv[2] === 'marketplace' ? 4 : 3).join(' ')
+
+      if (step === options.failingStep) {
+        return { value: { exitCode: 1, stdout: '', stderr: 'network unreachable\nmore', isStdoutTruncated: false, isStderrTruncated: false } }
+      }
+
+      if (step === 'plugin update') {
+        runs.isUpdated = true
+      }
+
+      const root = runs.root
+      const entry =
+        options.install === 'marketplace'
+          ? { id: 'dev-skills@dev-skills', version: runs.isUpdated ? '1.4.0' : '1.3.2', installPath: root }
+          : options.install === 'folder'
+            ? { id: 'dev-skills@dev-skills', version: '1.3.2', installPath: '/cache/dev-skills/1.3.2', readFromFolder: root }
+            : undefined
+      const others = [{ id: 'other@dev-skills', version: '0.1.0', installPath: '/cache/other/0.1.0' }]
+
+      return done(step === 'plugin list' ? JSON.stringify(entry === undefined ? others : [...others, entry]) : '')
+    }
     const [, , verb, n] = e.argv
     const issue = runs.issues.get(Number(n))
 
@@ -167,6 +212,8 @@ const engine = (
       'dev-skills:implement-idea',
       'implement-spec-idea',
       'ask-matt',
+      'dev-skills:setup-dev-skills',
+      'reload-plugins',
     ].map(name => ({ name, description: '', source: 'plugin' as const })),
   }))
   on('command.run', (_, e) => {
@@ -411,8 +458,9 @@ test('every command button has a Copy icon, and Edit, the votes and Details have
 
   const footer = ['copy-what-next', 'copy-status', 'copy-architecture']
 
-  expect(onIdeas).toEqual(['copy-groom-next', ...footer])
+  expect(onIdeas).toEqual(['copy-setup', 'copy-groom-next', ...footer])
   expect(onGrooming).toEqual([
+    'copy-setup',
     'copy-groom',
     'copy-next-to-spec-idea',
     'copy-next-to-spec-idea-visual',
@@ -424,10 +472,10 @@ test('every command button has a Copy icon, and Edit, the votes and Details have
     ...footer,
   ])
   // #12 and #9 together: no Groom, no next steps, no Merge (one is grooming).
-  expect(onTwo).toEqual(['copy-reject', 'copy-groom-next', ...footer])
-  expect(onMergeable).toEqual(['copy-merge', 'copy-reject', 'copy-groom-next', ...footer])
-  expect(onSkills).toEqual(['copy-skill-add-idea', ...footer])
-  for (const key of ['vote-up', 'vote-down', 'edit', 'view', 'clear', 'refresh']) {
+  expect(onTwo).toEqual(['copy-setup', 'copy-reject', 'copy-groom-next', ...footer])
+  expect(onMergeable).toEqual(['copy-setup', 'copy-merge', 'copy-reject', 'copy-groom-next', ...footer])
+  expect(onSkills).toEqual(['copy-setup', 'copy-skill-add-idea', ...footer])
+  for (const key of ['vote-up', 'vote-down', 'edit', 'view', 'clear', 'refresh', 'reload']) {
     expect([...onGrooming, ...onTwo]).not.toContain(`copy-${key}`)
   }
   expect(runs.copies.map(copy => copy.text)).toEqual(['/dev-skills:add-idea', '/ask-matt'])
@@ -445,6 +493,77 @@ test('a copy of a skill the session lacks copies nothing and says so', async ($,
 
   expect(runs.copies).toEqual([])
   expect(runs.toasts).toEqual(["/to-tickets-idea-visual isn't available in this session."])
+})
+
+test('Setup, after the tabs, sends /setup-dev-skills and copies it', async ($, on) => {
+  const runs = engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await openPane($)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const top = (await ui.findAll({ type: 'Button' })).map(button => button.key ?? '').slice(0, 6)
+  await ui.press({ key: 'setup' })
+  await ui.press({ key: 'copy-setup' })
+  await ui.unmount()
+
+  expect(top).toEqual(['tab-ideas', 'tab-skills', 'tab-glossary', 'setup', 'copy-setup', 'reload'])
+  expect([...runs]).toEqual([{ command: 'dev-skills:setup-dev-skills', args: '' }])
+  expect(runs.copies.map(copy => copy.text)).toEqual(['/dev-skills:setup-dev-skills'])
+})
+
+const pressReload = async ($: Engine, runs: ReturnType<typeof engine>) => {
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await openPane($)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const hasCopy = (await ui.find({ key: 'copy-reload' })) !== undefined
+  await ui.press({ key: 'reload' })
+  await ui.unmount()
+
+  expect(hasCopy).toBe(false)
+
+  return runs
+}
+
+test('Reload on a marketplace install updates the marketplace and the plugin, then reloads and names the version', async ($, on) => {
+  const runs = await pressReload($, engine(on, { install: 'marketplace' }))
+
+  expect(runs.spawned.filter(argv => !argv.includes('list'))).toEqual([
+    ['claude', 'plugin', 'marketplace', 'update', 'dev-skills'],
+    ['claude', 'plugin', 'update', 'dev-skills@dev-skills'],
+  ])
+  expect([...runs]).toEqual([{ command: 'reload-plugins', args: '' }])
+  expect(runs.toasts).toEqual(['Reloaded dev-skills 1.4.0.'])
+})
+
+for (const [install, how] of [
+  ['folder', 'installed from a folder marketplace'],
+  [undefined, 'loaded with --plugin-dir'],
+] as const) {
+  test(`Reload on a plugin ${how} only reloads it from its folder`, async ($, on) => {
+    const runs = await pressReload($, engine(on, { install }))
+
+    expect(runs.spawned.filter(argv => argv.includes('update'))).toEqual([])
+    expect([...runs]).toEqual([{ command: 'reload-plugins', args: '' }])
+    expect(runs.toasts).toEqual(['Reloaded dev-skills 1.5.0-dev from its folder.'])
+  })
+}
+
+test('a failed marketplace update toasts the step and its error, and goes no further', async ($, on) => {
+  const runs = await pressReload($, engine(on, { install: 'marketplace', failingStep: 'plugin marketplace update' }))
+
+  expect(runs.spawned.filter(argv => argv.includes('update'))).toEqual([
+    ['claude', 'plugin', 'marketplace', 'update', 'dev-skills'],
+  ])
+  expect([...runs]).toEqual([])
+  expect(runs.toasts).toEqual(['Reload failed at `claude plugin marketplace update dev-skills`: network unreachable'])
+})
+
+test('a failed plugin update toasts the step and its error, and does not reload', async ($, on) => {
+  const runs = await pressReload($, engine(on, { install: 'marketplace', failingStep: 'plugin update' }))
+
+  expect([...runs]).toEqual([])
+  expect(runs.toasts).toEqual(['Reload failed at `claude plugin update dev-skills@dev-skills`: network unreachable'])
 })
 
 test('a new Idea typed into the pane goes to /add-idea', async ($, on) => {

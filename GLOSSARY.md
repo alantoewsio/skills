@@ -24,8 +24,8 @@ Every **Idea** in the **Issue tracker**, taken together. Always written as both 
 _Avoid_: backlog (on its own)
 
 **Idea status**:
-Where an **Idea** sits in its life: `new`, `grooming`, `has-spec`, `has-tickets`, `development`, `done`, or `rejected`. `grooming`, `has-spec` and `has-tickets` say how far grooming has got: being groomed, spec written, tickets written. Separate from any **Triage role**.
-_Avoid_: `planning` (the older single status those three replace; an Idea that still carries it counts as being groomed)
+Where an **Idea** sits in its life: `new`, `grooming`, `has-spec`, `has-tickets`, `development`, `done`, or `rejected`. `grooming`, `has-spec` and `has-tickets` say how far grooming has got: being groomed, spec written, tickets written. `planning` is the legacy status those three replace: it still works, and an Idea that carries it counts as being groomed, but nothing writes it any more. Separate from any **Triage role**.
+_Avoid_: writing `planning` on an Idea (use `grooming`)
 
 **Score**:
 A non-negative whole number ranking an **Idea** against the others. A vote raises or lowers it by one.

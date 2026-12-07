@@ -169,6 +169,18 @@ const scoreOf = (body: string): number => {
 const addedOf = (body: string, createdAt: string): string =>
   body.match(/^Added:\s*(\d{4}-\d{2}-\d{2})/m)?.[1] ?? createdAt.slice(0, 10)
 
+// Whether the `Linked:` line names a spec. to-spec-idea links the one spec,
+// and to-tickets-idea links tickets only to an Idea that links no spec, so
+// a single link is the spec and several are tickets.
+const linksSpec = (body: string): boolean => {
+  const links = (body.match(/^Linked:(.*)$/m)?.[1] ?? '')
+    .split(',')
+    .map(link => link.trim())
+    .filter(link => link !== '' && link !== 'none')
+
+  return links.length === 1
+}
+
 // Reads a tracker's JSON list (GitHub's or GitLab's field names) as Ideas.
 export const parseIdeas = (json: string, status: IdeaStatus): IdeaRow[] => {
   const raw: unknown = JSON.parse(json)
@@ -186,8 +198,28 @@ export const parseIdeas = (json: string, status: IdeaStatus): IdeaRow[] => {
       status,
       score: scoreOf(body),
       added: addedOf(body, issue.createdAt ?? issue.created_at ?? ''),
+      hasSpec: linksSpec(body),
     }
   })
+}
+
+const GROOMING_STEPS = ['to-spec-idea', 'to-spec-idea-visual', 'to-tickets-idea', 'to-tickets-idea-visual', 'implement-idea']
+
+// The skills that come next for an Idea, by its status: the pane offers each
+// as a button.
+export const nextSkills = (idea: IdeaRow): readonly string[] => {
+  switch (idea.status) {
+    case 'planning':
+    case 'grooming':
+      return GROOMING_STEPS
+    case 'has-spec':
+      return ['to-tickets-idea', 'to-tickets-idea-visual', 'implement-idea']
+    case 'has-tickets':
+      // Tickets made from a spec are built through it.
+      return [idea.hasSpec ? 'implement-spec-idea' : 'implement-idea']
+    default:
+      return []
+  }
 }
 
 // Highest Score first; on a tie, the oldest first: /view-ideas's order.

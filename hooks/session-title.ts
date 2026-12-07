@@ -21,12 +21,15 @@ const VERBS: Record<string, string> = {
 // The skills that pick their own Idea: the top-scored `new` one.
 const PICKS_NEXT = new Set(['groom-next-idea', 'groom-next-idea-visual'])
 
+// The grooming statuses, with `planning`, the legacy status they replace.
+const GROOMING: readonly IdeaStatus[] = ['planning', 'grooming', 'has-spec', 'has-tickets']
+
 // The statuses an Idea can be in when each kind of skill names it by id.
 const STATUSES_FOR: Record<string, readonly IdeaStatus[]> = {
-  Grooming: ['new', 'planning', 'rejected'],
-  'Writing spec for': ['new', 'planning'],
-  'Writing tickets for': ['new', 'planning'],
-  Implementing: ['new', 'planning', 'development'],
+  Grooming: ['new', ...GROOMING, 'rejected'],
+  'Writing spec for': ['new', ...GROOMING],
+  'Writing tickets for': ['new', ...GROOMING],
+  Implementing: ['new', ...GROOMING, 'development'],
 }
 
 export type IdeaCommand =

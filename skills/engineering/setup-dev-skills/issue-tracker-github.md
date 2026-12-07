@@ -53,7 +53,7 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 
 Used by the Idea skills (`/add-idea`, `/view-ideas`, `/groom-idea` and the rest, plus `set-idea-status`). An **Idea** is an issue labelled `idea`; its id is the issue number.
 
-- **Labels**: an Idea carries `idea` plus exactly one status label: `idea:new`, `idea:planning`, `idea:development`, `idea:done`, `idea:rejected`. Before the first Idea write of a session, list the repo's labels (`gh label list --search idea`) and create any of the six that are missing with `gh label create <name>`.
+- **Labels**: an Idea carries `idea` plus exactly one status label: `idea:new`, `idea:planning`, `idea:grooming`, `idea:has-spec`, `idea:has-tickets`, `idea:development`, `idea:done`, `idea:rejected`. Before the first Idea write of a session, list the repo's labels (`gh label list --search idea`) and create any of the nine that are missing with `gh label create <name>`.
 - **Record**: the title is the Idea's name. The body opens with two lines, then a blank line, then the description:
 
   ```

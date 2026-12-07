@@ -27,7 +27,7 @@ It also names the session after the **Idea** you are working on. Type `/groom-id
 | `/to-tickets-idea <id>` | `Writing tickets for idea #<id> - <name>` |
 | `/implement-idea <id>`, `/implement-spec-idea <id>` | `Implementing idea #<id> - <name>` |
 
-The `-visual` variants count too. This works whether or not the pane is open.
+The `-visual` variants count too, and so does an Idea in any grooming status (`grooming`, `has-spec`, `has-tickets`, or the legacy `planning`) as well as `new`. This works whether or not the pane is open.
 
 ## When to reach for it
 

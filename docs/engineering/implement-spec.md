@@ -58,7 +58,7 @@ Worktrees don't remove collisions; they postpone them to merge time. A blocking 
 
 **Two UI tickets each built their own dropdown.**
 
-Each implementer runs `ux-design` in reuse mode before building UI, so a widget already on the integration branch gets reused. Reuse mode builds a new UI component only when a ticket asks for one, and reports any other missing component as a gap. Two frontier tickets that both ask for the same new component can still race, since neither sees the other's work in progress: give the component to one ticket, and block the other on it.
+Each implementer runs `ux-design` in reuse mode before building UI, so a widget already on the integration branch gets reused. Reuse mode builds a new UI component only when a ticket asks for one, and reports any other missing component as a gap. Two frontier tickets that both ask for the same new component can still race, since neither sees the other's work in progress. When writing the tickets, give the new component to one of them and block the other on it, so the second starts after the component has landed.
 
 **Blocked tickets never start, even after their blocker has merged.**
 

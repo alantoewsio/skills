@@ -49,7 +49,7 @@ The "pre-agreed" part matters, and it is also the skill's weakest point. Nothing
 
 ## Reusing UI components
 
-An agent building a screen from scratch tends to write its own dropdown even when the app already has one. Before it builds any UI, `implement` runs [ux-design](https://aihero.dev/skills-ux-design) in **reuse mode**: it searches the code for the **UI components** the app already has (ui-sdk, a widget library, or hand-rolled), reads any **Interaction spec** captured on the ticket or its parent spec, and names the components the change must use. The build then uses those components and follows those specs. Reuse mode builds a new UI component only when the ticket asks for one; a component the screen needs that neither exists nor was asked for comes back to you as a gap, rather than as a quietly invented widget.
+An agent building a screen from scratch tends to write its own dropdown even when the app already has one, and to improvise keyboard and focus handling that a prototype already settled. Running [ux-design](https://aihero.dev/skills-ux-design) in **reuse mode** first keeps the build to the app's existing **UI components** and any **Interaction spec** captured on the issue, and keeps scope honest: a widget the ticket never asked for comes back to you as a gap rather than as a quietly invented one.
 
 ## Common questions
 

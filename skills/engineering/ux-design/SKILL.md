@@ -16,10 +16,10 @@ Design how UI **behaves** before anyone builds it, starting from what the app al
 
 The caller names the mode. Called directly with none named, use design mode.
 
-| Mode | Called from | Builds |
+| Mode | The caller asks for | Builds |
 |---|---|---|
-| **Design** | `prototype`'s UI branch, or directly | Only the UI components that don't exist yet |
-| **Reuse** | `implement` or `implement-spec`, when the work touches UI | Nothing, unless the spec or ticket asks for a new UI component |
+| **Design** | The interaction of a screen or UI component designed | Only the UI components that don't exist yet |
+| **Reuse** | The UI components a change must use | Nothing, unless the spec or ticket asks for a new UI component |
 
 ## 1. Inventory what the app has (both modes)
 
@@ -64,31 +64,9 @@ Work down the sources, first match wins:
 3. **Not shipped**: build it from ui-sdk UI behaviors.
 4. **Framework unsupported, or ui-sdk declined**: build it the way the app already builds widgets, without ui-sdk.
 
+Before taking source 2 or 3, read [UI-SDK.md](UI-SDK.md): framework support, the install, and where ui-sdk's docs live.
+
 Done when every UI component in the specs exists and each key in its Keyboard row does what the spec says when you press it.
-
-## ui-sdk
-
-**Support.** ui-sdk needs one of these, at or above the floor, read from the app's dependency manifest:
-
-| Framework | Package | Floor |
-|---|---|---|
-| React | `@ui-sdk/react` | React 19 |
-| Vue | `@ui-sdk/vue` | Vue 3.5 (Nuxt 4 or later as a module) |
-| Svelte | `@ui-sdk/svelte` | Svelte 5.33 |
-| Solid | `@ui-sdk/solid` | Solid 2 |
-| Angular | `@ui-sdk/angular` | Angular 21 |
-| No framework | `@ui-sdk/web` (Web Components) | none |
-
-Below the floor (React 18, Vue 2, Svelte 4, Solid 1, Angular 20 or older), keep the framework as it is: reuse the inventory and build without ui-sdk.
-
-**Install.** Ask the user before installing `@ui-sdk/core` and the framework package, at matching versions (the `beta` dist-tag keeps them matched). Inside a prototype, install only on the prototype's throwaway branch, so main gains the dependency only if a validated UI component lands. ui-sdk is Apache-2.0, so the dependency carries no license constraint.
-
-**Docs.** The installed package is the reference; ui-sdk is in beta and its API moves between releases, so take every API name from it:
-
-1. Read `node_modules/@ui-sdk/<framework>/docs/llms.txt` first: rendering conventions and an index of every shipped component.
-2. Read only the `docs/components/<name>.md` pages the task needs.
-3. To build a component ui-sdk doesn't ship, read `docs/rendering.md`, and search `docs/core.md` by heading: it is too large to read whole.
-4. The docs and the `.d.ts` types are the API. `node_modules/@ui-sdk/core/skills/ui-sdk/SKILL.md` is a usable guide, so Vercel's separate `ui-sdk` skill needs no install. Where any guide disagrees with the installed docs, the docs win.
 
 ## Reuse mode
 

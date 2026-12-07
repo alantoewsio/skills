@@ -26,10 +26,10 @@ Interaction design is a decision, not an improvisation. Keyboard and focus handl
 ## Common questions
 
 **My app is on React 18. Does this force an upgrade?**
-No. ui-sdk needs React 19 or later (or Vue 3.5, Svelte 5.33, Solid 2, Angular 21, or plain Web Components). On anything older, the skill still reuses your existing UI components and builds the missing ones without ui-sdk. Upgrading a framework is never part of the job.
+No. Each ui-sdk framework package declares the framework versions it supports (`@ui-sdk/react` wants React 19 or later), and the skill checks that range against your app. Outside it, the skill still reuses your existing UI components and builds the missing ones without ui-sdk. Upgrading a framework is never part of the job.
 
 **Will it add ui-sdk to my dependencies without asking?**
-No. It asks before installing `@ui-sdk/core` and the framework package. Inside a prototype the install lives only on the prototype's throwaway branch, so main gains the dependency only if a UI component built with it lands. ui-sdk is Apache-2.0, so there is no license constraint on using it.
+No. It asks before installing `@ui-sdk/core` and the framework package. Inside a prototype the install lives only on the prototype's throwaway branch, so main gains the dependency only if a UI component built with it lands.
 
 **Do I need Vercel's `ui-sdk` skill installed too?**
 No. ui-sdk ships its docs inside the npm package, and the skill reads them from `node_modules`, so the docs always match the installed version. That matters while ui-sdk is in beta and its API moves between releases.
@@ -43,4 +43,9 @@ No. ui-sdk ships its docs inside the npm package, and the skill reads them from 
 
 ## Where it fits
 
-`ux-design` is a **reach-for-it-anytime standalone**: call it whenever a widget's behaviour needs designing. Its natural neighbour is [prototype](https://aihero.dev/skills-prototype), which settles what a screen should look like while this skill settles how its widgets behave. For the rest of the set, [ask-matt](https://aihero.dev/skills-ask-matt) routes you over every skill.
+`ux-design` is a **reach-for-it-anytime standalone**: call it whenever a widget's behaviour needs designing. Other skills call it too:
+
+- [prototype](https://aihero.dev/skills-prototype)'s UI branch calls it in design mode, because that settles how the widgets behave while the prototype settles what the screen looks like.
+- [implement](https://aihero.dev/skills-implement) and [implement-spec](https://aihero.dev/skills-implement-spec) call it in reuse mode when the work touches UI, because the real build should reuse the app's UI components and follow the Interaction specs the prototype left on the issue.
+
+For the rest of the set, [ask-matt](https://aihero.dev/skills-ask-matt) routes you over every skill.

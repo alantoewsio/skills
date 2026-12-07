@@ -7,10 +7,25 @@ test('an Idea skill typed with an id names that Idea', () => {
     kind: 'id',
     verb: 'Grooming',
     id: 42,
-    statuses: ['new', 'planning', 'rejected'],
+    statuses: ['new', 'planning', 'grooming', 'has-spec', 'has-tickets', 'rejected'],
   })
   expect(parseIdeaCommand('/dev-skills:implement-idea #7 then stop')).toMatchObject({ verb: 'Implementing', id: 7 })
   expect(parseIdeaCommand('  /to-spec-idea-visual 3\n')).toMatchObject({ verb: 'Writing spec for', id: 3 })
+})
+
+test('every Idea skill kind names an Idea in any grooming status, planning included', () => {
+  const grooming = ['planning', 'grooming', 'has-spec', 'has-tickets']
+
+  for (const command of ['/groom-idea 1', '/to-spec-idea 1', '/to-tickets-idea-visual 1', '/implement-idea 1']) {
+    const parsed = parseIdeaCommand(command)
+
+    expect(parsed?.kind).toBe('id')
+    for (const status of grooming) {
+      expect(parsed?.kind === 'id' ? parsed.statuses : []).toContain(status)
+    }
+  }
+  expect(parseIdeaCommand('/groom-idea 1')).toMatchObject({ statuses: expect.arrayContaining(['new', 'rejected']) })
+  expect(parseIdeaCommand('/implement-spec-idea 1')).toMatchObject({ statuses: expect.arrayContaining(['development']) })
 })
 
 test('groom-next-idea picks its own Idea', () => {

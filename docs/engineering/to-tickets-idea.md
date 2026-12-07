@@ -1,6 +1,6 @@
 ## What it does
 
-`to-tickets-idea` runs [to-tickets](https://aihero.dev/skills-to-tickets) exactly as written for an Idea, breaking the work into tracer-bullet [tickets](https://www.aihero.dev/ai-coding-dictionary/ticket) and publishing them. It links the tickets to the Idea only when the Idea links no spec: an Idea with a spec already reaches its tickets through that spec, so a second set of links would only duplicate it.
+`to-tickets-idea` runs [to-tickets](https://aihero.dev/skills-to-tickets) exactly as written for an Idea, breaking the work into tracer-bullet [tickets](https://www.aihero.dev/ai-coding-dictionary/ticket) and publishing them. Once they are published it always moves the Idea to `has-tickets`. It links the tickets to the Idea only when the Idea links no spec: an Idea with a spec already reaches its tickets through that spec, so a second set of links would only duplicate it.
 
 ## When to reach for it
 
@@ -17,6 +17,7 @@ An issue tracker configured by [setup-dev-skills](https://aihero.dev/skills-setu
 
 ## It's working if
 
+- The Idea is in `has-tickets`, whether or not it links a spec.
 - It ends with the next commands, the Idea's id or ticket ids already filled in.
 
 ## Where it fits

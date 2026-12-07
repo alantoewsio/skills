@@ -1,6 +1,6 @@
 ---
 name: set-idea-status
-description: Write an Idea's status or its linked spec and tickets to the Idea Backlog. Use when an Idea moves between new, planning, development, done and rejected, or when a spec or tickets are published for an Idea.
+description: Write an Idea's status or its linked spec and tickets to the Idea Backlog. Use when an Idea moves between new, grooming, has-spec, has-tickets, development, done and rejected, or when a spec or tickets are published for an Idea.
 ---
 
 # Set Idea Status
@@ -13,11 +13,15 @@ Use the **Idea operations** section of the issue tracker doc for every read and 
 
 | To | Allowed from |
 |---|---|
-| `planning` | `new`, `planning` |
-| `development` | `new`, `planning`, `development` |
+| `grooming` | `new`, `planning`, `grooming` |
+| `has-spec` | `grooming`, `planning`, `has-spec` |
+| `has-tickets` | `grooming`, `planning`, `has-spec`, `has-tickets` |
+| `development` | `new`, `planning`, `grooming`, `has-spec`, `has-tickets`, `development` |
 | `done` | `development` |
-| `rejected` | `new`, `planning` |
+| `rejected` | `new`, `planning`, `grooming`, `has-spec`, `has-tickets` |
 | `new` | `rejected` |
+
+`planning` is the legacy status the three grooming statuses replace: an Idea already in it moves on as if it were in `grooming`, but no move targets it.
 
 Any other move stops here: report the Idea's current status and write nothing.
 
@@ -27,4 +31,4 @@ Any other move stops here: report the Idea's current status and write nothing.
 2. Check the move against the table.
 3. Write the status, and match the issue's open or closed state to it, as Idea operations describes.
 4. Add each new link to the `Linked:` line (replacing `none`), keeping the links already there and writing each one once.
-5. Report one line: the id, the name, and what changed (`#42 Offline mode: planning → development`).
+5. Report one line: the id, the name, and what changed (`#42 Offline mode: has-spec → development`).

@@ -171,12 +171,13 @@ const addedOf = (body: string, createdAt: string): string =>
 
 // Whether the `Linked:` line names a spec. to-spec-idea links the one spec,
 // and to-tickets-idea links tickets only to an Idea that links no spec, so
-// a single link is the spec and several are tickets.
+// a single link is the spec and several are tickets. Links are `#<n>` refs
+// (GitHub, GitLab) or paths (a local tracker), so the count holds whatever
+// separates them: commas, spaces, semicolons or words.
 const linksSpec = (body: string): boolean => {
-  const links = (body.match(/^Linked:(.*)$/m)?.[1] ?? '')
-    .split(',')
-    .map(link => link.trim())
-    .filter(link => link !== '' && link !== 'none')
+  const linked = body.match(/^Linked:(.*)$/m)?.[1] ?? ''
+  const refs = linked.match(/#\d+/g)
+  const links = refs ?? linked.split(/[\s,;]+/).filter(token => /[/.]/.test(token))
 
   return links.length === 1
 }

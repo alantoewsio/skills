@@ -63,6 +63,21 @@ test('GitHub and GitLab issues read as Ideas, sorted as /view-ideas sorts them',
   expect(ideas[2]?.status).toBe('planning')
 })
 
+test('one link on the Linked line is a spec, several are tickets, whatever separates them', async () => {
+  const hasSpec = (linked: string): boolean | undefined =>
+    parseIdeas(JSON.stringify([{ number: 1, title: 'x', body: `Score: 0\nLinked: ${linked}\n\nX.` }]), 'has-tickets')[0]?.hasSpec
+
+  expect(hasSpec('#42')).toBe(true)
+  expect(hasSpec('.scratch/pane/spec.md')).toBe(true)
+  expect(hasSpec('none')).toBe(false)
+  expect(hasSpec('#43, #44')).toBe(false)
+  expect(hasSpec('#43 #44')).toBe(false)
+  expect(hasSpec('#43,#44')).toBe(false)
+  expect(hasSpec('#43; #44')).toBe(false)
+  expect(hasSpec('#43 and #44')).toBe(false)
+  expect(hasSpec('.scratch/pane/01-a.md .scratch/pane/02-b.md')).toBe(false)
+})
+
 test('a list that is not a JSON array is refused', async () => {
   expect(() => parseIdeas('{"message":"Bad credentials"}', 'new')).toThrow()
 })

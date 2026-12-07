@@ -435,7 +435,7 @@ test('a copy the surface refuses toasts the whole command to copy by hand', asyn
 const copyKeys = async (ui: Pick<Mounted, 'findAll'>): Promise<string[]> =>
   (await ui.findAll({ type: 'Button' })).map(button => button.key ?? '').filter(key => key.startsWith('copy-'))
 
-test('every command button has a Copy icon, and Edit, the votes and Details have none', async ($, on) => {
+test('every command button has a Copy icon, Details included, and Edit and the votes have none', async ($, on) => {
   const runs = engine(on)
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
   await openPane($)
@@ -467,15 +467,16 @@ test('every command button has a Copy icon, and Edit, the votes and Details have
     'copy-next-to-tickets-idea',
     'copy-next-to-tickets-idea-visual',
     'copy-next-implement-idea',
+    'copy-view',
     'copy-reject',
     'copy-groom-next',
     ...footer,
   ])
   // #12 and #9 together: no Groom, no next steps, no Merge (one is grooming).
-  expect(onTwo).toEqual(['copy-setup', 'copy-reject', 'copy-groom-next', ...footer])
-  expect(onMergeable).toEqual(['copy-setup', 'copy-merge', 'copy-reject', 'copy-groom-next', ...footer])
+  expect(onTwo).toEqual(['copy-setup', 'copy-view', 'copy-reject', 'copy-groom-next', ...footer])
+  expect(onMergeable).toEqual(['copy-setup', 'copy-merge', 'copy-view', 'copy-reject', 'copy-groom-next', ...footer])
   expect(onSkills).toEqual(['copy-setup', 'copy-skill-add-idea', ...footer])
-  for (const key of ['vote-up', 'vote-down', 'edit', 'view', 'clear', 'refresh', 'reload']) {
+  for (const key of ['vote-up', 'vote-down', 'edit', 'clear', 'refresh', 'reload']) {
     expect([...onGrooming, ...onTwo]).not.toContain(`copy-${key}`)
   }
   expect(runs.copies.map(copy => copy.text)).toEqual(['/dev-skills:add-idea', '/ask-matt'])

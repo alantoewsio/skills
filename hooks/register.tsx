@@ -539,13 +539,9 @@ export const register: Register = on => {
       args: string,
       { children, ...button }: { label?: string; hotkey?: string; variant?: 'primary'; plain?: true; children?: RenderChildren },
     ) => [
-      children === undefined ? (
-        <Button key={key} {...button} onPress={() => runSkill($, skill, args)} />
-      ) : (
-        <Button key={key} {...button} onPress={() => runSkill($, skill, args)}>
-          {children}
-        </Button>
-      ),
+      <Button key={key} {...button} onPress={() => runSkill($, skill, args)}>
+        {children}
+      </Button>,
       <Button
         key={`copy-${key}`}
         label={COPY_ICON}
@@ -685,7 +681,7 @@ export const register: Register = on => {
           {pickedId !== null && <Button key="vote-down" label="Vote -" hotkey="d" onPress={() => vote($, Number(pickedId), -1)} />}
           {pickedId !== null && <Button key="edit" label="Edit" onPress={() => openEditor($, Number(pickedId))} />}
           {isMergeable && commandButton('merge', 'merge-ideas', pickedIds, { label: `Merge into #${picked[0]}` })}
-          <Button key="view" label="Details" onPress={() => runSkill($, 'view-ideas', pickedIds)} />
+          {commandButton('view', 'view-ideas', pickedIds, { label: 'Details' })}
           {commandButton('reject', 'reject-idea', pickedIds, { label: 'Reject' })}
           <Button
             key="clear"

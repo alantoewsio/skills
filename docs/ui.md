@@ -8,9 +8,19 @@ It has three tabs:
 
 | Tab | What it shows |
 | --- | --- |
-| **Ideas** | Every `new` and `planning` **Idea** in the **Idea Backlog**, highest Score first. Pick one or more, then Groom, Vote +, Vote -, Edit, Details, Reject, or Merge. Type `name: description` into the field to add one. **Groom next** grooms the top-scored Idea. |
+| **Ideas** | Every **Idea** in the **Idea Backlog** that is `new` or being groomed (`grooming`, `has-spec`, `has-tickets`, or the legacy `planning`), highest Score first, each with its status beside its Score. Pick one or more, then Groom, Vote +, Vote -, Edit, Details, Reject, or Merge. A single Idea being groomed also offers the skills that come next for its status (below). Type `name: description` into the field to add one. **Groom next** grooms the top-scored `new` Idea. |
 | **Skills** | Every skill that only you start (the user-invoked ones), with a one-line description. Press one to run it. |
 | **Glossary** | The repo's `GLOSSARY.md`, drawn as Markdown. |
+
+Pick one Idea being groomed and the pane offers its next steps as buttons, each sending that skill with the Idea's id:
+
+| Status | Next-step buttons |
+| --- | --- |
+| `grooming`, `planning` | `to-spec-idea`, `to-spec-idea-visual`, `to-tickets-idea`, `to-tickets-idea-visual`, `implement-idea` |
+| `has-spec` | `to-tickets-idea`, `to-tickets-idea-visual`, `implement-idea` |
+| `has-tickets` | `implement-spec-idea` when the Idea links a spec, else `implement-idea` |
+
+A `new` Idea has none: Groom is its next step.
 
 Under every tab: **What next?** runs `/ask-matt`, **Status** runs `/get-project-status`, and **Architecture** runs `/architecture-visuals`.
 
@@ -47,6 +57,8 @@ Open it with `/dev-skills` when you want to see the backlog, or forget which ski
 
 **Where did my half-typed edit go?** Picking another Idea, **Clear** or **Cancel** throws the form away. Nothing is written until you press **Save** (or Enter in a field).
 
+**How does the pane tell whether a `has-tickets` Idea links a spec?** From its `Linked:` line. `to-spec-idea` links the one spec, and `to-tickets-idea` links tickets only to an Idea that links no spec, so one link reads as the spec (and offers `implement-spec-idea`), several as tickets (and offer `implement-idea`). An Idea whose tickets came to a single ticket, with no spec, reads as linking a spec; type `/implement-idea <ticket>` yourself for that one.
+
 **Why isn't Merge offered?** `/merge-ideas` merges only `new` Ideas, so the pane offers Merge only when every Idea you picked is `new`. The first one you picked survives.
 
 **The session kept its old name.** The mod never replaces a name you gave the session (with `/rename`, `--name`, or the sidebar). It renames only a session with no name of its own, or one it named itself, so a session that moves from grooming to implementing follows along. It also leaves the name alone when the number you typed is not an Idea (a ticket's number, say), when you named no id (`/to-spec-idea` alone, or a spec or ticket path), and on `/groom-next-idea` when the tracker can't be listed. A tracker it can't list (local files) still gets `Grooming idea #42`, without the name.
@@ -55,8 +67,9 @@ Open it with `/dev-skills` when you want to see the backlog, or forget which ski
 
 ## It's working if
 
-- `/dev-skills` opens the pane, and the Ideas tab matches what `/view-ideas` lists (plus the Ideas in `planning`).
-- Pressing Groom puts `/groom-idea <id>` into the chat, and the Idea moves to `planning` in the list once the turn ends.
+- `/dev-skills` opens the pane, and the Ideas tab matches what `/view-ideas` lists, plus the Ideas being groomed, each with its status.
+- Pressing Groom puts `/groom-idea <id>` into the chat, and the Idea moves to `grooming` in the list once the turn ends.
+- Picking a `has-spec` Idea offers `to-tickets-idea`, `to-tickets-idea-visual` and `implement-idea`, and pressing one puts that command, with the Idea's id, into the chat.
 - Pressing Edit on a GitHub or GitLab tracker opens a form; Save changes the Idea on the tracker and in the list, and nothing appears in the chat.
 - Typing `/groom-idea <id>` in a fresh session names it `Grooming idea #<id> - <name>` in the session list.
 - Deleting the plugin's `hooks/` folder leaves every skill working, unchanged, from a typed command.

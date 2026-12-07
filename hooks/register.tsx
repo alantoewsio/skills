@@ -10,6 +10,7 @@ import {
   findListCommand,
   findRecordCommands,
   listArgv,
+  nextSkills,
   parseIdeas,
   parseRecord,
   parseSkill,
@@ -31,7 +32,7 @@ const PANE = 'dev-skills'
 const TITLE = 'Dev skills'
 const TRACKER_DOC = 'docs/agents/issue-tracker.md'
 const GLOSSARY = 'GLOSSARY.md'
-const LISTED: readonly ListedStatus[] = ['new', 'planning']
+const LISTED: readonly ListedStatus[] = ['new', 'planning', 'grooming', 'has-spec', 'has-tickets']
 // The prompt waits on the title lookup, so it gives up quickly.
 const TITLE_LOOKUP_MS = 10_000
 
@@ -466,6 +467,14 @@ export const register: Register = on => {
     const pickedIds = picked.join(' ')
     const pickedId = picked.length === 1 ? String(picked[0]) : null
     const form = await read($, editing)
+    const pickedIdea = view.kind === 'ready' && picked.length === 1 ? view.items.find(idea => idea.id === picked[0]) : undefined
+    // The skills that come next for the one Idea picked, sent like any other.
+    const steps =
+      pickedIdea === undefined
+        ? []
+        : nextSkills(pickedIdea).map(skill => (
+            <Button key={`next-${skill}`} label={skill} onPress={() => runSkill($, skill, String(pickedIdea.id))} />
+          ))
     // /merge-ideas takes only `new` Ideas, the first picked surviving.
     const isMergeable =
       picked.length > 1 &&
@@ -474,7 +483,7 @@ export const register: Register = on => {
 
     const ideaRow = (idea: IdeaRow) => {
       const isPicked = picked.includes(idea.id)
-      const meta = `${idea.score} pts${idea.status === 'new' ? '' : ` · ${idea.status}`}`
+      const meta = `${idea.score} pts · ${idea.status}`
 
       return (
         <Button
@@ -503,7 +512,7 @@ export const register: Register = on => {
           <Button key="view-ideas" label="List new Ideas in the chat" onPress={() => runSkill($, 'view-ideas')} />
         </Box>
       ) : view.items.length === 0 ? (
-        <Text dimColor>No new or planning Ideas. Add one below.</Text>
+        <Text dimColor>No new Ideas, and none being groomed. Add one below.</Text>
       ) : (
         <Box flexDirection="column">{view.items.map(ideaRow)}</Box>
       )
@@ -514,6 +523,7 @@ export const register: Register = on => {
       ) : (
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
           {pickedId !== null && <Button key="groom" label="Groom" variant="primary" onPress={() => runSkill($, 'groom-idea', pickedId)} />}
+          {steps}
           {pickedId !== null && <Button key="vote-up" label="Vote +" hotkey="u" onPress={() => vote($, Number(pickedId), 1)} />}
           {pickedId !== null && <Button key="vote-down" label="Vote -" hotkey="d" onPress={() => vote($, Number(pickedId), -1)} />}
           {pickedId !== null && <Button key="edit" label="Edit" onPress={() => openEditor($, Number(pickedId))} />}

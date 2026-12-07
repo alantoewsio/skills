@@ -59,7 +59,7 @@ test('GitHub and GitLab issues read as Ideas, sorted as /view-ideas sorts them',
   const ideas = sortIdeas([...parseIdeas(github, 'new'), ...parseIdeas(gitlab, 'planning')])
 
   expect(ideas.map(one => one.id)).toEqual([7, 9, 12, 5])
-  expect(ideas[0]).toEqual({ id: 7, name: 'older tie', status: 'new', score: 3, added: '2026-11-01' })
+  expect(ideas[0]).toEqual({ id: 7, name: 'older tie', status: 'new', score: 3, added: '2026-11-01', hasSpec: false })
   expect(ideas[2]?.status).toBe('planning')
 })
 

@@ -1,9 +1,13 @@
 // The dev-skills pane's state contract: each value the hooks module keeps in
 // `$.state`, under the plugin's name.
 
-// The Idea statuses the pane lists: `new`, and every grooming status
-// (`planning` the legacy one the other three replace).
-export type ListedStatus = 'new' | 'planning' | 'grooming' | 'has-spec' | 'has-tickets'
+// The grooming statuses, `planning` the legacy one the other three replace.
+// The contract must be self-contained, so backlog.ts's GROOMING_STATUSES, the
+// one runtime list, is checked against this union rather than derived from it.
+export type GroomingStatus = 'planning' | 'grooming' | 'has-spec' | 'has-tickets'
+
+// The Idea statuses the pane lists: `new`, and every grooming status.
+export type ListedStatus = 'new' | GroomingStatus
 
 // Every Idea status.
 export type IdeaStatus = ListedStatus | 'development' | 'done' | 'rejected'

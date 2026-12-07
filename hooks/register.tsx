@@ -1,13 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren, RenderSurface } from 'claude-code'
 
-import type { EditForm, IdeaRow, IdeaStatus, IdeasView, ListedStatus, PaneTab, SkillRow } from '../types'
+import type { EditForm, IdeaRow, IdeaStatus, IdeasView, PaneTab, SkillRow } from '../types'
 import {
   commandFor,
   composeBody,
   draftProblem,
   fillArgv,
   findListCommand,
+  LISTED_STATUSES,
   findRecordCommands,
   listArgv,
   nextSkills,
@@ -18,6 +19,7 @@ import {
   sortIdeas,
 } from './backlog'
 import type { IdeaRecord, RecordCommands, SkillEntry } from './backlog'
+import { reloadPlugin } from './plugin-reload'
 import { mayRename, parseIdeaCommand, titleFor } from './session-title'
 
 // The dev-skills pane: a view over the skills, never a second home for
@@ -32,7 +34,6 @@ const PANE = 'dev-skills'
 const TITLE = 'Dev skills'
 const TRACKER_DOC = 'docs/agents/issue-tracker.md'
 const GLOSSARY = 'GLOSSARY.md'
-const LISTED: readonly ListedStatus[] = ['new', 'planning', 'grooming', 'has-spec', 'has-tickets']
 // The prompt waits on the title lookup, so it gives up quickly.
 const TITLE_LOOKUP_MS = 10_000
 // Drawn after every button that sends a command: two overlapping squares.
@@ -100,7 +101,7 @@ const loadIdeas = async ($: EngineInterface): Promise<IdeasView> => {
   }
 
   try {
-    return { kind: 'ready', items: await listIdeas($, list.command, LISTED, 30_000) }
+    return { kind: 'ready', items: await listIdeas($, list.command, LISTED_STATUSES, 30_000) }
   } catch (error) {
     return { kind: 'manual', reason: `Couldn't list Ideas: ${error instanceof Error ? error.message : String(error)}` }
   }
@@ -369,101 +370,6 @@ const copySkill = async ($: EngineInterface, surface: RenderSurface, skill: stri
   $.ui.toast(isCopied ? `Copied ${text}` : `Couldn't copy, so here it is to copy by hand: ${text}`)
 }
 
-// A plugin CLI run that failed: the command, for the toast, and its error.
-class StepError extends Error {
-  constructor(
-    readonly step: string,
-    message: string,
-  ) {
-    super(message)
-  }
-}
-
-// Runs a `claude plugin ...` step; throws a StepError naming it when it
-// can't start or exits non-zero. Updates fetch, so they get longer than 30 s.
-const runStep = async ($: EngineInterface, argv: string[]): Promise<string> => {
-  const step = argv.join(' ')
-  let result: Awaited<ReturnType<EngineInterface['process']['run']>>
-
-  try {
-    result = await $.process.run(argv, { timeoutMs: 120_000 })
-  } catch (error) {
-    throw new StepError(step, errorMessage(error))
-  }
-
-  if (result.exitCode !== 0) {
-    throw new StepError(step, firstLine(result.stderr) || firstLine(result.stdout) || `exit code ${result.exitCode}`)
-  }
-
-  return result.stdout
-}
-
-// One row of `claude plugin list --json`. `readFromFolder` is there when
-// the plugin's marketplace is a folder it is read from directly.
-type InstalledPlugin = { id: string; version?: string; installPath?: string; readFromFolder?: string }
-
-const listInstalled = async ($: EngineInterface): Promise<InstalledPlugin[]> => {
-  const argv = ['claude', 'plugin', 'list', '--json']
-  const stdout = await runStep($, argv)
-
-  try {
-    const list: unknown = JSON.parse(stdout)
-
-    return Array.isArray(list) ? (list as InstalledPlugin[]) : []
-  } catch {
-    throw new StepError(argv.join(' '), 'its output is not JSON')
-  }
-}
-
-const samePath = (a: string | undefined, b: string): boolean => {
-  const normal = (path: string) => path.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
-
-  return a !== undefined && normal(a) === normal(b)
-}
-
-// Updates this plugin from its marketplace and reloads it in the session.
-// A marketplace install is the installed plugin whose copy this session
-// runs (its install path is this plugin's root): its marketplace and then
-// the plugin are updated first. One read from a folder (a folder
-// marketplace, `--plugin-dir`, a mods folder) has nothing to fetch, so it is
-// only reloaded. A failed step stops it there, with nothing reloaded.
-const reloadPlugin = async ($: EngineInterface): Promise<void> => {
-  const name = $.plugin.name
-  const root = $.plugin.root
-
-  try {
-    const mine = (await listInstalled($)).find(
-      one => one.id.startsWith(`${name}@`) && (samePath(one.installPath, root) || samePath(one.readFromFolder, root)),
-    )
-    let loaded: string
-
-    if (mine === undefined || samePath(mine.readFromFolder, root)) {
-      const version = await $.fs
-        .read(`${root}/.claude-plugin/plugin.json`)
-        .then(text => (JSON.parse(text) as { version?: unknown }).version)
-        .catch(() => undefined)
-
-      loaded = typeof version === 'string' ? `${name} ${version} from its folder` : `${name} from its folder`
-    } else {
-      await runStep($, ['claude', 'plugin', 'marketplace', 'update', mine.id.slice(name.length + 1)])
-      await runStep($, ['claude', 'plugin', 'update', mine.id])
-      // The update moved the copy, so it is found again by its id.
-      const version = (await listInstalled($)).find(one => one.id === mine.id)?.version
-
-      loaded = version === undefined ? name : `${name} ${version}`
-    }
-
-    await $.command.run({ command: 'reload-plugins', args: '' })
-    $.ui.toast(`Reloaded ${loaded}.`)
-  } catch (error) {
-    $.ui.toast(
-      error instanceof StepError
-        ? `Reload failed at \`${error.step}\`: ${error.message}`
-        : `Reload failed: ${errorMessage(error)}`,
-    )
-  }
-}
-
 const openPane = async ($: EngineInterface): Promise<boolean> => {
   const { isPlaced } = await $.ui.open({ id: PANE, title: TITLE })
 
@@ -539,13 +445,9 @@ export const register: Register = on => {
       args: string,
       { children, ...button }: { label?: string; hotkey?: string; variant?: 'primary'; plain?: true; children?: RenderChildren },
     ) => [
-      children === undefined ? (
-        <Button key={key} {...button} onPress={() => runSkill($, skill, args)} />
-      ) : (
-        <Button key={key} {...button} onPress={() => runSkill($, skill, args)}>
-          {children}
-        </Button>
-      ),
+      <Button key={key} {...button} onPress={() => runSkill($, skill, args)}>
+        {children}
+      </Button>,
       <Button
         key={`copy-${key}`}
         label={COPY_ICON}
@@ -685,7 +587,7 @@ export const register: Register = on => {
           {pickedId !== null && <Button key="vote-down" label="Vote -" hotkey="d" onPress={() => vote($, Number(pickedId), -1)} />}
           {pickedId !== null && <Button key="edit" label="Edit" onPress={() => openEditor($, Number(pickedId))} />}
           {isMergeable && commandButton('merge', 'merge-ideas', pickedIds, { label: `Merge into #${picked[0]}` })}
-          <Button key="view" label="Details" onPress={() => runSkill($, 'view-ideas', pickedIds)} />
+          {commandButton('view', 'view-ideas', pickedIds, { label: 'Details' })}
           {commandButton('reject', 'reject-idea', pickedIds, { label: 'Reject' })}
           <Button
             key="clear"

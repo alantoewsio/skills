@@ -35,7 +35,8 @@ When a source can't be read, only the parts that need it say **unavailable** and
 End each section that has something to act on with one pointer line: the count, then the skill that acts on it where one does. For example:
 
 - `3 needs-triage → /triage` (only when `triage-labels.md` exists)
-- `top new Idea #7 Offline mode → /groom-next-idea; all of them → /view-ideas`- `2 merged branches, safe to delete`
+- `top new Idea #7 Offline mode → /groom-next-idea; all of them → /view-ideas`
+- `2 merged branches, safe to delete`
 - `12 unreleased commits, 2 changesets pending`
 
 A section with nothing to act on gets no pointer.

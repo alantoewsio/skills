@@ -1,8 +1,19 @@
 // Pure logic for the dev-skills pane: no `$`, so tests run it directly.
 
-import type { IdeaRow, IdeaStatus, SkillRow } from '../types'
+import type { GroomingStatus, IdeaRow, IdeaStatus, ListedStatus, SkillRow } from '../types'
 
 export type SkillEntry = SkillRow & { isUserInvoked: boolean }
+
+// The grooming statuses, with `planning`, the legacy status they replace:
+// the one runtime list, which the pane's list and the session title's status
+// sets derive from. `satisfies` holds it to the GroomingStatus type, every
+// member once and nothing else, so the two cannot drift.
+const GROOMING = { planning: true, grooming: true, 'has-spec': true, 'has-tickets': true } satisfies Record<GroomingStatus, true>
+
+export const GROOMING_STATUSES = Object.keys(GROOMING) as GroomingStatus[]
+
+// The statuses the pane lists: `new` and every grooming status.
+export const LISTED_STATUSES: readonly ListedStatus[] = ['new', ...GROOMING_STATUSES]
 
 // The tracker doc's "List by status" operation, when it is one runnable
 // command: the text in its first backticks, with `<status>` still in it.
@@ -171,12 +182,13 @@ const addedOf = (body: string, createdAt: string): string =>
 
 // Whether the `Linked:` line names a spec. to-spec-idea links the one spec,
 // and to-tickets-idea links tickets only to an Idea that links no spec, so
-// a single link is the spec and several are tickets.
+// a single link is the spec and several are tickets. Links are `#<n>` refs
+// (GitHub, GitLab) or paths (a local tracker), so the count holds whatever
+// separates them: commas, spaces, semicolons or words.
 const linksSpec = (body: string): boolean => {
-  const links = (body.match(/^Linked:(.*)$/m)?.[1] ?? '')
-    .split(',')
-    .map(link => link.trim())
-    .filter(link => link !== '' && link !== 'none')
+  const linked = body.match(/^Linked:(.*)$/m)?.[1] ?? ''
+  const refs = linked.match(/#\d+/g)
+  const links = refs ?? linked.split(/[\s,;]+/).filter(token => /[/.]/.test(token))
 
   return links.length === 1
 }

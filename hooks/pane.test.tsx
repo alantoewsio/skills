@@ -1,6 +1,6 @@
 import type { On } from 'claude-code'
 import { expect, test } from 'claude-code/testing'
-import type { Engine } from 'claude-code/testing'
+import type { Engine, Mounted } from 'claude-code/testing'
 
 const PANE = {
   plugin: 'dev-skills',
@@ -22,6 +22,12 @@ const TRACKER_DOC =
 const LISTS: Record<string, unknown[]> = {
   new: [{ number: 9, title: 'offline mode', body: 'Score: 3\nLinked: none\n\nWorks offline.', createdAt: '2026-12-02T10:00:00Z' }],
   planning: [{ number: 5, title: 'ui plugin', body: 'Score: 0\nLinked: none\n\nA pane.', createdAt: '2026-12-01T21:21:03Z' }],
+  grooming: [{ number: 12, title: 'dark mode', body: 'Score: 7\nLinked: none\n\nA dark theme.', createdAt: '2026-12-03T10:00:00Z' }],
+  'has-spec': [{ number: 14, title: 'statuses', body: 'Score: 5\nLinked: #15\n\nMore statuses.', createdAt: '2026-12-04T10:00:00Z' }],
+  'has-tickets': [
+    { number: 20, title: 'export csv', body: 'Score: 4\nLinked: #21\n\nCSV out.', createdAt: '2026-12-05T10:00:00Z' },
+    { number: 22, title: 'tag filter', body: 'Score: 1\nLinked: #23, #24\n\nFilter by tag.', createdAt: '2026-12-05T11:00:00Z' },
+  ],
 }
 
 const MANIFEST = '{"name":"dev-skills","skills":["./skills/planning/add-idea","./skills/engineering/tdd"]}'
@@ -43,11 +49,12 @@ type Issue = { number: number; title: string; body: string }
 
 // Stands in for the engine: the tracker, the repo's files and the session's
 // commands. `runs` collects every command the pane sends into the session;
-// `issues` is the tracker, and `edits` every edit the pane wrote to it.
+// `issues` is the tracker, and `edits` every edit the pane wrote to it;
+// `toasts` every toast the pane raised.
 const engine = (
   on: On,
   options: { trackerDoc?: string; isEditFailing?: boolean } = {},
-): Run[] & { issues: Map<number, Issue>; edits: string[][] } => {
+): Run[] & { issues: Map<number, Issue>; edits: string[][]; toasts: string[] } => {
   const runs = Object.assign([] as Run[], {
     issues: new Map<number, Issue>(
       Object.values(LISTS)
@@ -56,12 +63,17 @@ const engine = (
         .map(({ number, title, body }) => [number, { number, title, body }]),
     ),
     edits: [] as string[][],
+    toasts: [] as string[],
   })
 
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('command.register', () => ({ value: { command: 'dev-skills' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', (_, e) => {
+    runs.toasts.push(e.text)
+
+    return { value: undefined }
+  })
   // No settings hooks beneath: the prompt goes in as it is.
   on('classic.UserPromptSubmit', () => ({}))
   on('fs.read', (_, e) => {
@@ -123,9 +135,20 @@ const engine = (
     }
   })
   on('command.list', () => ({
-    value: ['dev-skills', 'dev-skills:groom-idea', 'dev-skills:add-idea', 'dev-skills:edit-idea', 'dev-skills:view-ideas', 'ask-matt'].map(
-      name => ({ name, description: '', source: 'plugin' as const }),
-    ),
+    // to-tickets-idea-visual is missing, and implement-spec-idea is a bare install.
+    value: [
+      'dev-skills',
+      'dev-skills:groom-idea',
+      'dev-skills:add-idea',
+      'dev-skills:edit-idea',
+      'dev-skills:view-ideas',
+      'dev-skills:to-spec-idea',
+      'dev-skills:to-spec-idea-visual',
+      'dev-skills:to-tickets-idea',
+      'dev-skills:implement-idea',
+      'implement-spec-idea',
+      'ask-matt',
+    ].map(name => ({ name, description: '', source: 'plugin' as const })),
   }))
   on('command.run', (_, e) => {
     if (e.command === 'dev-skills') {
@@ -177,6 +200,134 @@ test('the pane lists new and planning Ideas by Score and grooms the one picked',
     { command: 'dev-skills:groom-idea', args: '9' },
     { command: 'dev-skills:edit-idea', args: '9 vote up' },
   ])
+})
+
+test('the Ideas tab lists every grooming status by Score, each row with its status badge', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await openPane($)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const rows = (await ui.findAll({ type: 'Button', text: /#\d+ / })).map(row => row.text.replace(/\s+/g, ' ').trim())
+  await ui.unmount()
+
+  expect(rows).toEqual([
+    '#12 dark mode 7 pts · grooming',
+    '#14 statuses 5 pts · has-spec',
+    '#20 export csv 4 pts · has-tickets',
+    '#9 offline mode 3 pts · new',
+    '#22 tag filter 1 pts · has-tickets',
+    '#5 ui plugin 0 pts · planning',
+  ])
+})
+
+// The next-step buttons the pane offers for the one Idea picked, by skill.
+const nextSteps = async (ui: Pick<Mounted, 'findAll'>): Promise<string[]> =>
+  (await ui.findAll({ type: 'Button' }))
+    .map(button => button.key ?? '')
+    .filter(key => key.startsWith('next-'))
+    .map(key => key.slice('next-'.length))
+
+test('a grooming or planning Idea offers spec, tickets and implement, each sent into the chat', async ($, on) => {
+  const runs = engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await openPane($)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const offered: string[][] = []
+
+  for (const id of [12, 5]) {
+    await ui.press({ key: `idea-${id}` })
+    offered.push(await nextSteps(ui))
+    await ui.press({ key: 'clear' })
+  }
+
+  await ui.press({ key: 'idea-12' })
+
+  for (const skill of offered[0] ?? []) {
+    await ui.press({ key: `next-${skill}` })
+  }
+
+  await ui.unmount()
+
+  const groomingSteps = ['to-spec-idea', 'to-spec-idea-visual', 'to-tickets-idea', 'to-tickets-idea-visual', 'implement-idea']
+
+  expect(offered).toEqual([groomingSteps, groomingSteps])
+  expect([...runs]).toEqual([
+    { command: 'dev-skills:to-spec-idea', args: '12' },
+    { command: 'dev-skills:to-spec-idea-visual', args: '12' },
+    { command: 'dev-skills:to-tickets-idea', args: '12' },
+    { command: 'dev-skills:implement-idea', args: '12' },
+  ])
+  expect(runs.toasts).toEqual(["/to-tickets-idea-visual isn't available in this session."])
+})
+
+test('a has-spec Idea offers tickets and implement; a has-tickets one implements by its spec when it links one', async ($, on) => {
+  const runs = engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await openPane($)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const offered: Record<number, string[]> = {}
+
+  // #14 is has-spec; #20 has-tickets linking its spec; #22 has-tickets linking its tickets; #9 new.
+  for (const id of [14, 20, 22, 9]) {
+    await ui.press({ key: `idea-${id}` })
+    offered[id] = await nextSteps(ui)
+
+    for (const skill of offered[id] ?? []) {
+      await ui.press({ key: `next-${skill}` })
+    }
+
+    await ui.press({ key: 'clear' })
+  }
+
+  await ui.unmount()
+
+  expect(offered).toEqual({
+    14: ['to-tickets-idea', 'to-tickets-idea-visual', 'implement-idea'],
+    20: ['implement-spec-idea'],
+    22: ['implement-idea'],
+    9: [],
+  })
+  expect([...runs]).toEqual([
+    { command: 'dev-skills:to-tickets-idea', args: '14' },
+    { command: 'dev-skills:implement-idea', args: '14' },
+    { command: 'implement-spec-idea', args: '20' },
+    { command: 'dev-skills:implement-idea', args: '22' },
+  ])
+  expect(runs.toasts).toEqual(["/to-tickets-idea-visual isn't available in this session."])
+})
+
+test('Groom, votes, Edit, Details and Reject stay for every listed status; Merge only for new Ideas', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await openPane($)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const kept = ['groom', 'vote-up', 'vote-down', 'edit', 'view', 'reject']
+  const missing: string[] = []
+
+  for (const id of [9, 5, 12, 14, 20]) {
+    await ui.press({ key: `idea-${id}` })
+
+    for (const key of kept) {
+      if ((await ui.find({ key })) === undefined) {
+        missing.push(`#${id} ${key}`)
+      }
+    }
+
+    await ui.press({ key: 'clear' })
+  }
+
+  // Two picked: Merge only when both are new.
+  await ui.press({ key: 'idea-9' })
+  await ui.press({ key: 'idea-12' })
+  const isMergeOfferedForGrooming = (await ui.find({ key: 'merge' })) !== undefined
+  await ui.unmount()
+
+  expect(missing).toEqual([])
+  expect(isMergeOfferedForGrooming).toBe(false)
 })
 
 test('a new Idea typed into the pane goes to /add-idea', async ($, on) => {

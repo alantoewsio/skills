@@ -1,8 +1,9 @@
 // The dev-skills pane's state contract: each value the hooks module keeps in
 // `$.state`, under the plugin's name.
 
-// The Idea statuses the pane lists.
-export type ListedStatus = 'new' | 'planning'
+// The Idea statuses the pane lists: `new`, and every grooming status
+// (`planning` the legacy one the other three replace).
+export type ListedStatus = 'new' | 'planning' | 'grooming' | 'has-spec' | 'has-tickets'
 
 // Every Idea status.
 export type IdeaStatus = ListedStatus | 'development' | 'done' | 'rejected'
@@ -13,6 +14,8 @@ export type IdeaRow = {
   status: IdeaStatus
   score: number
   added: string
+  // Whether the `Linked:` line names a spec (one link) rather than tickets.
+  hasSpec: boolean
 }
 
 export type SkillRow = {

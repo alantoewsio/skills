@@ -26,8 +26,9 @@ You invoke this by typing `/implement-spec`, and the agent won't reach for it on
 Everything lands on one branch. Each implementer:
 
 1. confirms its worktree is based on the integration branch before it starts,
-2. builds its ticket with [tdd](https://aihero.dev/skills-tdd), red-green one slice at a time,
-3. merges the integration branch tip into its own branch before reporting done, so landing it is a fast-forward.
+2. on a ticket that touches UI, runs [ux-design](https://aihero.dev/skills-ux-design) in reuse mode first, so it builds with the app's existing **UI components** and follows any **Interaction spec** captured on the ticket or spec,
+3. builds its ticket with [tdd](https://aihero.dev/skills-tdd), red-green one slice at a time,
+4. merges the integration branch tip into its own branch before reporting done, so landing it is a fast-forward.
 
 The tracker decides whether a pull request exists at all. If your tracker closes work through PRs, or you ask for one, the skill opens a draft PR after the first merge and marks it ready at the end. Otherwise the run stops on the integration branch with every ticket resolved the way your tracker closes work, which works fully offline against a local markdown tracker.
 
@@ -55,6 +56,10 @@ It does now, though it didn't at first. Users running the in-progress version no
 
 Worktrees don't remove collisions; they postpone them to merge time. A blocking edge written from ticket text is a guess about which files each ticket will touch, and two tickets on "different parts of the codebase" still share a message catalogue, a config registry, or a type. Each implementer sees only its own ticket and the shared notes, never the other's work in progress, so one user's web and mobile tickets added the same string as `blockedSince` and `blockedOn`. When two frontier tickets touch one shared file, either add a blocking edge between them so they run one after the other, or have the exploration notes fix the exact names each ticket adds.
 
+**Two UI tickets each built their own dropdown.**
+
+Each implementer runs `ux-design` in reuse mode before building UI, so a widget already on the integration branch gets reused. Reuse mode builds a new UI component only when a ticket asks for one, and reports any other missing component as a gap. Two frontier tickets that both ask for the same new component can still race, since neither sees the other's work in progress: give the component to one ticket, and block the other on it.
+
 **Blocked tickets never start, even after their blocker has merged.**
 
 This is a known problem on GitHub. The tracker's blocked-by count only drops when a blocker *closes*, and tickets typically close when the PR merges, which is the end of the run. The tracker is the right source for the starting graph but a stale one mid-run. Tell the orchestrator to track which tickets have merged into the integration branch itself and compute the frontier from that.
@@ -72,6 +77,7 @@ A worktree holds only what git tracks. Tests that read gitignored fixtures, loca
 - Several implementers are running at once whenever the graph allows, not one after another.
 - A ticket starts as soon as its last blocker lands on the integration branch, not when the whole run ends.
 - Every ticket's trace shows `tdd` running, with a failing test before the code.
+- Every UI ticket's trace shows a `ux-design` call before any UI code, and the integration branch ends with one of each widget.
 - Merges into the integration branch are fast-forwards, not conflict resolutions.
 - The run ends on one branch with every ticket resolved, and a PR only if your tracker wanted one.
 

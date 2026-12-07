@@ -4,6 +4,14 @@ import type { IdeaRow, IdeaStatus, SkillRow } from '../types'
 
 export type SkillEntry = SkillRow & { isUserInvoked: boolean }
 
+// The grooming statuses, with `planning`, the legacy status they replace:
+// the one place they are spelled. ListedStatus (types) and the session
+// title's status sets derive from these.
+export const GROOMING_STATUSES = ['planning', 'grooming', 'has-spec', 'has-tickets'] as const
+
+// The statuses the pane lists: `new` and every grooming status.
+export const LISTED_STATUSES = ['new', ...GROOMING_STATUSES] as const
+
 // The tracker doc's "List by status" operation, when it is one runnable
 // command: the text in its first backticks, with `<status>` still in it.
 // A pipe, redirect or subshell means it needs a shell, which the pane

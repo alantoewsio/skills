@@ -1,9 +1,11 @@
 // The dev-skills pane's state contract: each value the hooks module keeps in
 // `$.state`, under the plugin's name.
 
+import type { LISTED_STATUSES } from '../hooks/backlog'
+
 // The Idea statuses the pane lists: `new`, and every grooming status
-// (`planning` the legacy one the other three replace).
-export type ListedStatus = 'new' | 'planning' | 'grooming' | 'has-spec' | 'has-tickets'
+// (`planning` the legacy one the other three replace), as backlog.ts spells them.
+export type ListedStatus = (typeof LISTED_STATUSES)[number]
 
 // Every Idea status.
 export type IdeaStatus = ListedStatus | 'development' | 'done' | 'rejected'

@@ -1,13 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren, RenderSurface } from 'claude-code'
 
-import type { EditForm, IdeaRow, IdeaStatus, IdeasView, ListedStatus, PaneTab, SkillRow } from '../types'
+import type { EditForm, IdeaRow, IdeaStatus, IdeasView, PaneTab, SkillRow } from '../types'
 import {
   commandFor,
   composeBody,
   draftProblem,
   fillArgv,
   findListCommand,
+  LISTED_STATUSES,
   findRecordCommands,
   listArgv,
   nextSkills,
@@ -32,7 +33,6 @@ const PANE = 'dev-skills'
 const TITLE = 'Dev skills'
 const TRACKER_DOC = 'docs/agents/issue-tracker.md'
 const GLOSSARY = 'GLOSSARY.md'
-const LISTED: readonly ListedStatus[] = ['new', 'planning', 'grooming', 'has-spec', 'has-tickets']
 // The prompt waits on the title lookup, so it gives up quickly.
 const TITLE_LOOKUP_MS = 10_000
 // Drawn after every button that sends a command: two overlapping squares.
@@ -100,7 +100,7 @@ const loadIdeas = async ($: EngineInterface): Promise<IdeasView> => {
   }
 
   try {
-    return { kind: 'ready', items: await listIdeas($, list.command, LISTED, 30_000) }
+    return { kind: 'ready', items: await listIdeas($, list.command, LISTED_STATUSES, 30_000) }
   } catch (error) {
     return { kind: 'manual', reason: `Couldn't list Ideas: ${error instanceof Error ? error.message : String(error)}` }
   }

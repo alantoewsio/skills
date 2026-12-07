@@ -55,7 +55,17 @@ A starting situation that generates work, then merges onto the main flow.
 
 - **An idea you're not ready to groom** → the **Idea Backlog**. **`/add-idea`** captures it as an **Idea** in the issue tracker with a **Score**, without an interview. While it waits, **`/view-ideas`** lists the `new` Ideas by Score, **`/edit-idea`** renames, rewrites or votes on one, **`/merge-ideas`** folds duplicates into one, and **`/reject-idea`** sets one aside.
 
-  When you're ready, **`/groom-idea <id>`** (or **`/groom-next-idea`** for the top-scored one) merges onto the main flow at step 1: it runs the same interview as `/grill-with-docs`, seeded with the Idea. From there, take the **`-idea`** form of each step: **`/to-spec-idea`**, **`/to-tickets-idea`**, **`/implement-idea`** or **`/implement-spec-idea`**. Each runs its plain skill untouched and keeps the Idea's status (`planning` → `development` → `done`) and its linked spec or tickets up to date. Grooming and each `-idea` step end by offering the next command with the id filled in. The plain skills work on an Idea's spec too; they just leave its status alone.
+  When you're ready, **`/groom-idea <id>`** (or **`/groom-next-idea`** for the top-scored one) merges onto the main flow at step 1: it runs the same interview as `/grill-with-docs`, seeded with the Idea. From there, take the **`-idea`** form of each step: **`/to-spec-idea`**, **`/to-tickets-idea`**, **`/implement-idea`** or **`/implement-spec-idea`**. Each runs its plain skill untouched and keeps the Idea's status (`grooming` → `has-spec` → `has-tickets` → `development` → `done`) and its linked spec or tickets up to date. Grooming and each `-idea` step end by offering the next command with the id filled in. The plain skills work on an Idea's spec too; they just leave its status alone.
+
+  An Idea in `planning` (the legacy status), `grooming`, `has-spec` or `has-tickets` is **being groomed**, and its exact status says what comes next:
+
+  | Status | Next |
+  |---|---|
+  | `grooming` or `planning` | **`/to-spec-idea`**, or **`/to-tickets-idea`** for an Idea small enough to skip the spec |
+  | `has-spec` | **`/to-tickets-idea`** |
+  | `has-tickets` | **`/implement-spec-idea`** when the Idea links a spec, else **`/implement-idea`** |
+
+  `/implement-idea` also runs straight from `new` or any grooming status, for an Idea that needs no more grooming.
 
 ## Codebase health
 
@@ -107,7 +117,7 @@ Off the main flow entirely.
 - **`/to-questionnaire`** comes in when the thing blocking you isn't in your head or the codebase but in **someone else's**, and it writes them a questionnaire to fill in. It's the inverse of `/grill-me`: instead of interviewing you about the subject, it interviews you about the **send** (who it's going to, what you need back) and aims the questions at the gap. What comes back is material for `/grill-with-docs` or `/to-spec`.
 - **`/wizard`** is for the steps only a **human** can take: provisioning infrastructure, setting up credentials or CI secrets, clicking through an unfamiliar third-party dashboard, running a one-off migration or cutover. It generates an interactive bash script that opens each URL, captures each value, and writes it into `.env` and GitHub secrets, so the procedure stops being something you re-explain to an agent every time. Model-invoked, so the agent reaches for it the moment it hits a wall only you can pass. If the agent could just do it itself, it should; this is for where a human is genuinely in the loop.
 - **`/wait-what`** is the corrective for a message that didn't land. Use it mid-conversation, inside any other skill, and the agent re-pitches what it just said with the context you were missing, in plain English, using the `GLOSSARY.md` vocabulary. It works after the fact; `/grill-with-docs` is the upfront cure, because a shared language agreed early is what stops the jargon arriving at all.
-- **`/get-project-status`**: a read-only snapshot of where the repo stands: open branches (merged ones marked safe to delete), open issues per triage role, open **Ideas** per status, and the current release with what's waiting to ship. Each section with something to act on ends with a pointer line, naming the skill that acts on it where one does (`/triage`, `/groom-next-idea`), so reach for it when you're picking what to do next.
+- **`/get-project-status`**: a read-only snapshot of where the repo stands: open branches (merged ones marked safe to delete), open issues per triage role, open **Ideas** (`new`, being groomed, in development, with each Idea being groomed shown at its exact status), and the current release with what's waiting to ship. Each section with something to act on ends with a pointer line, naming the skill that acts on it where one does (`/triage`, `/groom-next-idea`, or the next `-idea` step for an Idea being groomed), so reach for it when you're picking what to do next.
 - **`/teach`**: learn a concept over multiple sessions, using the current directory as a stateful workspace.
 - **`/writing-for-agents`** is the reference for writing documents agents consume: skills, AGENTS.md, pointed-at docs.
 

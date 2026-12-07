@@ -1,16 +1,19 @@
 // Pure logic for the dev-skills pane: no `$`, so tests run it directly.
 
-import type { IdeaRow, IdeaStatus, SkillRow } from '../types'
+import type { GroomingStatus, IdeaRow, IdeaStatus, ListedStatus, SkillRow } from '../types'
 
 export type SkillEntry = SkillRow & { isUserInvoked: boolean }
 
 // The grooming statuses, with `planning`, the legacy status they replace:
-// the one place they are spelled. ListedStatus (types) and the session
-// title's status sets derive from these.
-export const GROOMING_STATUSES = ['planning', 'grooming', 'has-spec', 'has-tickets'] as const
+// the one runtime list, which the pane's list and the session title's status
+// sets derive from. `satisfies` holds it to the GroomingStatus type, every
+// member once and nothing else, so the two cannot drift.
+const GROOMING = { planning: true, grooming: true, 'has-spec': true, 'has-tickets': true } satisfies Record<GroomingStatus, true>
+
+export const GROOMING_STATUSES = Object.keys(GROOMING) as GroomingStatus[]
 
 // The statuses the pane lists: `new` and every grooming status.
-export const LISTED_STATUSES = ['new', ...GROOMING_STATUSES] as const
+export const LISTED_STATUSES: readonly ListedStatus[] = ['new', ...GROOMING_STATUSES]
 
 // The tracker doc's "List by status" operation, when it is one runnable
 // command: the text in its first backticks, with `<status>` still in it.

@@ -30,13 +30,14 @@ If the tickets came from [to-tickets](https://aihero.dev/skills-to-tickets), [se
 
 ## What one run does
 
-A run has five steps, in order:
+A run has six steps, in order:
 
 1. Read the ticket or spec and work out the seams.
-2. Drive [tdd](https://aihero.dev/skills-tdd) at the pre-agreed seams, one red-green slice at a time.
-3. Typecheck often, run single test files as it goes.
-4. Run the full test suite once, at the end.
-5. Run [code-review](https://aihero.dev/skills-code-review), then commit to the current branch.
+2. If the work touches UI, run [ux-design](https://aihero.dev/skills-ux-design) in reuse mode to name the UI components the change must use.
+3. Drive [tdd](https://aihero.dev/skills-tdd) at the pre-agreed seams, one red-green slice at a time.
+4. Typecheck often, run single test files as it goes.
+5. Run the full test suite once, at the end.
+6. Run [code-review](https://aihero.dev/skills-code-review), then commit to the current branch.
 
 One run covers one ticket. The tickets [to-tickets](https://aihero.dev/skills-to-tickets) produces are tracer-bullet vertical slices sized to fit a single fresh [context window](https://www.aihero.dev/ai-coding-dictionary/context-window), so the intended rhythm is: clear context, implement one ticket, commit, clear again. Each ticket is self-contained, so you can discard the previous ticket's context.
 
@@ -45,6 +46,10 @@ One run covers one ticket. The tickets [to-tickets](https://aihero.dev/skills-to
 The skill's central idea is the **seam**, the public boundary you observe behaviour at without reaching inside. Tests live at seams. When the seam is agreed before any code exists, the tests last, and you can rewrite the implementation underneath without changing them.
 
 The "pre-agreed" part matters, and it is also the skill's weakest point. Nothing inside `implement` agrees the seams. `tdd` is the skill that asks, and it refuses to write a test at an unconfirmed seam. So in practice the agreement happens either upstream in the spec, or in the first exchange of the run. If it happens nowhere, the run becomes "just write the code" and nothing warns you. Naming the seams in the spec is what stops that.
+
+## Reusing UI components
+
+An agent building a screen from scratch tends to write its own dropdown even when the app already has one. Before it builds any UI, `implement` runs [ux-design](https://aihero.dev/skills-ux-design) in **reuse mode**: it searches the code for the **UI components** the app already has (ui-sdk, a widget library, or hand-rolled), reads any **Interaction spec** captured on the ticket or its parent spec, and names the components the change must use. The build then uses those components and follows those specs. Reuse mode builds a new UI component only when the ticket asks for one; a component the screen needs that neither exists nor was asked for comes back to you as a gap, rather than as a quietly invented widget.
 
 ## Common questions
 
@@ -81,6 +86,7 @@ The agent resolved `#2` against another numbered list in context, such as a todo
 - Typechecks and single test files run repeatedly during the run, and the full suite runs once near the end.
 - The run reaches a commit on your current branch without you prompting it to carry on.
 - The diff is one ticket's worth of change: a vertical slice through every layer, not several tickets swept together.
+- On a UI ticket, the trace shows a `ux-design` call before any UI code, and the diff imports the app's existing widgets instead of adding a second listbox or combobox.
 
 ## Where it fits
 

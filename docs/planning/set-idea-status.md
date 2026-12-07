@@ -10,11 +10,15 @@ Type `/set-idea-status`, or the [agent](https://www.aihero.dev/ai-coding-diction
 
 | To | Allowed from | Normally moved by |
 | --- | --- | --- |
-| `planning` | `new`, `planning` | [groom-idea](https://aihero.dev/skills-groom-idea) |
-| `development` | `new`, `planning`, `development` | [implement-idea](https://aihero.dev/skills-implement-idea), [implement-spec-idea](https://aihero.dev/skills-implement-spec-idea) |
+| `grooming` | `new`, `planning`, `grooming` | [groom-idea](https://aihero.dev/skills-groom-idea) |
+| `has-spec` | `grooming`, `planning`, `has-spec` | [to-spec-idea](https://aihero.dev/skills-to-spec-idea) |
+| `has-tickets` | `grooming`, `planning`, `has-spec`, `has-tickets` | [to-tickets-idea](https://aihero.dev/skills-to-tickets-idea) |
+| `development` | `new`, `planning`, `grooming`, `has-spec`, `has-tickets`, `development` | [implement-idea](https://aihero.dev/skills-implement-idea), [implement-spec-idea](https://aihero.dev/skills-implement-spec-idea) |
 | `done` | `development` | [implement-idea](https://aihero.dev/skills-implement-idea), [implement-spec-idea](https://aihero.dev/skills-implement-spec-idea) |
-| `rejected` | `new`, `planning` | [reject-idea](https://aihero.dev/skills-reject-idea) |
+| `rejected` | `new`, `planning`, `grooming`, `has-spec`, `has-tickets` | [reject-idea](https://aihero.dev/skills-reject-idea) |
 | `new` | `rejected` | [edit-idea](https://aihero.dev/skills-edit-idea), or [groom-idea](https://aihero.dev/skills-groom-idea) once you say yes |
+
+No move targets `planning`. It is the legacy status the three grooming statuses replace: an Idea already in it keeps working and moves on as if it were in `grooming`, so it dies out without a migration.
 
 ## Prerequisites
 
@@ -22,7 +26,7 @@ An issue tracker configured by [setup-dev-skills](https://aihero.dev/skills-setu
 
 ## It's working if
 
-- Each change reports one line, such as `#42 Offline mode: planning → development`.
+- Each change reports one line, such as `#42 Offline mode: has-spec → development`.
 - Links accumulate on the Idea: a new link is added beside the old ones, never in place of them.
 
 ## Where it fits

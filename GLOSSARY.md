@@ -80,6 +80,23 @@ _Avoid_: swimlane, status column
 **Visual variant**:
 A user-invoked skill named `<root>-visual` that follows its root skill exactly while `architecture-visuals` supplements it with **Architecture Diagrams** at the root's own checkpoints.
 
+### UX design
+
+**UI behavior**:
+A reusable interaction piece a widget is built from, such as roving focus, typeahead, selection, popup or drag to reorder. ui-sdk calls these behaviors.
+_Avoid_: behavior (on its own)
+
+**UI component**:
+A widget in the app built from **UI behaviors**, such as a combobox, date picker or tree. It may come from ui-sdk, another library, or the app's own code.
+_Avoid_: component (on its own, which means an **Architecture Model** component)
+
+**Interaction spec**:
+The written design of a **UI component**: its states, its keyboard and focus model, and the **UI behaviors** that implement it. It outlives the prototype that produced it.
+
+**UI variation**:
+One of the radically different designs a UI prototype shows on a single route, switched by a URL search param.
+_Avoid_: variant (a **Visual variant** is a skill)
+
 ## Relationships
 
 - An **Architecture Model** renders to many **Architecture Diagrams**; the **Layer Stack** is always one of them
@@ -89,6 +106,9 @@ A user-invoked skill named `<root>-visual` that follows its root skill exactly w
 - An **Idea** is an **Issue**; it carries one **Idea status** and no **Triage role**
 - An **Idea** links to the spec, or to the **Issues**, that grooming it produced
 - A **Decision ticket** is an **Issue** (a child of a `wayfinder:map`)
+- A **UI component** is built from one or more **UI behaviors**
+- An **Interaction spec** describes one **UI component**
+- A UI prototype shows many **UI variations**, all composed from the same **UI components**
 - A **Flow** holds many **Steps**; each **Step** has one or more **Transitions**, each leading to a **Step** in the same **Flow** (possibly itself, to revise)
 
 ## Flagged ambiguities
@@ -96,3 +116,6 @@ A user-invoked skill named `<root>-visual` that follows its root skill exactly w
 - "backlog" was previously used to mean both the *tool* hosting issues and the *body of work* inside it. Resolved: the tool is the **Issue tracker**; "backlog" is no longer used as a domain term.
 - "backlog backend" / "backlog manager". Resolved: collapsed into **Issue tracker**.
 - "backlog" for the store of ungroomed ideas. Resolved: it is the **Idea Backlog**, always both words, and it lives inside the **Issue tracker**.
+- "component" meant both an **Architecture Model** component and a UI widget. Resolved: the UI widget is a **UI component**; a bare "component" means the architecture one.
+- "behavior" meant both a skill (this file's opening line) and an interaction primitive. Resolved: the primitive is a **UI behavior**.
+- "variant" for a UI prototype's alternative designs collided with **Visual variant**. Resolved: they are **UI variations**.

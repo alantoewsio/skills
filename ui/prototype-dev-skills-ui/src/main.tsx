@@ -5,6 +5,8 @@ import * as React from 'react'
 import { createRoot } from 'react-dom/client'
 import { PrototypeSwitcher } from './PrototypeSwitcher'
 import { ToastHost } from './components'
+import { touchProject } from './data'
+import { useRoute } from './router'
 import { VariationA } from './variations/A'
 import { VariationB } from './variations/B'
 import { VariationC } from './variations/C'
@@ -24,6 +26,8 @@ function App() {
     window.addEventListener('variationchange', on); window.addEventListener('popstate', on)
     return () => { window.removeEventListener('variationchange', on); window.removeEventListener('popstate', on) }
   }, [])
+  const route = useRoute()
+  React.useEffect(() => { if (route.slug) touchProject(route.slug) }, [route.slug])
   const V = (VARIATIONS.find((v) => v.key === variation) ?? VARIATIONS[0]).C
   return (
     <>

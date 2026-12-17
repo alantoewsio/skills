@@ -25,6 +25,8 @@ export type Label = { name: string; color: string; description: string }
 export type Local = { path: string; currentBranch: string; dirtyFiles: number; defaultBranch: { name: string; ahead: number; behind: number } }
 export type Project = {
   slug: string; name: string; url: string; description: string; missing?: boolean; stub?: boolean
+  /** When this project was last opened in the UI; the server would keep it in the registry. */
+  lastUsedAt?: string
   local: Local; branches: Branch[]; commits: Commit[]; runs: Run[]; prs: PR[]; issues: Issue[]; labels: Label[]
 }
 
@@ -93,11 +95,33 @@ const stubGone: Project = {
 }
 
 type State = { projects: Project[]; actions: { at: string; action: string; input: string }[]; takenAt: string }
-let state: State = { projects: [real, stubWeb, stubGone], actions: [], takenAt: snapshot.takenAt }
+// STUB filler projects, so the recent-5 lists and the homepage's search and paging have something to do.
+const FILLER = ['api-gateway', 'billing', 'blog', 'cli-tools', 'design-system', 'docs-site', 'dotfiles', 'etl-jobs', 'infra', 'mobile-app',
+  'notebooks', 'payments', 'playground', 'reports', 'search', 'shop-admin', 'sso', 'status-page', 'terraform-modules', 'ui-kit',
+  'video-encoder', 'webhooks', 'wiki', 'worker-queue', 'zig-experiments']
+const fillers: Project[] = FILLER.map((name, i) => ({
+  ...stubGone, missing: false, slug: name, name: `${i % 3 === 0 ? 'acme' : 'you'}/${name}`, url: `https://github.com/you/${name}`,
+  description: 'STUB filler project.', lastUsedAt: ago(30 + i * 17),
+  local: { path: `C:/work/${name}`, currentBranch: 'main', dirtyFiles: 0, defaultBranch: { name: 'main', ahead: 0, behind: i % 4 === 0 ? i % 5 + 1 : 0 } },
+}))
+real.lastUsedAt = ago(0.1); stubWeb.lastUsedAt = ago(3); stubGone.lastUsedAt = ago(400)
+
+let state: State = { projects: [real, stubWeb, stubGone, ...fillers], actions: [], takenAt: snapshot.takenAt }
 const listeners = new Set<() => void>()
 const set = (next: State) => { state = next; listeners.forEach((l) => l()) }
 export const useStore = () => useSyncExternalStore((l) => (listeners.add(l), () => listeners.delete(l)), () => state)
 export const getState = () => state
+
+/** The n most recently used projects, newest first. */
+export const recentProjects = (projects: Project[], n = 5) =>
+  [...projects].sort((a, b) => (b.lastUsedAt ?? '').localeCompare(a.lastUsedAt ?? '')).slice(0, n)
+
+/** Opening a project marks it used (the server would write this to the registry). */
+export const touchProject = (slug: string) => {
+  const p = state.projects.find((x) => x.slug === slug)
+  if (!p || (p.lastUsedAt && Date.now() - new Date(p.lastUsedAt).getTime() < 1000)) return
+  set({ ...state, projects: state.projects.map((x) => (x.slug === slug ? { ...x, lastUsedAt: new Date().toISOString() } : x)) })
+}
 
 const updateProject = (slug: string, fn: (p: Project) => Project) =>
   ({ ...state, projects: state.projects.map((p) => (p.slug === slug ? fn(p) : p)) })

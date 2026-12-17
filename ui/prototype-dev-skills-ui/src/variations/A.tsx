@@ -2,9 +2,9 @@
 // then sections with counts) and a list/detail split in the main area. Closest
 // to a GitHub-like app; every section has the same list-then-detail rhythm.
 import * as React from 'react'
-import { type Project, useStore } from '../data'
+import { type Project, recentProjects, useStore } from '../data'
 import { type Section, go, href, useRoute } from '../router'
-import { AddIdeaButton, Button, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, Tabs, TabsList, TabsPanel, TabsTab } from '../components'
+import { AddIdeaButton, Button, Pager, ProjectSearch, useProjectDirectory, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, Tabs, TabsList, TabsPanel, TabsTab } from '../components'
 import {
   ACTIVE_IDEA, BranchTable, CommitList, IdeaDetail, IdeaRow, IssueDetail, IssueRow, MissingProject, PrHeader, PrRow, ProjectFacts,
   RefreshButton, type StateFilter, StatusBlock, byState, ideasOf, openPrs,
@@ -25,11 +25,13 @@ export function VariationA() {
       <nav className="a-side" aria-label="Projects and sections">
         <a className="a-brand" href={href()}>dev-skills UI</a>
         <div className="a-projects">
-          {projects.map((x) => (
+          <span className="a-side-label muted small">Recent</span>
+          {recentProjects(projects, 5).map((x) => (
             <a key={x.slug} href={href(x.slug)} className={`a-project ${x.slug === route.slug ? 'active' : ''} ${x.missing ? 'missing' : ''}`}>
               {x.name}{x.stub && <span className="stub">stub</span>}
             </a>
           ))}
+          {projects.length > 5 && <a className="more-link" href={href()}>More ({projects.length - 5}) →</a>}
         </div>
         {p && !p.missing && (
           <ul className="a-sections">
@@ -52,20 +54,23 @@ const count = (p: Project, s: Section) => s === 'prs' ? openPrs(p).length
 
 function Home() {
   const { projects } = useStore()
+  const dir = useProjectDirectory(projects, 10)
   return (
     <section className="a-home">
       <h1>Projects</h1>
-      <p className="muted">Every project registered with <code>/dev-skills-ui</code> on this machine, served from one port.</p>
-      <table className="table">
+      <p className="muted">Every project registered with <code>/dev-skills-ui</code> on this machine, served from one port. Most recently used first.</p>
+      <ProjectSearch value={dir.query} onChange={dir.setQuery} count={dir.matches.length} total={dir.total} />
+      {dir.matches.length === 0 ? <p className="empty">No project matches “{dir.query}”.</p> : <table className="table">
         <thead><tr><th>Project</th><th>Folder</th><th>State</th></tr></thead>
-        <tbody>{projects.map((p) => (
+        <tbody>{dir.items.map((p) => (
           <tr key={p.slug} className="clickable" onClick={() => go(p.slug)}>
             <td><a href={href(p.slug)}>{p.name}</a>{p.stub && <span className="stub">stub</span>}</td>
             <td><code className="muted">{p.local.path}</code></td>
             <td><ProjectFacts p={p} /></td>
           </tr>
         ))}</tbody>
-      </table>
+      </table>}
+      <Pager page={dir.page} pageCount={dir.pageCount} onPageChange={dir.setPage} />
     </section>
   )
 }

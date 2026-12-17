@@ -3,9 +3,9 @@
 // recent Issues). Anything you open takes over the screen as a focus view with
 // its actions pinned in a bar at the bottom; Esc or Back returns to the board.
 import * as React from 'react'
-import { type Project, ideaOf, issueKind, useStore } from '../data'
+import { type Project, ideaOf, issueKind, recentProjects, useStore } from '../data'
 import { type Section, go, href, useRoute } from '../router'
-import { AddIdeaButton, Button, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, VoteControl } from '../components'
+import { AddIdeaButton, Button, Pager, ProjectSearch, useProjectDirectory, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, VoteControl } from '../components'
 import {
   ACTIVE_IDEA, BranchTable, CommitList, IdeaDetail, IdeaRow, IssueDetail, IssueRow, MissingProject, PrHeader, PrRow, ProjectFacts,
   RefreshButton, type StateFilter, StatusBlock, behindBranches, byState, ideasOf, needsReview, openPrs,
@@ -20,7 +20,8 @@ export function VariationB() {
       <header className="b-top">
         <a className="b-brand" href={href()}>dev-skills UI</a>
         <nav className="b-chips" aria-label="Projects">
-          {projects.map((x) => <a key={x.slug} href={href(x.slug)} className={`chip ${x.slug === route.slug ? 'active' : ''} ${x.missing ? 'missing' : ''}`}>{x.name.split('/')[1]}</a>)}
+          {recentProjects(projects, 5).map((x) => <a key={x.slug} href={href(x.slug)} className={`chip ${x.slug === route.slug ? 'active' : ''} ${x.missing ? 'missing' : ''}`}>{x.name.split('/')[1]}</a>)}
+          {projects.length > 5 && <a className="chip chip-more" href={href()}>More ({projects.length - 5}) →</a>}
         </nav>
         {p && !p.missing && <RefreshButton p={p} />}
       </header>
@@ -32,9 +33,13 @@ export function VariationB() {
 
 function Home() {
   const { projects } = useStore()
+  const dir = useProjectDirectory(projects, 12)
   return (
+    <div className="b-home-wrap">
+    <ProjectSearch value={dir.query} onChange={dir.setQuery} count={dir.matches.length} total={dir.total} />
+    {dir.matches.length === 0 && <p className="empty">No project matches “{dir.query}”.</p>}
     <div className="b-home">
-      {projects.map((p) => (
+      {dir.items.map((p) => (
         <a key={p.slug} href={href(p.slug)} className={`b-card ${p.missing ? 'missing' : ''}`}>
           <h2>{p.name}{p.stub && <span className="stub">stub</span>}</h2>
           <p className="muted small"><code>{p.local.path}</code></p>
@@ -42,6 +47,8 @@ function Home() {
           {!p.missing && <p className="small">{needsReview(p).length} PRs need review · {ideasOf(p).filter((i) => i.status === 'new').length} new Ideas</p>}
         </a>
       ))}
+    </div>
+    <Pager page={dir.page} pageCount={dir.pageCount} onPageChange={dir.setPage} />
     </div>
   )
 }

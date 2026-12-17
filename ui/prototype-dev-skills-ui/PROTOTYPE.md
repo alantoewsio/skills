@@ -11,7 +11,7 @@ npm run prototype:ui          # from the repo root; opens on http://localhost:51
 npm --prefix ui/prototype-dev-skills-ui run snapshot   # re-read this repo's real state
 ```
 
-- Data is a real, read-only snapshot of this repo (`src/snapshot.json`: branches, commits, CI runs, 30 PRs with diffs and comments for the newest 4, 200 Issues, labels), plus two stub projects marked `stub`: `acme/web-app` (behind, diverged, dirty tree, failing CI) and `you/old-notes` (folder missing).
+- Data is a real, read-only snapshot of this repo (`src/snapshot.json`: branches, commits, CI runs, 30 PRs with diffs and comments for the newest 4, 200 Issues, labels), plus two stub projects marked `stub`: `acme/web-app` (behind, diverged, dirty tree, failing CI) and `you/old-notes` (folder missing), plus 25 filler stubs so the project lists have length.
 - Every write (votes, Score, edit, add Idea, file Issue, approve, request changes, fast-forward, refresh) goes through `runAction()` in `src/data.ts`, a stub of the server's named-action registry (ADR 0008). It changes memory only, never git or GitHub. Reload to reset.
 - The bottom pill switches variations (also `←` / `→` outside widgets). **state** shows the route, the snapshot time and the last actions run.
 - Hash routes (`#/<project>/<section>/<id>`) stand in for the real server's `/<project>/...` paths on one port.
@@ -24,7 +24,7 @@ npm --prefix ui/prototype-dev-skills-ui run snapshot   # re-read this repo's rea
 | B | Dashboard | One dense board per project: sync with GitHub (behind branches with Update inline), PRs waiting on review, an Idea leaderboard with inline votes, recent Issues, recent commits. Opening anything takes over the screen as a focus view; a PR's review buttons sit in a pinned bottom bar. Homepage is project cards. | Overview first: see what wants you, act from the board, drill in only to review. |
 | C | Queue | Keyboard first. Each project has one feed; its **Inbox** tab mixes branches behind, PRs waiting on review, Issues needing triage and new Ideas, each tagged with why it is there. Single-key shortcuts act on the picked item (`a` approve, `r` request changes, `u` update branch, `+`/`-` vote, Shift for 5, `e` edit, `n` file Issue). `Ctrl K` opens a palette over every project, PR, Issue and Idea. | The keyboard and the palette. |
 
-What is the same in all three, because grooming settled it: fast-forward only (refused with the reason when dirty or diverged), Approve or Request changes with an overall comment and no merge or close, line comments read-only, status changes and merges shown as commands to copy, refresh on demand.
+What is the same in all three, because you settled it: the project switcher (A's sidebar, B's chips) shows the 5 most recently used projects, plus **More (n)** to the homepage when there are more; the homepage lists every project, most recently used first, with a search box (name, slug or folder) and pages of 10 (12 cards in B). Opening a project makes it the most recent. Also settled in grooming: fast-forward only (refused with the reason when dirty or diverged), Approve or Request changes with an overall comment and no merge or close, line comments read-only, status changes and merges shown as commands to copy, refresh on demand.
 
 ## Interaction specs
 
@@ -99,3 +99,18 @@ States: success, info, error (errors announced at once), dismissed
 Keyboard: the close button is reachable by Tab; toasts never take focus
 Focus: unchanged by a toast
 UI behaviors: live-region announcement, timed dismissal
+
+### ProjectSearch
+Source: ui-sdk shipped components (`InputGroup`, `Input type="search"`, `InputClear`)
+States: empty (shows the total), filtering (shows "n of total"), no matches (the list says so)
+Keyboard: typing filters at once and returns to page 1; Escape (native search) or the clear button empties it
+Focus: takes focus when the homepage opens; clearing keeps focus in the field
+UI behaviors: labelled field, clear button, live count
+
+### Pager
+Source: ui-sdk shipped component (`Pagination`)
+States: hidden when everything fits on one page; current page marked; Previous or Next disabled at the ends; ellipses for long ranges
+Keyboard: Tab between Previous, the page buttons and Next; Enter or Space goes to that page
+Focus: stays on the pressed control
+UI behaviors: pagination range, disabled steps
+

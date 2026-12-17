@@ -12,7 +12,8 @@ import { Toolbar, ToolbarButton, ToolbarSeparator } from '@ui-sdk/react/toolbar'
 import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputGroup, NumberInputIncrement } from '@ui-sdk/react/number-input'
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@ui-sdk/react/dialog'
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
-import { Input } from '@ui-sdk/react/input'
+import { Input, InputClear, InputGroup } from '@ui-sdk/react/input'
+import { Pagination, PaginationEllipsis, PaginationItem, PaginationLink, PaginationList, PaginationNext, PaginationPrevious } from '@ui-sdk/react/pagination'
 import { Textarea } from '@ui-sdk/react/textarea'
 import { Select, SelectContent, SelectItem, SelectItemIndicator, SelectTrigger, SelectValue } from '@ui-sdk/react/select'
 import { Toast, ToastClose, ToastDescription, ToastRegion, ToastTitle, toast } from '@ui-sdk/react/toast'
@@ -426,5 +427,52 @@ export function ToastHost() {
         </Toast>
       )}
     </ToastRegion>
+  )
+}
+
+// ---------------------------------------------------------------- Project directory: search + pages (homepage)
+/** Filters the registered projects by a search (name, slug or folder) and pages the result, recent first. */
+export function useProjectDirectory(projects: Project[], pageSize: number) {
+  const [query, setQueryRaw] = React.useState('')
+  const [page, setPage] = React.useState(1)
+  const q = query.trim().toLowerCase()
+  const matches = [...projects]
+    .sort((a, b) => (b.lastUsedAt ?? '').localeCompare(a.lastUsedAt ?? ''))
+    .filter((p) => !q || [p.name, p.slug, p.local.path].some((f) => f.toLowerCase().includes(q)))
+  const pageCount = Math.max(1, Math.ceil(matches.length / pageSize))
+  const current = Math.min(page, pageCount)
+  const setQuery = (v: string) => { setQueryRaw(v); setPage(1) }
+  return { query, setQuery, page: current, setPage, pageCount, total: projects.length, matches, items: matches.slice((current - 1) * pageSize, current * pageSize) }
+}
+
+export function ProjectSearch({ value, onChange, count, total }: { value: string; onChange: (v: string) => void; count: number; total: number }) {
+  return (
+    <div className="project-search">
+      <InputGroup className="search-group">
+        <Input type="search" className="input" aria-label="Search projects" placeholder="Search projects by name or folder" value={value} onChange={(e) => onChange(e.target.value)} autoFocus />
+        <InputClear className="btn btn-ghost" aria-label="Clear search" onClick={() => onChange('')}>✕</InputClear>
+      </InputGroup>
+      <span className="muted small" aria-live="polite">{value ? `${count} of ${total} projects` : `${total} projects`}</span>
+    </div>
+  )
+}
+
+/** Page links; renders nothing when everything fits on one page. */
+export function Pager({ page, pageCount, onPageChange, label = 'Project pages' }: { page: number; pageCount: number; onPageChange: (p: number) => void; label?: string }) {
+  if (pageCount <= 1) return null
+  return (
+    <Pagination aria-label={label} className="pager" pageCount={pageCount} page={page} onPageChange={(p) => onPageChange(p)}>
+      <PaginationList className="pager-list">
+        {({ items }) => (
+          <>
+            <PaginationItem><PaginationPrevious className="btn btn-small">← Previous</PaginationPrevious></PaginationItem>
+            {items.map((item) => (
+              <PaginationItem key={item}>{typeof item === 'number' ? <PaginationLink page={item} className="btn btn-small pager-link" /> : <PaginationEllipsis className="muted" />}</PaginationItem>
+            ))}
+            <PaginationItem><PaginationNext className="btn btn-small">Next →</PaginationNext></PaginationItem>
+          </>
+        )}
+      </PaginationList>
+    </Pagination>
   )
 }

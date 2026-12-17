@@ -9,7 +9,7 @@ import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/reac
 import { type Branch, type Idea, type Issue, type PR, type Project, ideaOf, runAction, useStore } from '../data'
 import { type Section, go, href, useRoute } from '../router'
 import {
-  EditIdeaDialog, FileIssueDialog, ItemList, PrConversation, PrFiles, ReviewDialog, SyncBadge, Tabs, TabsList, TabsTab, VoteControl,
+  EditIdeaDialog, FileIssueDialog, Pager, ProjectSearch, useProjectDirectory, ItemList, PrConversation, PrFiles, ReviewDialog, SyncBadge, Tabs, TabsList, TabsTab, VoteControl,
   NextCommands, Markdown, AddIdeaButton,
 } from '../components'
 import { BranchTable, IdeaRow, IssueDetail, IssueRow, MissingProject, PrHeader, PrRow, ProjectFacts, StatusBlock, ideasOf, needsReview } from '../views'
@@ -66,11 +66,14 @@ export function VariationC() {
 
 function Home() {
   const { projects } = useStore()
+  const dir = useProjectDirectory(projects, 10)
   return (
     <div className="c-home">
-      <p className="muted">Projects on this machine. Arrow to one, Enter to open.</p>
-      <ItemList label="Projects" items={projects.map((p) => ({ ...p, value: p.slug }))} value={null} onChange={(v) => v && go(v)}
+      <p className="muted">Projects on this machine, most recently used first. Type to search; Tab to the list, arrow to one, Enter to open.</p>
+      <div className="c-home-search"><ProjectSearch value={dir.query} onChange={dir.setQuery} count={dir.matches.length} total={dir.total} /></div>
+      <ItemList label="Projects" empty={`No project matches “${dir.query}”.`} items={dir.items.map((p) => ({ ...p, value: p.slug }))} value={null} onChange={(v) => v && go(v)}
         render={(p) => <div className="row"><div className="row-main"><span className="row-title">{p.name}</span>{p.stub && <span className="stub">stub</span>}</div><div className="row-meta"><ProjectFacts p={p} /></div></div>} />
+      <div className="c-home-search"><Pager page={dir.page} pageCount={dir.pageCount} onPageChange={dir.setPage} /></div>
     </div>
   )
 }

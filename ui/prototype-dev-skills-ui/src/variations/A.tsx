@@ -150,7 +150,7 @@ function IdeaSplit({ p, id }: { p: Project; id: string | null }) {
         <ItemList label="Ideas" items={ideas.map((x) => ({ ...x, value: String(x.id) }))} value={idea ? String(idea.id) : null}
           onChange={(v) => v && go(p.slug, 'ideas', v)} render={(x) => <IdeaRow idea={x} />} empty="No Ideas match." />
       </>}
-      detail={idea ? <IdeaDetail p={p} idea={idea} /> : <p className="empty">Pick an Idea.</p>}
+      detail={idea ? <IdeaDetail p={p} idea={idea} prInModal /> : <p className="empty">Pick an Idea.</p>}
     />
   )
 }

@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible'
 import { type Idea, type Issue, type PR, type Project, ideaOf, issueKind, relTime, runAction } from './data'
-import { Modal, PrConversation, PrFiles, ReviewActions, Tabs, TabsList, TabsPanel, TabsTab, Button, CopyCommand, EditIdeaDialog, IdeaTrack, IssueTrack, Label, Markdown, NextCommands, ReviewBadge, StateBadge, SyncBadge, UpdateButton, VoteControl } from './components'
+import { prsNaming, Modal, PrConversation, PrFiles, ReviewActions, Tabs, TabsList, TabsPanel, TabsTab, Button, CopyCommand, EditIdeaDialog, IdeaTrack, IssueTrack, Label, Markdown, NextCommands, ReviewBadge, StateBadge, SyncBadge, UpdateButton, VoteControl } from './components'
 
 // ---------------------------------------------------------------- selectors
 export const ideasOf = (p: Project) => p.issues.map(ideaOf).filter((i): i is Idea => i !== null)
@@ -187,23 +187,62 @@ export function IssueDetail({ p, issue, prInModal }: { p: Project; issue: Issue;
   )
 }
 
-export function IdeaDetail({ p, idea }: { p: Project; idea: Idea }) {
+/** The PRs working on an Idea: any PR naming the Idea itself or one of its linked spec and tickets. */
+export function prsForIdea(p: Project, idea: Idea): { pr: PR; via: number[] }[] {
+  const refs = [idea.id, ...linkedNumbers(idea)]
+  const found = new Map<number, { pr: PR; via: number[] }>()
+  for (const n of refs) for (const pr of prsNaming(p, n)) {
+    const e = found.get(pr.number) ?? { pr, via: [] }
+    if (!e.via.includes(n)) e.via.push(n)
+    found.set(pr.number, e)
+  }
+  const rank = (x: PR) => (x.state === 'OPEN' ? 3 : x.state === 'MERGED' ? 2 : 1)
+  return [...found.values()].sort((a, b) => rank(b.pr) - rank(a.pr) || b.pr.number - a.pr.number)
+}
+const linkedNumbers = (idea: Idea) => idea.linked === 'none' ? [] : (idea.linked.match(/#(\d+)/g) ?? []).map((x) => Number(x.slice(1)))
+
+function IdeaPrList({ p, idea, onOpenPr }: { p: Project; idea: Idea; onOpenPr?: (pr: PR) => void }) {
+  const rows = prsForIdea(p, idea)
+  if (!rows.length) return null
+  return (
+    <section className="idea-prs" aria-label="Pull requests for this Idea">
+      <h3 className="idea-prs-title">Pull requests <span className="muted">({rows.length})</span></h3>
+      <ul className="idea-prs-list">
+        {rows.map(({ pr, via }) => (
+          <li key={pr.number} className="idea-pr">
+            <StateBadge state={pr.state} draft={pr.isDraft} />
+            <a href={`#/${p.slug}/prs/${pr.number}`} onClick={onOpenPr ? (e) => { e.preventDefault(); onOpenPr(pr) } : undefined}>
+              <span className="num">#{pr.number}</span> {pr.title}</a>
+            <ReviewBadge decision={pr.reviewDecision} />
+            <span className="muted small">{via.map((n) => n === idea.id ? 'names this Idea' : `for #${n}`).join(', ')}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+export function IdeaDetail({ p, idea, prInModal }: { p: Project; idea: Idea; prInModal?: boolean }) {
   const [editing, setEditing] = React.useState(false)
+  const [openPr, setOpenPr] = React.useState<PR | null>(null)
+  const linked = linkedNumbers(idea)
   return (
     <article className="detail">
       <header className="detail-head">
         <h2><span className="num">#{idea.id}</span> {idea.name}</h2>
         <div className="row-meta"><span className={`badge status-${idea.status}`}>{idea.status}</span>
           <span className="muted">added {idea.added}</span>
-          <span className="muted">linked: {idea.linked}</span>
+          <span className="muted">linked: {linked.length ? linked.map((n, i) => <React.Fragment key={n}>{i > 0 && ', '}<a href={`#/${p.slug}/issues/${n}`}>#{n}</a></React.Fragment>) : 'none'}</span>
           <Button className="btn btn-small" onClick={() => setEditing(true)}>Edit</Button></div>
       </header>
       <IdeaTrack idea={idea} />
+      <IdeaPrList p={p} idea={idea} onOpenPr={prInModal ? setOpenPr : undefined} />
       <VoteControl slug={p.slug} idea={idea} />
       <Markdown text={idea.description} />
       <NextCommands idea={idea} />
       {idea.status === 'new' && <div className="next-commands"><span className="muted">Merge (skill):</span><CopyCommand command={`/merge-ideas ${idea.id} <other ids>`} /></div>}
       <EditIdeaDialog slug={p.slug} idea={idea} open={editing} onOpenChange={setEditing} />
+      {prInModal && <PrDialog p={p} pr={openPr} onClose={() => setOpenPr(null)} />}
     </article>
   )
 }

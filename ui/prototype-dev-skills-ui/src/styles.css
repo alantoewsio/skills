@@ -289,3 +289,10 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .pr-summary-mini { display: inline-flex; gap: 6px; }
 .summary-toggle { flex: none; }
 .pr-summary-panel { padding-left: 36px; } .pr-summary-panel .row-meta { margin: 6px 0; }
+
+/* PRs on an Idea */
+.idea-prs { margin: 4px 0 10px; }
+.idea-prs-title { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 4px; }
+.idea-prs-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.idea-pr { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.idea-pr a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -617,11 +617,15 @@ export function IdeaTrack({ idea }: { idea: Idea }) {
 
 /** The PR that works on an Issue: one whose title, body or branch names it. The furthest along wins. */
 export function prForIssue(p: Project, issue: Issue): PR | undefined {
-  const n = issue.number
+  return prsNaming(p, issue.number)[0]
+}
+
+/** Every PR whose title, body or branch names #n, furthest along first (merged, open, closed). */
+export function prsNaming(p: Project, n: number): PR[] {
   const ref = new RegExp(`(^|[^\\w])#${n}(?!\\d)`)
   const branchRef = new RegExp(`(^|[^\\d])${n}([^\\d]|$)`)
   const rank = (x: PR) => (x.state === 'MERGED' ? 3 : x.state === 'OPEN' ? 2 : 1)
-  return p.prs.filter((x) => ref.test(`${x.title}\n${x.body}`) || branchRef.test(x.headRefName)).sort((a, b) => rank(b) - rank(a))[0]
+  return p.prs.filter((x) => ref.test(`${x.title}\n${x.body}`) || branchRef.test(x.headRefName)).sort((a, b) => rank(b) - rank(a))
 }
 
 /** Where an Issue sits in the GitHub flow: Filed → Branch → Pull request → Review → Merged → Closed. */

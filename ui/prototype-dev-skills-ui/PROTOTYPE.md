@@ -173,3 +173,10 @@ Keyboard: Enter or Space on ▾ / ▸ toggles
 Focus: the toggle is named "Collapse summary" / "Expand summary"; focus stays on it
 UI behaviors: disclosure. The choice is remembered while you move between PRs and into the PR modal, until reload
 
+### Idea PR list (variation A)
+Source: build without ui-sdk, a plain list (`IdeaPrList` in `src/views.tsx`)
+Placement: in the Idea detail, below the status track and above the votes; hidden when no PR is found
+Finds: every PR whose title, body or branch names the Idea or one of its linked spec and tickets. Open PRs first, then merged, then closed. Each row: state badge, #number and title (opens the PR modal), review badge, and why it matched ("names this Idea", "for #22")
+Also: the `linked:` numbers in the header are links to those Issues
+Keyboard, focus: ordinary links; the PR modal returns focus to the link on close
+

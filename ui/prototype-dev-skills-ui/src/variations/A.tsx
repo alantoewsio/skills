@@ -4,7 +4,7 @@
 import * as React from 'react'
 import { type Project, useStore } from '../data'
 import { type Section, go, href, useRoute } from '../router'
-import { AddIdeaButton, Button, ProjectTabs, Pager, ProjectSearch, useProjectDirectory, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, Tabs, TabsList, TabsPanel, TabsTab } from '../components'
+import { AddIdeaButton, FileIssueButton, Button, ProjectTabs, Pager, ProjectSearch, useProjectDirectory, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, Tabs, TabsList, TabsPanel, TabsTab } from '../components'
 import {
   ACTIVE_IDEA, BranchTable, CommitList, IdeaDetail, IdeaRow, IssueDetail, IssueRow, MissingProject, PrHeader, PrRow, ProjectFacts,
   RefreshButton, type StateFilter, StatusBlock, byState, ideasOf, openPrs,
@@ -129,6 +129,7 @@ function IssueSplit({ p, id }: { p: Project; id: string | null }) {
         <div className="list-tools">
           <Filter label="Issue state" value={f} onChange={setF} options={[{ value: 'open', label: 'Open' }, { value: 'closed', label: 'Closed' }, { value: 'all', label: 'All' }]} />
           <Filter label="Issue kind" value={kind} onChange={setKind} options={[{ value: 'all', label: 'All' }, { value: 'ticket', label: 'Tickets' }, { value: 'other', label: 'Other' }]} />
+          <span className="list-tools-end"><FileIssueButton project={p} /></span>
         </div>
         <ItemList label="Issues" items={issues.map((x) => ({ ...x, value: String(x.number) }))} value={issue ? String(issue.number) : null}
           onChange={(v) => v && go(p.slug, 'issues', v)} render={(x) => <IssueRow p={p} issue={x} />} empty="No Issues match." />

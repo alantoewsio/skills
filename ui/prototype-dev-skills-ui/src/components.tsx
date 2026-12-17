@@ -20,7 +20,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip'
 import { Toast, ToastClose, ToastDescription, ToastRegion, ToastTitle, toast } from '@ui-sdk/react/toast'
 import { href } from './router'
 import { recentProjects } from './data'
-import { type Branch, type Idea, type LineComment, type PR, type Project, nextCommands, relTime, runAction } from './data'
+import { type Branch, type Issue, type Idea, type LineComment, type PR, type Project, nextCommands, relTime, runAction } from './data'
 
 // ---------------------------------------------------------------- Markdown
 export function Markdown({ text, className }: { text: string; className?: string }) {
@@ -227,18 +227,26 @@ export function EditIdeaDialog({ slug, idea, open, onOpenChange }: { slug: strin
   )
 }
 
-/** Add Idea: a button that opens the same large modal as Edit, with Name and Description as separate fields. */
+/** An icon-only + button with hover text; used for Add idea and File issue. */
+export function AddIconButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Tooltip delay={300}>
+      <TooltipTrigger className="btn btn-primary btn-icon" aria-label={label} onClick={onClick}><span aria-hidden="true">+</span></TooltipTrigger>
+      <TooltipContent className="tooltip" side="bottom">{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** Add Idea: a + that opens the large Add Idea modal. */
 export function AddIdeaButton({ slug }: { slug: string }) {
   const [open, setOpen] = React.useState(false)
-  return (
-    <>
-      <Tooltip delay={300}>
-        <TooltipTrigger className="btn btn-primary btn-icon" aria-label="Add idea" onClick={() => setOpen(true)}><span aria-hidden="true">+</span></TooltipTrigger>
-        <TooltipContent className="tooltip" side="bottom">Add idea</TooltipContent>
-      </Tooltip>
-      <AddIdeaDialog slug={slug} open={open} onOpenChange={setOpen} />
-    </>
-  )
+  return <><AddIconButton label="Add idea" onClick={() => setOpen(true)} /><AddIdeaDialog slug={slug} open={open} onOpenChange={setOpen} /></>
+}
+
+/** File Issue: a + that opens the File Issue modal. */
+export function FileIssueButton({ project }: { project: Project }) {
+  const [open, setOpen] = React.useState(false)
+  return <><AddIconButton label="File issue" onClick={() => setOpen(true)} /><FileIssueDialog project={project} open={open} onOpenChange={setOpen} /></>
 }
 
 export function AddIdeaDialog({ slug, open, onOpenChange }: { slug: string; open: boolean; onOpenChange: (o: boolean) => void }) {
@@ -558,6 +566,25 @@ type StepState = 'done' | 'current' | 'todo' | 'skipped'
 const STEP_ICON: Record<StepState, string> = { done: '✓', current: '●', todo: '○', skipped: '–' }
 const STEP_WORD: Record<StepState, string> = { done: 'done', current: 'current stage', todo: 'not yet', skipped: 'skipped' }
 
+/** Draws a one-line track: each step done, current, not yet or skipped, plus an optional exit pill. */
+export function StatusTrack({ label, steps, exit }: { label: string; steps: { label: string; state: StepState }[]; exit?: { text: string; tone: 'bad' | 'muted' } }) {
+  return (
+    <div className={`track ${exit ? 'track-off' : ''}`}>
+      {exit && <span className={`track-exit ${exit.tone === 'muted' ? 'merged' : ''}`}><span aria-hidden="true">✕</span> {exit.text}</span>}
+      <ol className="track-steps" aria-label={label}>
+        {steps.map((t, i) => (
+          <li key={t.label} className={`track-step step-${t.state}`} aria-current={t.state === 'current' ? 'step' : undefined}>
+            {i > 0 && <span className={`track-line ${t.state !== 'todo' ? 'line-done' : ''}`} aria-hidden="true" />}
+            <span className="track-icon" aria-hidden="true">{STEP_ICON[t.state]}</span>
+            <span className="track-label">{t.label}</span>
+            <span className="sr-only">, {STEP_WORD[t.state]}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
 /** Where an Idea sits in New → Grooming → Has spec → Has tickets → Development → Done. */
 export function IdeaTrack({ idea }: { idea: Idea }) {
   const status = idea.status === 'planning' ? 'grooming' : idea.status
@@ -573,22 +600,39 @@ export function IdeaTrack({ idea }: { idea: Idea }) {
     if (i > at) return 'todo'
     return TRACK[i].key === 'has-spec' && specSkipped ? 'skipped' : 'done'
   }
+  return <StatusTrack label={`Progress of Idea #${idea.id}`} steps={TRACK.map((t, i) => ({ label: t.label, state: stateOf(i) }))}
+    exit={off ? { text: status === 'rejected' ? 'Rejected' : 'Merged away', tone: status === 'rejected' ? 'bad' : 'muted' } : undefined} />
+}
+
+/** The PR that works on an Issue: one whose title, body or branch names it. The furthest along wins. */
+export function prForIssue(p: Project, issue: Issue): PR | undefined {
+  const n = issue.number
+  const ref = new RegExp(`(^|[^\\w])#${n}(?!\\d)`)
+  const branchRef = new RegExp(`(^|[^\\d])${n}([^\\d]|$)`)
+  const rank = (x: PR) => (x.state === 'MERGED' ? 3 : x.state === 'OPEN' ? 2 : 1)
+  return p.prs.filter((x) => ref.test(`${x.title}\n${x.body}`) || branchRef.test(x.headRefName)).sort((a, b) => rank(b) - rank(a))[0]
+}
+
+/** Where an Issue sits in the GitHub flow: Filed → Branch → Pull request → Review → Merged → Closed. */
+export function IssueTrack({ p, issue }: { p: Project; issue: Issue }) {
+  const pr = prForIssue(p, issue)
+  const n = String(issue.number)
+  const hasBranch = !!pr || p.branches.some((b) => new RegExp(`(^|[^\\d])${n}([^\\d]|$)`).test(b.name))
+  const closed = issue.state !== 'OPEN'
+  const notPlanned = closed && issue.stateReason === 'NOT_PLANNED'
+  const reached = [true, hasBranch, !!pr, pr?.reviewDecision === 'APPROVED' || pr?.state === 'MERGED', pr?.state === 'MERGED', closed]
+  const labels = ['Filed', 'Branch', 'Pull request', 'Review', 'Merged', 'Closed']
+  const firstOpen = reached.indexOf(false)
+  const steps = labels.map((label, i): { label: string; state: StepState } => {
+    if (notPlanned) return { label, state: i === 0 ? 'done' : 'todo' }
+    if (reached[i]) return { label, state: 'done' }
+    if (closed) return { label, state: 'skipped' } // closed without this step
+    return { label, state: i === firstOpen ? 'current' : 'todo' }
+  })
   return (
-    <div className={`track ${off ? 'track-off' : ''}`}>
-      {off && <span className={`track-exit ${status}`}><span aria-hidden="true">✕</span> {status === 'rejected' ? 'Rejected' : 'Merged away'}</span>}
-      <ol className="track-steps" aria-label={`Progress of Idea #${idea.id}`}>
-        {TRACK.map((t, i) => {
-          const st = stateOf(i)
-          return (
-            <li key={t.key} className={`track-step step-${st}`} aria-current={st === 'current' ? 'step' : undefined}>
-              {i > 0 && <span className={`track-line ${st === 'done' || st === 'current' || st === 'skipped' ? 'line-done' : ''}`} aria-hidden="true" />}
-              <span className="track-icon" aria-hidden="true">{STEP_ICON[st]}</span>
-              <span className="track-label">{t.label}</span>
-              <span className="sr-only">, {STEP_WORD[st]}</span>
-            </li>
-          )
-        })}
-      </ol>
-    </div>
+    <>
+      <StatusTrack label={`Progress of Issue #${issue.number}`} steps={steps} exit={notPlanned ? { text: 'Closed: not planned', tone: 'muted' } : undefined} />
+      {pr && <p className="track-note muted small">Worked on in <a href={`#/${p.slug}/prs/${pr.number}`}>#{pr.number}</a> ({pr.state.toLowerCase()}{pr.reviewDecision ? `, ${pr.reviewDecision.replace(/_/g, ' ').toLowerCase()}` : ''})</p>}
+    </>
   )
 }

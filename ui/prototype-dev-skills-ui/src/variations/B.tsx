@@ -5,7 +5,7 @@
 import * as React from 'react'
 import { type Project, ideaOf, issueKind, useStore } from '../data'
 import { type Section, go, href, useRoute } from '../router'
-import { AddIdeaButton, Button, ProjectTabs, Pager, ProjectSearch, useProjectDirectory, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, VoteControl } from '../components'
+import { AddIdeaButton, FileIssueButton, Button, ProjectTabs, Pager, ProjectSearch, useProjectDirectory, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, VoteControl } from '../components'
 import {
   ACTIVE_IDEA, BranchTable, CommitList, IdeaDetail, IdeaRow, IssueDetail, IssueRow, MissingProject, PrHeader, PrRow, ProjectFacts,
   RefreshButton, type StateFilter, StatusBlock, behindBranches, byState, ideasOf, needsReview, openPrs,
@@ -76,7 +76,7 @@ function Board({ p }: { p: Project }) {
           </li>
         ))}</ol>
       </Panel>
-      <Panel title="Recent Issues" action={<span className="b-actions"><Button className="btn btn-small" onClick={() => setFiling(true)}>File Issue</Button><a href={href(p.slug, 'issues')}>All →</a></span>}>
+      <Panel title="Recent Issues" action={<span className="b-actions"><a href={href(p.slug, 'issues')}>All →</a><FileIssueButton project={p} /></span>}>
         <ul className="b-list">{p.issues.filter((i) => !i.labels.includes('idea')).slice(0, 6).map((i) => <li key={i.number}><a href={href(p.slug, 'issues', i.number)}><IssueRow p={p} issue={i} /></a></li>)}</ul>
       </Panel>
       <Panel title={`origin/${p.local.defaultBranch.name}`}><CommitList p={p} limit={6} /></Panel>
@@ -115,7 +115,7 @@ function ListFocus({ p, kind }: { p: Project; kind: 'prs' | 'issues' | 'ideas' }
   }
   if (kind === 'issues') {
     const xs = byState(p.issues, f).filter((i) => !i.labels.includes('idea'))
-    return <div className="b-listfocus"><Filter label="Issue state" value={f} onChange={setF} options={opts} />
+    return <div className="b-listfocus"><div className="list-tools list-tools-bare"><Filter label="Issue state" value={f} onChange={setF} options={opts} /><span className="list-tools-end"><FileIssueButton project={p} /></span></div>
       <ItemList label="Issues" items={xs.map((x) => ({ ...x, value: String(x.number) }))} value={null} onChange={(v) => v && go(p.slug, 'issues', v)} render={(x) => <IssueRow p={p} issue={x} />} /></div>
   }
   const xs = byState(p.issues, f).map(ideaOf).filter((i) => i !== null).sort((a, b) => b!.score - a!.score)

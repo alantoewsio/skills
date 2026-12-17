@@ -138,3 +138,15 @@ Keyboard: Enter or Space opens the dialog; Escape hides the tooltip
 Focus: named "Add idea" for screen readers; focus returns to it when the dialog closes
 UI behaviors: tooltip (hover and focus), press
 
+### IssueTrack
+Source: build without ui-sdk, sharing `StatusTrack` with IdeaTrack, `src/components.tsx`
+Placement: in every Issue detail, below the header row and above the body. An Issue that is an Idea shows the IdeaTrack instead
+Steps: Filed → Branch → Pull request → Review → Merged → Closed. The PR is the one whose title, body or branch names the Issue (merged beats open beats closed); a branch counts if its name holds the number. Review is done once the PR is approved or merged
+States: same icons and colours as IdeaTrack. A step an Issue was closed without reads as skipped. Closed as not planned shows a grey ✕ Closed: not planned pill and the track dimmed. A line under the track links the PR and its state
+Keyboard, focus, UI behaviors: as IdeaTrack; the PR link is an ordinary link
+
+### File Issue button
+Source: the same icon button as Add Idea (`AddIconButton`), opening the File Issue dialog
+Placement: right end of the Issues filter row (A, B focus view); right-aligned above the Issues feed (C); beside All in B's Recent Issues panel. Hover text "File issue"
+Keyboard, focus, UI behaviors: as the Add Idea button
+

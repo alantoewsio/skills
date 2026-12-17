@@ -10,7 +10,7 @@ import { type Branch, type Idea, type Issue, type PR, type Project, ideaOf, runA
 import { type Section, go, href, useRoute } from '../router'
 import {
   EditIdeaDialog, FileIssueDialog, IdeaTrack, ProjectTabs, Pager, ProjectSearch, useProjectDirectory, ItemList, PrConversation, PrFiles, ReviewDialog, SyncBadge, Tabs, TabsList, TabsTab, VoteControl,
-  NextCommands, Markdown, AddIdeaButton,
+  NextCommands, Markdown, AddIdeaButton, FileIssueButton,
 } from '../components'
 import { BranchTable, IdeaRow, IssueDetail, IssueRow, MissingProject, PrHeader, PrRow, ProjectFacts, StatusBlock, ideasOf, needsReview } from '../views'
 
@@ -98,6 +98,7 @@ function Queue({ p }: { p: Project }) {
             <TabsTab value="branches" className="tab">Branches</TabsTab>
           </TabsList>
         </Tabs>
+        {tab === 'issues' && <div className="list-tools list-tools-bare"><span className="list-tools-end"><FileIssueButton project={p} /></span></div>}
         {tab === 'ideas' && <div className="list-tools list-tools-bare"><span className="list-tools-end"><AddIdeaButton slug={p.slug} /></span></div>}
         <ItemList label="Feed" items={items} value={item?.value ?? null} onChange={setPicked} empty="Inbox zero." render={(i) => (
           <div className="c-item">

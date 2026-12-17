@@ -2,7 +2,7 @@
 // they like: selectors over a Project, and the bodies of detail views.
 import * as React from 'react'
 import { type Idea, type Issue, type PR, type Project, ideaOf, issueKind, relTime, runAction } from './data'
-import { Button, CopyCommand, EditIdeaDialog, IdeaTrack, Label, Markdown, NextCommands, ReviewBadge, StateBadge, SyncBadge, UpdateButton, VoteControl } from './components'
+import { Button, CopyCommand, EditIdeaDialog, IdeaTrack, IssueTrack, Label, Markdown, NextCommands, ReviewBadge, StateBadge, SyncBadge, UpdateButton, VoteControl } from './components'
 
 // ---------------------------------------------------------------- selectors
 export const ideasOf = (p: Project) => p.issues.map(ideaOf).filter((i): i is Idea => i !== null)
@@ -136,6 +136,7 @@ export function IssueDetail({ p, issue }: { p: Project; issue: Issue }) {
           <span className="muted">{issue.author} · opened {relTime(issue.createdAt)} · {issue.comments} comments</span>
           <a className="muted" href={`${p.url}/issues/${issue.number}`} target="_blank" rel="noreferrer">on GitHub ↗</a></div>
       </header>
+      {ideaOf(issue) ? <IdeaTrack idea={ideaOf(issue)!} /> : <IssueTrack p={p} issue={issue} />}
       <Markdown text={issue.body} />
       {issue.labels.includes('idea') && <p><a href={`#/${p.slug}/ideas/${issue.number}`}>Open as an Idea →</a></p>}
     </article>

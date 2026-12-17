@@ -126,17 +126,17 @@ export function VoteControl({ slug, idea, compact }: { slug: string; idea: Idea;
 }
 
 // ---------------------------------------------------------------- MarkdownField (Tabs Write/Preview + Textarea)
-export function MarkdownField({ label, value, onChange, rows = 8, description }: { label: string; value: string; onChange: (v: string) => void; rows?: number; description?: string }) {
+export function MarkdownField({ label, value, onChange, rows = 8, description, grow }: { label: string; value: string; onChange: (v: string) => void; rows?: number; description?: string; grow?: boolean }) {
   return (
-    <Field className="field">
+    <Field className={`field ${grow ? 'field-grow' : ''}`}>
       <FieldLabel className="field-label">{label}</FieldLabel>
       <Tabs defaultValue="write" className="md-tabs">
         <TabsList aria-label={`${label} mode`} className="md-tablist">
           <TabsTab value="write" className="md-tab">Write</TabsTab>
           <TabsTab value="preview" className="md-tab">Preview</TabsTab>
         </TabsList>
-        <TabsPanel value="write"><Textarea className="textarea" rows={rows} value={value} onChange={(e) => onChange(e.target.value)} /></TabsPanel>
-        <TabsPanel value="preview" className="md-preview"><Markdown text={value || '_Nothing to preview._'} /></TabsPanel>
+        <TabsPanel value="write" className="md-panel"><Textarea className="textarea" rows={rows} value={value} onChange={(e) => onChange(e.target.value)} /></TabsPanel>
+        <TabsPanel value="preview" className="md-panel md-preview"><Markdown text={value || '_Nothing to preview._'} /></TabsPanel>
       </Tabs>
       {description && <FieldDescription className="field-desc">{description}</FieldDescription>}
     </Field>
@@ -144,11 +144,11 @@ export function MarkdownField({ label, value, onChange, rows = 8, description }:
 }
 
 // ---------------------------------------------------------------- Dialogs
-function Modal({ open, onOpenChange, title, description, children, wide }: { open: boolean; onOpenChange: (o: boolean) => void; title: string; description?: string; children: React.ReactNode; wide?: boolean }) {
+function Modal({ open, onOpenChange, title, description, children, wide, large }: { open: boolean; onOpenChange: (o: boolean) => void; title: string; description?: string; children: React.ReactNode; wide?: boolean; large?: boolean }) {
   return (
     <Dialog open={open} onOpenChange={(o) => onOpenChange(o)}>
       <DialogBackdrop className="backdrop" />
-      <DialogContent className={`dialog ${wide ? 'dialog-wide' : ''}`}>
+      <DialogContent className={`dialog ${wide ? 'dialog-wide' : ''} ${large ? 'dialog-large' : ''}`}>
         <div className="dialog-head">
           <DialogTitle className="dialog-title">{title}</DialogTitle>
           <DialogClose className="btn btn-ghost" aria-label="Close">✕</DialogClose>
@@ -201,12 +201,12 @@ export function EditIdeaDialog({ slug, idea, open, onOpenChange }: { slug: strin
   React.useEffect(() => { if (idea && open) { setName(idea.name); setDescription(idea.description); setScore(idea.score) } }, [idea, open])
   if (!idea) return null
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title={`Edit Idea #${idea.id}`} description="Status changes and merges stay with their skills." wide>
+    <Modal open={open} onOpenChange={onOpenChange} title={`Edit Idea #${idea.id}`} description="Status changes and merges stay with their skills." large>
       <form className="form" onSubmit={async (e) => {
         e.preventDefault(); await runAction(slug, 'idea.edit', { id: idea.id, name, description, score: score ?? 0 }); onOpenChange(false)
       }}>
         <Field className="field"><FieldLabel className="field-label">Name</FieldLabel><Input className="input" value={name} onChange={(e) => setName(e.target.value)} required /></Field>
-        <MarkdownField label="Description" value={description} onChange={setDescription} rows={6} />
+        <MarkdownField label="Description" value={description} onChange={setDescription} rows={6} grow />
         <Field className="field">
           <FieldLabel className="field-label">Score</FieldLabel>
           <NumberInput value={score} onValueChange={setScore} min={0} step={1}>
@@ -223,16 +223,32 @@ export function EditIdeaDialog({ slug, idea, open, onOpenChange }: { slug: strin
   )
 }
 
-export function AddIdeaForm({ slug, inline }: { slug: string; inline?: boolean }) {
-  const [text, setText] = React.useState('')
+/** Add Idea: a button that opens the same large modal as Edit, with Name and Description as separate fields. */
+export function AddIdeaButton({ slug }: { slug: string }) {
+  const [open, setOpen] = React.useState(false)
   return (
-    <form className={`add-idea ${inline ? 'add-idea-inline' : ''}`} onSubmit={async (e) => {
-      e.preventDefault(); const [name, ...rest] = text.split(':'); if (!name.trim()) return
-      await runAction(slug, 'idea.add', { name: name.trim(), description: rest.join(':').trim() }); setText('')
-    }}>
-      <Input className="input" aria-label="New Idea" placeholder="name: description" value={text} onChange={(e) => setText(e.target.value)} />
-      <Button type="submit" className="btn btn-primary" disabled={!text.trim()}>Add Idea</Button>
-    </form>
+    <>
+      <Button className="btn btn-primary" onClick={() => setOpen(true)}>+ Add Idea</Button>
+      <AddIdeaDialog slug={slug} open={open} onOpenChange={setOpen} />
+    </>
+  )
+}
+
+export function AddIdeaDialog({ slug, open, onOpenChange }: { slug: string; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const [name, setName] = React.useState('')
+  const [description, setDescription] = React.useState('')
+  React.useEffect(() => { if (open) { setName(''); setDescription('') } }, [open])
+  return (
+    <Modal open={open} onOpenChange={onOpenChange} title="Add an Idea" description="It starts as new, with Score 0." large>
+      <form className="form" onSubmit={async (e) => {
+        e.preventDefault(); if (!name.trim()) return
+        await runAction(slug, 'idea.add', { name: name.trim(), description: description.trim() }); onOpenChange(false)
+      }}>
+        <Field className="field"><FieldLabel className="field-label">Name</FieldLabel><Input className="input" value={name} onChange={(e) => setName(e.target.value)} required autoFocus /></Field>
+        <MarkdownField label="Description" value={description} onChange={setDescription} grow />
+        <div className="form-actions"><DialogCloseButton /><Button type="submit" className="btn btn-primary" disabled={!name.trim()}>Add Idea</Button></div>
+      </form>
+    </Modal>
   )
 }
 

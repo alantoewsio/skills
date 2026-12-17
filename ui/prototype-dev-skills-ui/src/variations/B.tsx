@@ -5,7 +5,7 @@
 import * as React from 'react'
 import { type Project, ideaOf, issueKind, useStore } from '../data'
 import { type Section, go, href, useRoute } from '../router'
-import { AddIdeaForm, Button, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, VoteControl } from '../components'
+import { AddIdeaButton, Button, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, VoteControl } from '../components'
 import {
   ACTIVE_IDEA, BranchTable, CommitList, IdeaDetail, IdeaRow, IssueDetail, IssueRow, MissingProject, PrHeader, PrRow, ProjectFacts,
   RefreshButton, type StateFilter, StatusBlock, behindBranches, byState, ideasOf, needsReview, openPrs,
@@ -65,7 +65,7 @@ function Board({ p }: { p: Project }) {
           {openPrs(p).length === 0 && <li className="empty">No open PRs.</li>}</ul>
       </Panel>
       <Panel title="Idea leaderboard" className="row-2" action={<a href={href(p.slug, 'ideas')}>All Ideas →</a>}>
-        <AddIdeaForm slug={p.slug} inline />
+        <div className="add-idea add-idea-inline"><AddIdeaButton slug={p.slug} /></div>
         <ol className="b-leader">{ideas.map((idea) => (
           <li key={idea.id}>
             <a href={href(p.slug, 'ideas', idea.id)} className="b-leader-name"><span className="num">#{idea.id}</span> {idea.name} <span className={`badge status-${idea.status}`}>{idea.status}</span></a>

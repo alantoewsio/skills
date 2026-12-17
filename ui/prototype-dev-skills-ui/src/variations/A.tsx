@@ -4,7 +4,7 @@
 import * as React from 'react'
 import { type Project, useStore } from '../data'
 import { type Section, go, href, useRoute } from '../router'
-import { AddIdeaForm, Button, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, Tabs, TabsList, TabsPanel, TabsTab } from '../components'
+import { AddIdeaButton, Button, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, Tabs, TabsList, TabsPanel, TabsTab } from '../components'
 import {
   ACTIVE_IDEA, BranchTable, CommitList, IdeaDetail, IdeaRow, IssueDetail, IssueRow, MissingProject, PrHeader, PrRow, ProjectFacts,
   RefreshButton, type StateFilter, StatusBlock, byState, ideasOf, openPrs,
@@ -146,7 +146,7 @@ function IdeaSplit({ p, id }: { p: Project; id: string | null }) {
     <Split
       list={<>
         <div className="list-tools"><Filter label="Idea status" value={f} onChange={setF} options={[{ value: 'active', label: 'Active' }, { value: 'done', label: 'Done' }, { value: 'rejected', label: 'Rejected' }, { value: 'all', label: 'All' }]} /></div>
-        <AddIdeaForm slug={p.slug} />
+        <div className="add-idea"><AddIdeaButton slug={p.slug} /></div>
         <ItemList label="Ideas" items={ideas.map((x) => ({ ...x, value: String(x.id) }))} value={idea ? String(idea.id) : null}
           onChange={(v) => v && go(p.slug, 'ideas', v)} render={(x) => <IdeaRow idea={x} />} empty="No Ideas match." />
       </>}

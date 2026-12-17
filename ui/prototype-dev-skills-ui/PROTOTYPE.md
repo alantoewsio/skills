@@ -79,9 +79,9 @@ Keyboard: Left/Right on the Write/Preview tabs; normal text editing in Write
 Focus: label names the field; tabs then textarea
 UI behaviors: roving focus (tabs), labelled field
 
-### Dialogs (File Issue, Edit Idea, Approve, Request changes, Command palette)
+### Dialogs (Add Idea, Edit Idea, File Issue, Approve, Request changes, Command palette)
 Source: ui-sdk shipped component (`Dialog`), with `Field`, `Input`, `Select` (multiple, for labels), `NumberInput`, `Command`
-States: closed, open, submitting (submit button pending), submit disabled until required fields are filled (title; a comment for Request changes)
+States: closed, open, submitting (submit button pending), submit disabled until required fields are filled (an Idea's name; an Issue's title; a comment for Request changes). Add Idea and Edit Idea open the large size: most of the page, with the Description field growing to fill the height. Add Idea has separate Name and Description fields and starts empty each time it opens.
 Keyboard: Escape → close without writing; Enter in a single-line field → submit; Tab cycles inside (focus trapped)
 Focus: opens on the first field (the palette's search); closing returns focus to the control that opened it
 UI behaviors: modal focus trap, dismissal, return focus

@@ -10,7 +10,7 @@ import { type Branch, type Idea, type Issue, type PR, type Project, ideaOf, runA
 import { type Section, go, href, useRoute } from '../router'
 import {
   EditIdeaDialog, FileIssueDialog, ItemList, PrConversation, PrFiles, ReviewDialog, SyncBadge, Tabs, TabsList, TabsTab, VoteControl,
-  NextCommands, Markdown, AddIdeaForm,
+  NextCommands, Markdown, AddIdeaButton,
 } from '../components'
 import { BranchTable, IdeaRow, IssueDetail, IssueRow, MissingProject, PrHeader, PrRow, ProjectFacts, StatusBlock, ideasOf, needsReview } from '../views'
 
@@ -95,7 +95,7 @@ function Queue({ p }: { p: Project }) {
             <TabsTab value="branches" className="tab">Branches</TabsTab>
           </TabsList>
         </Tabs>
-        {tab === 'ideas' && <AddIdeaForm slug={p.slug} inline />}
+        {tab === 'ideas' && <div className="add-idea"><AddIdeaButton slug={p.slug} /></div>}
         <ItemList label="Feed" items={items} value={item?.value ?? null} onChange={setPicked} empty="Inbox zero." render={(i) => (
           <div className="c-item">
             {i.why && <span className="c-why">{i.why}</span>}

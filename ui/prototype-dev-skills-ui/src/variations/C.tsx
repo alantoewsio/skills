@@ -9,7 +9,7 @@ import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/reac
 import { type Branch, type Idea, type Issue, type PR, type Project, ideaOf, runAction, useStore } from '../data'
 import { type Section, go, href, useRoute } from '../router'
 import {
-  EditIdeaDialog, FileIssueDialog, ProjectTabs, Pager, ProjectSearch, useProjectDirectory, ItemList, PrConversation, PrFiles, ReviewDialog, SyncBadge, Tabs, TabsList, TabsTab, VoteControl,
+  EditIdeaDialog, FileIssueDialog, IdeaTrack, ProjectTabs, Pager, ProjectSearch, useProjectDirectory, ItemList, PrConversation, PrFiles, ReviewDialog, SyncBadge, Tabs, TabsList, TabsTab, VoteControl,
   NextCommands, Markdown, AddIdeaButton,
 } from '../components'
 import { BranchTable, IdeaRow, IssueDetail, IssueRow, MissingProject, PrHeader, PrRow, ProjectFacts, StatusBlock, ideasOf, needsReview } from '../views'
@@ -155,6 +155,7 @@ function Detail({ p, item }: { p: Project; item: Item }) {
       {item.kind === 'idea' && <>
         <h2><span className="num">#{item.idea.id}</span> {item.idea.name}</h2>
         <p className="c-hint"><kbd>+</kbd>/<kbd>-</kbd> vote · <kbd>e</kbd> edit · status <span className={`badge status-${item.idea.status}`}>{item.idea.status}</span></p>
+        <IdeaTrack idea={item.idea} />
         <VoteControl slug={p.slug} idea={item.idea} />
         <Markdown text={item.idea.description} />
         <NextCommands idea={item.idea} />

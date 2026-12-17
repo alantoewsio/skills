@@ -251,3 +251,18 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .ptab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
 .b-top, .c-top { padding-top: 0; padding-bottom: 0; }
 .c-top > .c-brand, .b-top > .b-brand { white-space: nowrap; }
+
+/* IdeaTrack */
+.track { display: flex; align-items: center; gap: 12px; margin: 10px 0 4px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
+.track-steps { display: flex; align-items: center; list-style: none; margin: 0; padding: 0; flex: 1; min-width: max-content; }
+.track-step { display: flex; align-items: center; gap: 6px; font-size: 12.5px; white-space: nowrap; color: var(--muted); }
+.track-line { width: 28px; height: 2px; background: var(--line); margin: 0 8px; border-radius: 1px; }
+.track-line.line-done { background: var(--ok); }
+.track-icon { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; border: 1.5px solid var(--line); }
+.step-done { color: var(--text); } .step-done .track-icon { background: var(--ok); border-color: var(--ok); color: #06210d; font-weight: 700; }
+.step-current { color: var(--text); font-weight: 600; } .step-current .track-icon { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 0 3px rgba(106,166,255,.18); }
+.step-skipped { color: var(--muted); text-decoration: line-through; } .step-skipped .track-icon { border-style: dashed; border-color: var(--ok); color: var(--ok); }
+.step-todo .track-icon { border-style: dashed; }
+.track-off .track-steps { opacity: .45; }
+.track-exit { font-size: 12px; font-weight: 600; color: var(--bad); border: 1px solid var(--bad); border-radius: 999px; padding: 1px 10px; white-space: nowrap; }
+.track-exit.merged { color: var(--muted); border-color: var(--muted); }

@@ -2,7 +2,7 @@
 // they like: selectors over a Project, and the bodies of detail views.
 import * as React from 'react'
 import { type Idea, type Issue, type PR, type Project, ideaOf, issueKind, relTime, runAction } from './data'
-import { Button, CopyCommand, EditIdeaDialog, Label, Markdown, NextCommands, ReviewBadge, StateBadge, SyncBadge, UpdateButton, VoteControl } from './components'
+import { Button, CopyCommand, EditIdeaDialog, IdeaTrack, Label, Markdown, NextCommands, ReviewBadge, StateBadge, SyncBadge, UpdateButton, VoteControl } from './components'
 
 // ---------------------------------------------------------------- selectors
 export const ideasOf = (p: Project) => p.issues.map(ideaOf).filter((i): i is Idea => i !== null)
@@ -153,6 +153,7 @@ export function IdeaDetail({ p, idea }: { p: Project; idea: Idea }) {
           <span className="muted">linked: {idea.linked}</span>
           <Button className="btn btn-small" onClick={() => setEditing(true)}>Edit</Button></div>
       </header>
+      <IdeaTrack idea={idea} />
       <VoteControl slug={p.slug} idea={idea} />
       <Markdown text={idea.description} />
       <NextCommands idea={idea} />

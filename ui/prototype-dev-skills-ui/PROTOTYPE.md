@@ -121,3 +121,11 @@ Keyboard: Tab moves through the tabs and More; Enter opens
 Focus: none of its own beyond the links
 UI behaviors: overflow measurement (a hidden copy of every tab is measured, so the visible row never reflows mid-measure). A project already showing keeps its place when you open it, so tabs never jump under the pointer; one opened from More or the homepage moves to the front.
 
+
+### IdeaTrack
+Source: build without ui-sdk (static display, an ordered list), `src/components.tsx`
+Placement: in every Idea detail, below the row with Edit and above the votes
+States per step: done (green ✓, green line into it), current (blue ● with a ring, bold, `aria-current="step"`), not yet (dashed ○, muted), skipped (dashed green –, struck through: Has spec when tickets were written straight from grooming). `planning` shows as Grooming. A rejected or merged-away Idea shows a ✕ Rejected or ✕ Merged away pill and the whole track dimmed
+Keyboard: none (not interactive)
+Focus: not focusable; each step reads as "<stage>, done / current stage / not yet / skipped" to a screen reader
+UI behaviors: none

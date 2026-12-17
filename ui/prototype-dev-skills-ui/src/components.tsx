@@ -544,3 +544,47 @@ export function ProjectTabs({ projects, current }: { projects: Project[]; curren
     </div>
   )
 }
+
+// ---------------------------------------------------------------- IdeaTrack: one-line lifecycle, this Idea's place in it
+const TRACK = [
+  { key: 'new', label: 'New' }, { key: 'grooming', label: 'Grooming' }, { key: 'has-spec', label: 'Has spec' },
+  { key: 'has-tickets', label: 'Has tickets' }, { key: 'development', label: 'Development' }, { key: 'done', label: 'Done' },
+] as const
+type StepState = 'done' | 'current' | 'todo' | 'skipped'
+const STEP_ICON: Record<StepState, string> = { done: '✓', current: '●', todo: '○', skipped: '–' }
+const STEP_WORD: Record<StepState, string> = { done: 'done', current: 'current stage', todo: 'not yet', skipped: 'skipped' }
+
+/** Where an Idea sits in New → Grooming → Has spec → Has tickets → Development → Done. */
+export function IdeaTrack({ idea }: { idea: Idea }) {
+  const status = idea.status === 'planning' ? 'grooming' : idea.status
+  const off = status === 'rejected' || status === 'merged'
+  const at = TRACK.findIndex((t) => t.key === status)
+  // Tickets written straight from grooming (several links, no spec) mean the spec step was skipped.
+  const links = idea.linked === 'none' ? 0 : idea.linked.split(',').length
+  const specSkipped = status === 'has-tickets' && links > 1
+  const stateOf = (i: number): StepState => {
+    if (off) return 'todo'
+    if (status === 'done') return 'done'
+    if (i === at) return 'current'
+    if (i > at) return 'todo'
+    return TRACK[i].key === 'has-spec' && specSkipped ? 'skipped' : 'done'
+  }
+  return (
+    <div className={`track ${off ? 'track-off' : ''}`}>
+      {off && <span className={`track-exit ${status}`}><span aria-hidden="true">✕</span> {status === 'rejected' ? 'Rejected' : 'Merged away'}</span>}
+      <ol className="track-steps" aria-label={`Progress of Idea #${idea.id}`}>
+        {TRACK.map((t, i) => {
+          const st = stateOf(i)
+          return (
+            <li key={t.key} className={`track-step step-${st}`} aria-current={st === 'current' ? 'step' : undefined}>
+              {i > 0 && <span className={`track-line ${st === 'done' || st === 'current' || st === 'skipped' ? 'line-done' : ''}`} aria-hidden="true" />}
+              <span className="track-icon" aria-hidden="true">{STEP_ICON[st]}</span>
+              <span className="track-label">{t.label}</span>
+              <span className="sr-only">, {STEP_WORD[st]}</span>
+            </li>
+          )
+        })}
+      </ol>
+    </div>
+  )
+}

@@ -50,6 +50,10 @@ export const findRecordCommands = (trackerDoc: string): RecordCommands | null =>
   return read === null || edit === null ? null : { read, edit }
 }
 
+// The tracker's Create operation, when it is one command with the name and
+// body to fill in (the dev-skills UI's Add Idea, ADR 0008).
+export const findCreateCommand = (trackerDoc: string): string | null => findCommand(trackerDoc, 'Create', ['name', 'body'])
+
 // Splits the command first, then swaps each `<placeholder>` inside a token,
 // so a value is always whole arguments' text and never parsed as a command.
 export const fillArgv = (command: string, values: Record<string, string>): string[] =>

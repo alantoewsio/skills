@@ -21,6 +21,7 @@ import {
 import type { IdeaRecord, RecordCommands, SkillEntry } from './backlog'
 import { reloadPlugin } from './plugin-reload'
 import { mayRename, parseIdeaCommand, titleFor } from './session-title'
+import { runUiCommand } from './ui-command'
 
 // The dev-skills pane: a view over the skills, never a second home for
 // their work. Every write is a skill's slash command sent into the session
@@ -392,6 +393,11 @@ export const register: Register = on => {
       name: 'dev-skills',
       description: 'Open the dev-skills pane: Idea Backlog, skills and glossary',
     })
+    await $.command.register({
+      name: 'dev-skills-ui',
+      description: "Open the dev-skills UI in your browser on this project: status, branches, PRs, Issues and Ideas",
+      argumentHint: '[listen [<ip>]] [port <n>] | stop [rotate] | forget',
+    })
 
     return next(e)
   })
@@ -405,6 +411,13 @@ export const register: Register = on => {
         : 'Dev skills pane is ready, but this session has no screen to draw it on.',
     }
   })
+
+  // The dev-skills UI (ui-command.ts): its output may carry the access
+  // token, so it is for the person alone.
+  on('command.run', { command: 'dev-skills-ui' }, async ($, e) => ({
+    text: await runUiCommand($, e.args).catch(error => `The dev-skills UI failed: ${errorMessage(error)}`),
+    isTextDisplayOnly: true as const,
+  }))
 
   // Typing /groom-idea 42 (or another Idea skill) names the session
   // "Grooming idea #42 - <name>", unless the person named it themselves.

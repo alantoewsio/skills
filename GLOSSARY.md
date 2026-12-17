@@ -28,7 +28,7 @@ Where an **Idea** sits in its life: `new`, `grooming`, `has-spec`, `has-tickets`
 _Avoid_: writing `planning` on an Idea (use `grooming`)
 
 **Score**:
-A non-negative whole number ranking an **Idea** against the others. A vote raises or lowers it by one.
+A non-negative whole number ranking an **Idea** against the others. A vote raises or lowers it by a whole number of points (one unless another is given), never below 0; the Score can also be set outright.
 _Avoid_: votes (as a separate count), priority
 
 **Triage role**:

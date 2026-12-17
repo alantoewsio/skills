@@ -1,0 +1,143 @@
+// Seam 1: the server's HTTP API with a fake command runner. Tests call the
+// API the browser calls; underneath, `gh`, `git` and the tracker doc's
+// commands are answered by `answer` and recorded in `ran`.
+
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { after } from 'node:test'
+
+import { createApp } from '../app.ts'
+import type { Deps, Files, RunResult } from '../deps.ts'
+
+export const TOKEN = 'test-token-0123456789abcdef'
+export const DATA = '/data'
+
+export type Answer = (argv: string[], cwd: string) => RunResult | string | undefined
+
+export type Fake = {
+  url: string
+  ran: { argv: string[]; cwd: string }[]
+  files: Map<string, string>
+  answers: Answer[]
+  // Requests carrying the cookie.
+  get: (path: string) => Promise<Response>
+  post: (path: string, body: unknown) => Promise<Response>
+  stopped: () => boolean
+}
+
+const normal = (path: string) => path.replaceAll('\\', '/')
+
+// The fake starts with `answers` (the first that answers wins), any files,
+// and a gh/git that answers everything else with empty success.
+export const fake = async (
+  options: { answers?: Answer[]; files?: Record<string, string>; now?: string; token?: string } = {},
+): Promise<Fake> => {
+  const files = new Map(Object.entries(options.files ?? {}).map(([path, text]) => [normal(path), text]))
+  const ran: Fake['ran'] = []
+  const answers = [...(options.answers ?? [])]
+  let isStopped = false
+  let temps = 0
+
+  const memory: Files = {
+    read: async path => {
+      const text = files.get(normal(path))
+
+      if (text === undefined) {
+        throw new Error(`ENOENT ${path}`)
+      }
+
+      return text
+    },
+    write: async (path, text) => {
+      files.set(normal(path), text)
+    },
+    // A folder exists when any file is under it, or it is marked with a
+    // `.keep` file.
+    exists: async path => {
+      const want = normal(path).replace(/\/+$/, '')
+
+      return [...files.keys()].some(file => file === want || file.startsWith(`${want}/`))
+    },
+    list: async dir => [...files.keys()].filter(file => file.startsWith(`${normal(dir)}/`)),
+    tempDir: async () => {
+      temps += 1
+
+      return `/tmp/t${temps}`
+    },
+    remove: async path => {
+      for (const file of [...files.keys()]) {
+        if (file.startsWith(`${normal(path)}/`)) {
+          files.delete(file)
+        }
+      }
+    },
+  }
+
+  const deps: Deps = {
+    run: async (argv, { cwd }) => {
+      ran.push({ argv: [...argv], cwd: normal(cwd) })
+
+      for (const answer of answers) {
+        const result = answer([...argv], normal(cwd))
+
+        if (result !== undefined) {
+          return typeof result === 'string' ? { code: 0, stdout: result, stderr: '' } : result
+        }
+      }
+
+      return { code: 0, stdout: '', stderr: '' }
+    },
+    files: memory,
+    dataDir: DATA,
+    token: options.token ?? TOKEN,
+    version: '9.9.9',
+    now: () => new Date(options.now ?? '2026-12-17T12:00:00Z'),
+    host: '127.0.0.1',
+    port: 4747,
+    stop: () => {
+      isStopped = true
+    },
+    asset: async path => (path === 'index.html' ? { body: '<!doctype html><div id="root"></div>', type: 'text/html' } : null),
+  }
+
+  const app = createApp(deps)
+  const server = createServer((request, response) => void app.handle(request, response))
+
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  after(() => server.close())
+
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const cookie = `dev_skills_ui=${encodeURIComponent(TOKEN)}`
+
+  return {
+    url,
+    ran,
+    files,
+    answers,
+    get: path => fetch(`${url}${path}`, { headers: { cookie } }),
+    post: (path, body) =>
+      fetch(`${url}${path}`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+    stopped: () => isStopped,
+  }
+}
+
+export const fail = (stderr: string): RunResult => ({ code: 1, stdout: '', stderr })
+
+// Answers one command, by the start of its argument vector.
+export const when =
+  (prefix: string[], output: RunResult | string | ((argv: string[]) => RunResult | string)): Answer =>
+  argv =>
+    prefix.every((word, index) => argv[index] === word) ? (typeof output === 'function' ? output(argv) : output) : undefined
+
+// A registered project at /repo/<name>, as the registry file holds it.
+export const registryWith = (...entries: { slug: string; path: string; owner?: string; repo?: string; lastUsedAt?: string; defaultBranch?: string }[]) =>
+  JSON.stringify({
+    projects: entries.map(entry => ({
+      owner: 'acme',
+      repo: entry.slug,
+      url: `https://github.com/acme/${entry.slug}`,
+      defaultBranch: 'main',
+      lastUsedAt: '2026-12-01T00:00:00Z',
+      ...entry,
+    })),
+  })

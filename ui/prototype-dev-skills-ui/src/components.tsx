@@ -1,0 +1,414 @@
+// PROTOTYPE, throwaway. The shared UI components every variation imports as
+// they are (Interaction specs in ../PROTOTYPE.md). Variations disagree about
+// layout and flow, never about how one of these behaves.
+import * as React from 'react'
+import { marked } from 'marked'
+import { Button } from '@ui-sdk/react/button'
+import { Listbox, ListboxItem } from '@ui-sdk/react/listbox'
+import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from '@ui-sdk/react/segmented-control'
+import { Tabs, TabsList, TabsPanel, TabsTab } from '@ui-sdk/react/tabs'
+import { Tree, TreeGroup, TreeItem, TreeItemIndicator, TreeItemLabel, treeFromPaths, type TreeItemData } from '@ui-sdk/react/tree'
+import { Toolbar, ToolbarButton, ToolbarSeparator } from '@ui-sdk/react/toolbar'
+import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputGroup, NumberInputIncrement } from '@ui-sdk/react/number-input'
+import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@ui-sdk/react/dialog'
+import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
+import { Input } from '@ui-sdk/react/input'
+import { Textarea } from '@ui-sdk/react/textarea'
+import { Select, SelectContent, SelectItem, SelectItemIndicator, SelectTrigger, SelectValue } from '@ui-sdk/react/select'
+import { Toast, ToastClose, ToastDescription, ToastRegion, ToastTitle, toast } from '@ui-sdk/react/toast'
+import { type Branch, type Idea, type LineComment, type PR, type Project, nextCommands, relTime, runAction } from './data'
+
+// ---------------------------------------------------------------- Markdown
+export function Markdown({ text, className }: { text: string; className?: string }) {
+  const html = React.useMemo(() => marked.parse(text || '', { async: false }) as string, [text])
+  return <div className={`md ${className ?? ''}`} dangerouslySetInnerHTML={{ __html: html }} />
+}
+
+// ---------------------------------------------------------------- ItemList (Listbox)
+export type Row = { value: string; disabled?: boolean }
+export function ItemList<T extends Row>({ label, items, value, onChange, render, empty }: {
+  label: string; items: T[]; value: string | null; onChange: (v: string | null) => void; render: (item: T) => React.ReactNode; empty?: string
+}) {
+  if (items.length === 0) return <p className="empty">{empty ?? 'Nothing here.'}</p>
+  return (
+    <Listbox aria-label={label} className="item-list" value={value} onValueChange={(v) => onChange(v as string | null)} activation="automatic" deselectable={false}>
+      {items.map((item) => (
+        <ListboxItem key={item.value} value={item.value} disabled={item.disabled} className="item-row">{render(item)}</ListboxItem>
+      ))}
+    </Listbox>
+  )
+}
+
+// ---------------------------------------------------------------- Filter (SegmentedControl)
+export function Filter<V extends string>({ label, options, value, onChange }: {
+  label: string; options: { value: V; label: React.ReactNode }[]; value: V; onChange: (v: V) => void
+}) {
+  return (
+    <SegmentedControl aria-label={label} className="filter" value={value} onValueChange={(v) => v && onChange(v as V)}>
+      <SegmentedControlIndicator className="filter-indicator" />
+      {options.map((o) => <SegmentedControlItem key={o.value} value={o.value} className="filter-item">{o.label}</SegmentedControlItem>)}
+    </SegmentedControl>
+  )
+}
+
+// ---------------------------------------------------------------- Section tabs (Tabs), re-exported so variations share one Tabs
+export { Tabs, TabsList, TabsPanel, TabsTab, Button }
+
+// ---------------------------------------------------------------- Badges
+export const StateBadge = ({ state, draft }: { state: string; draft?: boolean }) =>
+  <span className={`badge state-${draft ? 'draft' : state.toLowerCase()}`}>{draft ? 'draft' : state.toLowerCase()}</span>
+export const Label = ({ name }: { name: string }) => <span className={`label ${name.startsWith('idea') ? 'label-idea' : ''}`}>{name}</span>
+export const ReviewBadge = ({ decision }: { decision: string }) => decision
+  ? <span className={`badge review-${decision.toLowerCase()}`}>{decision.replace(/_/g, ' ').toLowerCase()}</span> : null
+
+// ---------------------------------------------------------------- Branch sync status + Update (fast-forward only)
+export function SyncBadge({ b }: { b: Branch }) {
+  if (!b.upstream) return <span className="badge sync-local">no upstream</span>
+  if (b.gone) return <span className="badge sync-gone">upstream gone</span>
+  if (b.ahead && b.behind) return <span className="badge sync-diverged">diverged {b.ahead}↑ {b.behind}↓</span>
+  if (b.behind) return <span className="badge sync-behind">{b.behind} behind</span>
+  if (b.ahead) return <span className="badge sync-ahead">{b.ahead} ahead</span>
+  return <span className="badge sync-ok">in sync</span>
+}
+export function UpdateButton({ project, b }: { project: Project; b: Branch }) {
+  if (!b.behind || !b.upstream || b.gone) return null
+  return <Button className="btn btn-small" onClick={() => runAction(project.slug, 'repo.fastForward', { branch: b.name })}>Update</Button>
+}
+
+// ---------------------------------------------------------------- CopyCommand
+export function CopyCommand({ command }: { command: string }) {
+  return (
+    <Button className="btn btn-copy" onClick={async () => {
+      try { await navigator.clipboard.writeText(command); toast(`Copied ${command}`) } catch { toast(`Copy this: ${command}`) }
+    }}><code>{command}</code> <span aria-hidden="true">⧉</span></Button>
+  )
+}
+export const NextCommands = ({ idea }: { idea: Idea }) => {
+  const cmds = nextCommands(idea)
+  if (!cmds.length) return null
+  return <div className="next-commands"><span className="muted">Next (copy into a session):</span>{cmds.map((c) => <CopyCommand key={c} command={c} />)}</div>
+}
+
+// ---------------------------------------------------------------- VoteControl (Toolbar + NumberInput)
+const STEPS = [-10, -5, -2, -1, 1, 2, 5, 10]
+export function VoteControl({ slug, idea, compact }: { slug: string; idea: Idea; compact?: boolean }) {
+  const [score, setScore] = React.useState<number | null>(idea.score)
+  React.useEffect(() => setScore(idea.score), [idea.score])
+  return (
+    <div className={`vote ${compact ? 'vote-compact' : ''}`}>
+      <Toolbar aria-label={`Vote on #${idea.id}`} className="vote-toolbar">
+        {STEPS.filter((s) => s < 0).map((s) => (
+          <ToolbarButton key={s} className="vote-btn down" aria-label={`Vote down ${-s}`} disabled={idea.score === 0}
+            onClick={() => runAction(slug, 'idea.vote', { id: idea.id, delta: s })}>{s}</ToolbarButton>
+        ))}
+        <ToolbarSeparator className="vote-sep" />
+        <span className="vote-score" aria-live="polite" title="Score">{idea.score}</span>
+        <ToolbarSeparator className="vote-sep" />
+        {STEPS.filter((s) => s > 0).map((s) => (
+          <ToolbarButton key={s} className="vote-btn up" aria-label={`Vote up ${s}`}
+            onClick={() => runAction(slug, 'idea.vote', { id: idea.id, delta: s })}>+{s}</ToolbarButton>
+        ))}
+      </Toolbar>
+      {!compact && (
+        <form className="vote-set" onSubmit={(e) => { e.preventDefault(); if (score !== null && score !== idea.score) runAction(slug, 'idea.setScore', { id: idea.id, score }) }}>
+          <NumberInput value={score} onValueChange={(v) => setScore(v)} min={0} step={1}>
+            <NumberInputGroup className="num-group">
+              <NumberInputDecrement className="num-step" aria-label="Decrease">−</NumberInputDecrement>
+              <NumberInputControl className="num-control" aria-label={`Set Score of #${idea.id}`} />
+              <NumberInputIncrement className="num-step" aria-label="Increase">+</NumberInputIncrement>
+            </NumberInputGroup>
+          </NumberInput>
+          <Button type="submit" className="btn btn-small" disabled={score === null || score === idea.score}>Set</Button>
+        </form>
+      )}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- MarkdownField (Tabs Write/Preview + Textarea)
+export function MarkdownField({ label, value, onChange, rows = 8, description }: { label: string; value: string; onChange: (v: string) => void; rows?: number; description?: string }) {
+  return (
+    <Field className="field">
+      <FieldLabel className="field-label">{label}</FieldLabel>
+      <Tabs defaultValue="write" className="md-tabs">
+        <TabsList aria-label={`${label} mode`} className="md-tablist">
+          <TabsTab value="write" className="md-tab">Write</TabsTab>
+          <TabsTab value="preview" className="md-tab">Preview</TabsTab>
+        </TabsList>
+        <TabsPanel value="write"><Textarea className="textarea" rows={rows} value={value} onChange={(e) => onChange(e.target.value)} /></TabsPanel>
+        <TabsPanel value="preview" className="md-preview"><Markdown text={value || '_Nothing to preview._'} /></TabsPanel>
+      </Tabs>
+      {description && <FieldDescription className="field-desc">{description}</FieldDescription>}
+    </Field>
+  )
+}
+
+// ---------------------------------------------------------------- Dialogs
+function Modal({ open, onOpenChange, title, description, children, wide }: { open: boolean; onOpenChange: (o: boolean) => void; title: string; description?: string; children: React.ReactNode; wide?: boolean }) {
+  return (
+    <Dialog open={open} onOpenChange={(o) => onOpenChange(o)}>
+      <DialogBackdrop className="backdrop" />
+      <DialogContent className={`dialog ${wide ? 'dialog-wide' : ''}`}>
+        <div className="dialog-head">
+          <DialogTitle className="dialog-title">{title}</DialogTitle>
+          <DialogClose className="btn btn-ghost" aria-label="Close">✕</DialogClose>
+        </div>
+        {description && <DialogDescription className="muted">{description}</DialogDescription>}
+        {children}
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+export function FileIssueDialog({ project, open, onOpenChange }: { project: Project; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const [title, setTitle] = React.useState('')
+  const [body, setBody] = React.useState('')
+  const [labels, setLabels] = React.useState<string[]>([])
+  const reset = () => { setTitle(''); setBody(''); setLabels([]) }
+  return (
+    <Modal open={open} onOpenChange={onOpenChange} title={`File an Issue in ${project.name}`} description="No triage labels are added for you: /triage decides those." wide>
+      <form className="form" onSubmit={async (e) => {
+        e.preventDefault(); if (!title.trim()) return
+        await runAction(project.slug, 'issue.file', { title, body, labels }); reset(); onOpenChange(false)
+      }}>
+        <Field className="field"><FieldLabel className="field-label">Title</FieldLabel><Input className="input" value={title} onChange={(e) => setTitle(e.target.value)} required autoFocus /></Field>
+        <MarkdownField label="Body" value={body} onChange={setBody} />
+        <Field className="field">
+          <FieldLabel className="field-label">Labels (optional)</FieldLabel>
+          <Select multiple value={labels} onValueChange={(v) => setLabels(v as string[])} placeholder="None">
+            <SelectTrigger className="select-trigger"><SelectValue /></SelectTrigger>
+            <SelectContent className="select-content">
+              {project.labels.filter((l) => !l.name.startsWith('idea')).map((l) => (
+                <SelectItem key={l.name} value={l.name} className="select-item"><SelectItemIndicator>✓</SelectItemIndicator> {l.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+        <div className="form-actions">
+          <DialogCloseButton />
+          <Button type="submit" className="btn btn-primary" disabled={!title.trim()}>File Issue</Button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+const DialogCloseButton = () => <DialogClose className="btn">Cancel</DialogClose>
+
+export function EditIdeaDialog({ slug, idea, open, onOpenChange }: { slug: string; idea: Idea | null; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const [name, setName] = React.useState('')
+  const [description, setDescription] = React.useState('')
+  const [score, setScore] = React.useState<number | null>(0)
+  React.useEffect(() => { if (idea && open) { setName(idea.name); setDescription(idea.description); setScore(idea.score) } }, [idea, open])
+  if (!idea) return null
+  return (
+    <Modal open={open} onOpenChange={onOpenChange} title={`Edit Idea #${idea.id}`} description="Status changes and merges stay with their skills." wide>
+      <form className="form" onSubmit={async (e) => {
+        e.preventDefault(); await runAction(slug, 'idea.edit', { id: idea.id, name, description, score: score ?? 0 }); onOpenChange(false)
+      }}>
+        <Field className="field"><FieldLabel className="field-label">Name</FieldLabel><Input className="input" value={name} onChange={(e) => setName(e.target.value)} required /></Field>
+        <MarkdownField label="Description" value={description} onChange={setDescription} rows={6} />
+        <Field className="field">
+          <FieldLabel className="field-label">Score</FieldLabel>
+          <NumberInput value={score} onValueChange={setScore} min={0} step={1}>
+            <NumberInputGroup className="num-group">
+              <NumberInputDecrement className="num-step" aria-label="Decrease">−</NumberInputDecrement>
+              <NumberInputControl className="num-control" />
+              <NumberInputIncrement className="num-step" aria-label="Increase">+</NumberInputIncrement>
+            </NumberInputGroup>
+          </NumberInput>
+        </Field>
+        <div className="form-actions"><DialogCloseButton /><Button type="submit" className="btn btn-primary">Save</Button></div>
+      </form>
+    </Modal>
+  )
+}
+
+export function AddIdeaForm({ slug, inline }: { slug: string; inline?: boolean }) {
+  const [text, setText] = React.useState('')
+  return (
+    <form className={`add-idea ${inline ? 'add-idea-inline' : ''}`} onSubmit={async (e) => {
+      e.preventDefault(); const [name, ...rest] = text.split(':'); if (!name.trim()) return
+      await runAction(slug, 'idea.add', { name: name.trim(), description: rest.join(':').trim() }); setText('')
+    }}>
+      <Input className="input" aria-label="New Idea" placeholder="name: description" value={text} onChange={(e) => setText(e.target.value)} />
+      <Button type="submit" className="btn btn-primary" disabled={!text.trim()}>Add Idea</Button>
+    </form>
+  )
+}
+
+export function ReviewDialog({ slug, pr, kind, open, onOpenChange }: { slug: string; pr: PR; kind: 'approve' | 'changes'; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const [body, setBody] = React.useState('')
+  return (
+    <Modal open={open} onOpenChange={onOpenChange} title={kind === 'approve' ? `Approve #${pr.number}` : `Request changes on #${pr.number}`}
+      description={kind === 'approve' ? 'A comment is optional.' : 'Say what needs to change. The PR stays open.'} wide>
+      <form className="form" onSubmit={async (e) => {
+        e.preventDefault(); if (kind === 'changes' && !body.trim()) return
+        await runAction(slug, kind === 'approve' ? 'pr.approve' : 'pr.requestChanges', { number: pr.number, body }); setBody(''); onOpenChange(false)
+      }}>
+        <MarkdownField label={kind === 'approve' ? 'Comment (optional)' : 'What needs to change'} value={body} onChange={setBody} rows={6} />
+        <div className="form-actions"><DialogCloseButton />
+          <Button type="submit" className={`btn ${kind === 'approve' ? 'btn-approve' : 'btn-danger'}`} disabled={kind === 'changes' && !body.trim()}>
+            {kind === 'approve' ? 'Approve' : 'Request changes'}</Button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+/** The two review buttons plus their dialogs; variations place it where they like. */
+export function ReviewActions({ slug, pr }: { slug: string; pr: PR }) {
+  const [kind, setKind] = React.useState<'approve' | 'changes' | null>(null)
+  if (pr.state !== 'OPEN') return null
+  return (
+    <div className="review-actions">
+      <Button className="btn btn-approve" onClick={() => setKind('approve')}>Approve</Button>
+      <Button className="btn btn-danger" onClick={() => setKind('changes')}>Request changes</Button>
+      <ReviewDialog slug={slug} pr={pr} kind={kind ?? 'approve'} open={kind !== null} onOpenChange={(o) => !o && setKind(null)} />
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- Diff parsing
+type DiffLine = { kind: 'add' | 'del' | 'ctx' | 'hunk'; text: string; oldNo?: number; newNo?: number }
+export type FileDiff = { path: string; lines: DiffLine[]; additions: number; deletions: number }
+export function parseDiff(diff: string): FileDiff[] {
+  const files: FileDiff[] = []
+  let cur: FileDiff | null = null; let o = 0; let n = 0
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('diff --git')) { const m = / b\/(.+)$/.exec(line); cur = { path: m?.[1] ?? line, lines: [], additions: 0, deletions: 0 }; files.push(cur); continue }
+    if (!cur || line.startsWith('index ') || line.startsWith('--- ') || line.startsWith('+++ ') || line.startsWith('new file') || line.startsWith('deleted file') || line.startsWith('similarity') || line.startsWith('rename ')) continue
+    if (line.startsWith('@@')) { const m = /@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line); o = Number(m?.[1] ?? 0); n = Number(m?.[2] ?? 0); cur.lines.push({ kind: 'hunk', text: line }); continue }
+    if (line.startsWith('+')) { cur.lines.push({ kind: 'add', text: line.slice(1), newNo: n++ }); cur.additions++ }
+    else if (line.startsWith('-')) { cur.lines.push({ kind: 'del', text: line.slice(1), oldNo: o++ }); cur.deletions++ }
+    else if (line.startsWith('\\')) continue
+    else cur.lines.push({ kind: 'ctx', text: line.slice(1), oldNo: o++, newNo: n++ })
+  }
+  return files
+}
+
+// ---------------------------------------------------------------- FileTree (Tree with paths)
+export function FileTree({ files, value, onChange }: { files: FileDiff[]; value: string | null; onChange: (path: string) => void }) {
+  const paths = files.map((f) => f.path)
+  const items = React.useMemo(() => treeFromPaths(paths), [paths.join('|')])
+  const byPath = new Map(files.map((f) => [f.path, f]))
+  const folders = React.useMemo(() => { const s: string[] = []; const walk = (it: TreeItemData[]) => it.forEach((i) => { if (i.children) { s.push(i.value); walk(i.children) } }); walk(items); return s }, [items])
+  const Items = ({ items }: { items: TreeItemData[] }) => <>{items.map((item) => {
+    const f = byPath.get(item.value)
+    return (
+      <TreeItem key={item.value} value={item.value} className="tree-item">
+        <TreeItemLabel className="tree-label">
+          {item.children ? <TreeItemIndicator className="tree-ind">›</TreeItemIndicator> : <span className="tree-ind-spacer" />}
+          <span className="tree-name">{item.label}</span>
+          {f && <span className="tree-stat"><span className="add">+{f.additions}</span> <span className="del">−{f.deletions}</span></span>}
+        </TreeItemLabel>
+        {item.children && <TreeGroup><Items items={item.children} /></TreeGroup>}
+      </TreeItem>
+    )
+  })}</>
+  return (
+    <Tree aria-label="Changed files" className="tree" items={items} value={value} defaultExpanded={folders} activation="automatic"
+      onValueChange={(v) => { if (typeof v === 'string' && byPath.has(v)) onChange(v) }}>
+      <Items items={items} />
+    </Tree>
+  )
+}
+
+// ---------------------------------------------------------------- DiffView (static display; unified or split)
+export function DiffView({ file, mode, comments }: { file: FileDiff; mode: 'unified' | 'split'; comments: LineComment[] }) {
+  const byLine = new Map<number, LineComment[]>()
+  comments.filter((c) => c.path === file.path).forEach((c) => byLine.set(c.line, [...(byLine.get(c.line) ?? []), c]))
+  const commentRow = (no: number | undefined, span: number) => no !== undefined && byLine.get(no)?.length ? (
+    <tr className="diff-comments"><td colSpan={span}>{byLine.get(no)!.map((c, i) => (
+      <div key={i} className="line-comment"><strong>{c.author}</strong> <span className="muted">{relTime(c.createdAt)}</span><Markdown text={c.body} /></div>
+    ))}</td></tr>) : null
+  if (mode === 'unified') {
+    return (
+      <table className="diff diff-unified"><colgroup><col className="c-ln" /><col className="c-ln" /><col /></colgroup><tbody>{file.lines.map((l, i) => (
+        <React.Fragment key={i}>
+          <tr className={`dl dl-${l.kind}`}>
+            {l.kind === 'hunk' ? <td colSpan={3} className="hunk">{l.text}</td> : <>
+              <td className="ln">{l.oldNo ?? ''}</td><td className="ln">{l.newNo ?? ''}</td>
+              <td className="code"><span className="sign">{l.kind === 'add' ? '+' : l.kind === 'del' ? '−' : ' '}</span>{l.text}</td></>}
+          </tr>
+          {commentRow(l.newNo, 3)}
+        </React.Fragment>
+      ))}</tbody></table>
+    )
+  }
+  // split: pair runs of deletions with following additions
+  const rows: { left?: DiffLine; right?: DiffLine; hunk?: string }[] = []
+  for (let i = 0; i < file.lines.length;) {
+    const l = file.lines[i]
+    if (l.kind === 'hunk') { rows.push({ hunk: l.text }); i++; continue }
+    if (l.kind === 'ctx') { rows.push({ left: l, right: l }); i++; continue }
+    const dels: DiffLine[] = []; const adds: DiffLine[] = []
+    while (i < file.lines.length && file.lines[i].kind === 'del') dels.push(file.lines[i++])
+    while (i < file.lines.length && file.lines[i].kind === 'add') adds.push(file.lines[i++])
+    for (let k = 0; k < Math.max(dels.length, adds.length); k++) rows.push({ left: dels[k], right: adds[k] })
+  }
+  return (
+    <table className="diff diff-split"><colgroup><col className="c-ln" /><col /><col className="c-ln" /><col /></colgroup><tbody>{rows.map((r, i) => (
+      <React.Fragment key={i}>
+        <tr className="dl">
+          {r.hunk ? <td colSpan={4} className="hunk">{r.hunk}</td> : <>
+            <td className="ln">{r.left?.oldNo ?? ''}</td><td className={`code half dl-${r.left?.kind ?? 'empty'}`}>{r.left?.text ?? ''}</td>
+            <td className="ln">{r.right?.newNo ?? ''}</td><td className={`code half dl-${r.right?.kind ?? 'empty'}`}>{r.right?.text ?? ''}</td></>}
+        </tr>
+        {commentRow(r.right?.newNo, 4)}
+      </React.Fragment>
+    ))}</tbody></table>
+  )
+}
+
+/** File tree + unified/split toggle + diff. Shared so all variations review the same way. */
+export function PrFiles({ pr, layout = 'side' }: { pr: PR; layout?: 'side' | 'stack' }) {
+  const files = React.useMemo(() => parseDiff(pr.diff ?? ''), [pr.diff])
+  const [path, setPath] = React.useState<string | null>(files[0]?.path ?? null)
+  const [mode, setMode] = React.useState<'unified' | 'split'>('unified')
+  React.useEffect(() => setPath(files[0]?.path ?? null), [pr.number])
+  if (!pr.diff) return <p className="empty">No diff in the snapshot for #{pr.number} (only the 4 newest PRs carry one).</p>
+  const file = files.find((f) => f.path === path) ?? files[0]
+  return (
+    <div className={`pr-files pr-files-${layout}`}>
+      <aside className="pr-tree"><FileTree files={files} value={file?.path ?? null} onChange={setPath} /></aside>
+      <section className="pr-diff">
+        <div className="pr-diff-head">
+          <code className="path">{file?.path}</code>
+          <Filter label="Diff layout" value={mode} onChange={setMode} options={[{ value: 'unified', label: 'Unified' }, { value: 'split', label: 'Split' }]} />
+        </div>
+        {file && <DiffView file={file} mode={mode} comments={pr.lineComments ?? []} />}
+      </section>
+    </div>
+  )
+}
+
+/** PR conversation: body, comments, reviews, in time order. */
+export function PrConversation({ pr }: { pr: PR }) {
+  const events = [
+    { at: pr.createdAt, author: pr.author, kind: 'opened', body: pr.body },
+    ...(pr.comments ?? []).map((c) => ({ at: c.createdAt, author: c.author, kind: 'commented', body: c.body })),
+    ...(pr.reviews ?? []).map((r) => ({ at: r.submittedAt, author: r.author, kind: r.state.toLowerCase().replace(/_/g, ' '), body: r.body })),
+  ].sort((a, b) => a.at.localeCompare(b.at))
+  return (
+    <ol className="timeline">{events.map((e, i) => (
+      <li key={i} className="event"><div className="event-head"><strong>{e.author}</strong> {e.kind} <span className="muted">{relTime(e.at)}</span></div>
+        {e.body && <Markdown text={e.body} />}</li>
+    ))}
+      {!pr.comments && <li className="muted">Comments are in the snapshot for the 4 newest PRs only.</li>}
+    </ol>
+  )
+}
+
+// ---------------------------------------------------------------- Toasts
+export function ToastHost() {
+  return (
+    <ToastRegion className="toast-region">
+      {() => (
+        <Toast className="toast">
+          <div><ToastTitle className="toast-title" /><ToastDescription className="toast-desc" /></div>
+          <ToastClose className="btn btn-ghost" aria-label="Dismiss">✕</ToastClose>
+        </Toast>
+      )}
+    </ToastRegion>
+  )
+}

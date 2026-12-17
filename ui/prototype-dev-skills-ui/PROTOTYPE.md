@@ -180,3 +180,15 @@ Finds: every PR whose title, body or branch names the Idea or one of its linked 
 Also: the `linked:` numbers in the header are links to those Issues
 Keyboard, focus: ordinary links; the PR modal returns focus to the link on close
 
+### Tests summary (Status, variation A)
+Source: build without ui-sdk (`TestSummary` in `src/views.tsx`); a native `<details>` for the failure list
+Data: the test report of the latest CI run on the default branch (stubbed in acme/web-app; the real server would read the run's report)
+States: report (total, passing, failing, skipped tiles, a pass/fail/skip bar, and "N failing" that expands to the failing tests with their files); no report ("No test report on the latest CI run of main")
+Keyboard, focus: Enter or Space on "N failing" expands it; the bar is an image with a spoken summary
+
+### Done since the last release (Status, variation A)
+Source: build without ui-sdk, a table (`ReleaseTickets` in `src/views.tsx`)
+Data: the last release is the newest tag on the default branch. A row is a closed Issue that a PR merged after that tag closes: GitHub's closing references, else "Closes / Fixes / Resolves #n" in the PR's text
+Columns: ticket (links to the Issue), kind (bug, ticket, other), the merging PR (opens the PR modal) and its title, when it merged, and the Idea it belongs to (links to the Idea). Newest merge first
+States: rows; none ("No ticket has been closed by a merged PR since v1.3.2"); no release yet (counts from the first commit). A footnote counts the merged PRs and links any that closed no ticket
+

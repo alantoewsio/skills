@@ -2,11 +2,11 @@
 // then sections with counts) and a list/detail split in the main area. Closest
 // to a GitHub-like app; every section has the same list-then-detail rhythm.
 import * as React from 'react'
-import { type Project, useStore } from '../data'
+import { type PR, type Project, useStore } from '../data'
 import { type Section, go, href, useRoute } from '../router'
 import { AddIdeaButton, FileIssueButton, Button, ProjectTabs, Pager, ProjectSearch, useProjectDirectory, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, Tabs, TabsList, TabsPanel, TabsTab } from '../components'
 import {
-  ACTIVE_IDEA, BranchTable, CommitList, IdeaDetail, IdeaRow, IssueDetail, IssueRow, MissingProject, PrHeader, PrSummary, PrRow, ProjectFacts,
+  ACTIVE_IDEA, BranchTable, CommitList, IdeaDetail, IdeaRow, IssueDetail, IssueRow, MissingProject, PrDialog, PrHeader, PrSummary, ReleaseTickets, TestSummary, PrRow, ProjectFacts,
   RefreshButton, type StateFilter, StatusBlock, byState, ideasOf, openPrs,
 } from '../views'
 import { issueKind } from '../data'
@@ -78,13 +78,26 @@ function ProjectView({ p, section, id }: { p: Project; section: Section; id: str
         <h1>{p.name}</h1>
         <div className="a-top-actions"><RefreshButton p={p} /><Button className="btn btn-small" onClick={() => setFiling(true)}>File Issue</Button></div>
       </header>
-      {section === 'status' && <div className="a-pad"><StatusBlock p={p} /><h3>Recent commits on origin/{p.local.defaultBranch.name}</h3><CommitList p={p} /></div>}
+      {section === 'status' && <StatusPage p={p} />}
       {section === 'branches' && <div className="a-pad"><BranchTable p={p} /></div>}
       {section === 'prs' && <PrSplit p={p} id={id} />}
       {section === 'issues' && <IssueSplit p={p} id={id} />}
       {section === 'ideas' && <IdeaSplit p={p} id={id} />}
       <FileIssueDialog project={p} open={filing} onOpenChange={setFiling} />
     </>
+  )
+}
+
+function StatusPage({ p }: { p: Project }) {
+  const [openPr, setOpenPr] = React.useState<PR | null>(null)
+  return (
+    <div className="a-pad">
+      <StatusBlock p={p} />
+      <TestSummary p={p} />
+      <ReleaseTickets p={p} onOpenPr={setOpenPr} />
+      <h3>Recent commits on origin/{p.local.defaultBranch.name}</h3><CommitList p={p} />
+      <PrDialog p={p} pr={openPr} onClose={() => setOpenPr(null)} />
+    </div>
   )
 }
 

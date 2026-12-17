@@ -19,6 +19,9 @@ export type PR = {
   reviewDecision: string; isDraft: boolean; labels: string[]; body: string
   comments?: Comment[]; reviews?: Review[]; files?: { path: string; additions: number; deletions: number }[]
   lineComments?: LineComment[]; diff?: string
+  mergedAt?: string | null
+  /** Issues the PR closes on merge (GitHub's closing references). */
+  closes?: number[]
 }
 export type Issue = { number: number; title: string; state: string; stateReason: string; labels: string[]; createdAt: string; updatedAt: string; author: string; body: string; comments: number }
 export type Label = { name: string; color: string; description: string }
@@ -28,7 +31,12 @@ export type Project = {
   /** When this project was last opened in the UI; the server would keep it in the registry. */
   lastUsedAt?: string
   local: Local; branches: Branch[]; commits: Commit[]; runs: Run[]; prs: PR[]; issues: Issue[]; labels: Label[]
+  /** The newest tag on the default branch; null when there has never been one. */
+  release?: { tag: string; date: string } | null
+  /** Test results from the latest CI run on the default branch; null when CI reports none. */
+  tests?: TestSummary | null
 }
+export type TestSummary = { total: number; passed: number; failed: number; skipped: number; run: string; at: string; failures: { name: string; file: string }[] }
 
 export const IDEA_STATUSES = ['new', 'grooming', 'has-spec', 'has-tickets', 'development', 'done', 'rejected', 'planning'] as const
 export type IdeaStatus = (typeof IDEA_STATUSES)[number] | 'merged'
@@ -90,8 +98,10 @@ const stubWeb: Project = {
       comments: [{ author: 'dana', createdAt: ago(20), body: 'Should the code be case-insensitive?' }, { author: 'li', createdAt: ago(18), body: 'Codes are digits only, so no.' }],
       reviews: [{ author: 'dana', state: 'APPROVED', submittedAt: ago(6), body: 'Looks good.' }] },
     { number: 228, title: 'Guest checkout: account from order (first try)', state: 'CLOSED', author: 'you', headRefName: 'guest-account-old', baseRefName: 'main', createdAt: ago(200), updatedAt: ago(150), additions: 210, deletions: 40, changedFiles: 9, reviewDecision: 'CHANGES_REQUESTED', isDraft: false, labels: [], body: 'For #224. Superseded by a smaller approach.' },
-    { number: 225, title: 'Guest checkout: email-only checkout form', state: 'MERGED', author: 'li', headRefName: 'guest-form-222', baseRefName: 'main', createdAt: ago(120), updatedAt: ago(90), additions: 88, deletions: 20, changedFiles: 5, reviewDecision: 'APPROVED', isDraft: false, labels: [], body: 'Closes #222.' },
-    { number: 242, title: 'Express pay buttons on the cart', state: 'MERGED', author: 'dana', headRefName: 'express-pay-241', baseRefName: 'main', createdAt: ago(500), updatedAt: ago(450), additions: 140, deletions: 12, changedFiles: 6, reviewDecision: 'APPROVED', isDraft: false, labels: [], body: 'Closes #241.' },
+    { number: 225, title: 'Guest checkout: email-only checkout form', state: 'MERGED', author: 'li', headRefName: 'guest-form-222', baseRefName: 'main', createdAt: ago(120), updatedAt: ago(90), additions: 88, deletions: 20, changedFiles: 5, reviewDecision: 'APPROVED', isDraft: false, labels: [], body: 'Closes #222.', mergedAt: ago(90), closes: [222] },
+    { number: 212, title: 'Retry declined payments once', state: 'MERGED', author: 'dana', headRefName: 'payment-retries', baseRefName: 'main', createdAt: ago(80), updatedAt: ago(1), additions: 42, deletions: 9, changedFiles: 3, reviewDecision: 'APPROVED', isDraft: false, labels: ['bug'], body: 'Fixes #209.', mergedAt: ago(1), closes: [209] },
+    { number: 211, title: 'Bump deps', state: 'MERGED', author: 'dana', headRefName: 'deps-dec', baseRefName: 'main', createdAt: ago(12), updatedAt: ago(9), additions: 30, deletions: 30, changedFiles: 2, reviewDecision: 'APPROVED', isDraft: false, labels: [], body: 'Routine.', mergedAt: ago(9), closes: [] },
+    { number: 242, title: 'Express pay buttons on the cart', state: 'MERGED', author: 'dana', headRefName: 'express-pay-241', baseRefName: 'main', createdAt: ago(500), updatedAt: ago(450), additions: 140, deletions: 12, changedFiles: 6, reviewDecision: 'APPROVED', isDraft: false, labels: [], body: 'Closes #241.', mergedAt: ago(450), closes: [241] },
     { number: 213, title: 'Round cart totals to cents', state: 'OPEN', author: 'li', headRefName: 'fix-cart-total', baseRefName: 'main', createdAt: ago(60), updatedAt: ago(50), additions: 6, deletions: 2, changedFiles: 1, reviewDecision: 'CHANGES_REQUESTED', isDraft: false, labels: ['bug'], body: 'Fixes #201.' },
   ],
   issues: [
@@ -108,14 +118,22 @@ const stubWeb: Project = {
     { number: 241, title: "Express pay buttons on the cart", state: 'CLOSED', stateReason: 'COMPLETED', labels: ["ready-for-agent"], createdAt: ago(600), updatedAt: ago(560), author: 'you', body: "Part of #240.", comments: 0 },
     { number: 245, title: "Dark mode for the receipt email", state: 'CLOSED', stateReason: 'NOT_PLANNED', labels: ["needs-triage"], createdAt: ago(150), updatedAt: ago(110), author: 'you', body: "Most mail clients ignore it.", comments: 0 },
     { number: 215, title: 'Saved carts', state: 'OPEN', stateReason: '', labels: ['idea', 'idea:new'], createdAt: ago(100), updatedAt: ago(100), author: 'you', body: 'Score: 12\nLinked: none\n\nLet signed-in users save a cart for later.', comments: 0 },
+    { number: 209, title: 'Declined cards are never retried', state: 'CLOSED', stateReason: 'COMPLETED', labels: ['bug'], createdAt: ago(160), updatedAt: ago(1), author: 'li', body: 'A soft decline should be retried once.', comments: 1 },
     { number: 201, title: 'Cart total off by a cent', state: 'OPEN', stateReason: '', labels: ['bug', 'needs-triage'], createdAt: ago(300), updatedAt: ago(60), author: 'dana', body: 'Repro: three items at 0.333.', comments: 2 },
   ],
   labels: [{ name: 'bug', color: 'd73a4a', description: '' }, { name: 'needs-triage', color: 'ededed', description: '' }, { name: 'ready-for-agent', color: '0e8a16', description: '' }],
+  release: { tag: 'v2.4.0', date: ago(200) },
+  tests: { total: 412, passed: 405, failed: 4, skipped: 3, run: 'CI on main · a1b2c3d', at: ago(1), failures: [
+    { name: 'checkout › retries a soft decline once', file: 'test/checkout.test.ts' },
+    { name: 'checkout › gives up after one retry', file: 'test/checkout.test.ts' },
+    { name: 'cart › rounds totals to cents', file: 'test/cart.test.ts' },
+    { name: 'orders › guest lookup is rate limited', file: 'test/orders.test.ts' },
+  ] },
 }
 const stubGone: Project = {
   ...stubWeb, slug: 'old-notes', name: 'you/old-notes', url: 'https://github.com/you/old-notes', description: 'STUB project: its folder is gone.', missing: true,
   local: { path: 'C:/scratch/old-notes', currentBranch: '', dirtyFiles: 0, defaultBranch: { name: 'main', ahead: 0, behind: 0 } },
-  branches: [], commits: [], runs: [], prs: [], issues: [], labels: [],
+  branches: [], commits: [], runs: [], prs: [], issues: [], labels: [], release: null, tests: null,
 }
 
 type State = { projects: Project[]; actions: { at: string; action: string; input: string }[]; takenAt: string }

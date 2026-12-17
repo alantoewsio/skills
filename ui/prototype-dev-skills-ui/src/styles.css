@@ -297,3 +297,12 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .idea-prs-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .idea-pr { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .idea-pr a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Status: tests + since release */
+.panel-block { margin: 16px 0; } .panel-block h3 { display: flex; align-items: baseline; gap: 8px; }
+.test-counts { display: flex; gap: 10px; flex-wrap: wrap; }
+.test-count { display: flex; flex-direction: column; min-width: 88px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.test-n { font-size: 22px; font-weight: 600; } .test-count.ok .test-n { color: var(--ok); } .test-count.bad .test-n { color: var(--bad); }
+.test-bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: var(--line); margin: 10px 0 6px; max-width: 520px; }
+.tb-ok { background: var(--ok); } .tb-bad { background: var(--bad); } .tb-skip { background: var(--muted); }
+.test-failures summary { cursor: pointer; color: var(--bad); font-size: 13px; } .test-failures ul { margin: 6px 0; padding-left: 18px; font-size: 13px; }

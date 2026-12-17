@@ -43,7 +43,11 @@ const commits = run('git', ['log', `origin/${defaultBranch}`, '-12', '--format=%
 const runs = json('gh', ['run', 'list', '--limit', '8', '--json', 'name,status,conclusion,headBranch,createdAt,displayTitle'])
 
 const prs = json('gh', ['pr', 'list', '--state', 'all', '--limit', '30', '--json',
-  'number,title,state,author,headRefName,baseRefName,createdAt,updatedAt,additions,deletions,changedFiles,reviewDecision,isDraft,labels,body'])
+  'number,title,state,author,headRefName,baseRefName,createdAt,updatedAt,mergedAt,additions,deletions,changedFiles,reviewDecision,isDraft,labels,body,closingIssuesReferences'])
+
+// The last release: the newest tag reachable from the default branch, and when it was made.
+const tag = tryRun('git', ['describe', '--tags', '--abbrev=0', `origin/${defaultBranch}`], '')
+const release = tag ? { tag, date: run('git', ['log', '-1', '--format=%aI', tag]) } : null
 
 const owner = repo.nameWithOwner
 for (const pr of prs.slice(0, 4)) {
@@ -71,8 +75,8 @@ const snapshot = {
       name: repo.nameWithOwner,
       url: repo.url,
       description: repo.description,
-      local, branches, commits, runs,
-      prs: prs.map((p) => ({ ...p, author: p.author.login, labels: p.labels.map((l) => l.name) })),
+      local, branches, commits, runs, release, tests: null,
+      prs: prs.map(({ closingIssuesReferences, ...p }) => ({ ...p, author: p.author.login, labels: p.labels.map((l) => l.name), closes: closingIssuesReferences.map((i) => i.number) })),
       issues, labels,
     },
   ],

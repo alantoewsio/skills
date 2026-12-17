@@ -61,6 +61,72 @@ export function StatusBlock({ p }: { p: Project }) {
   )
 }
 
+/** The Issues a merged PR closed: GitHub's closing references, else "Closes/Fixes/Resolves #n" in its text. */
+const closedBy = (pr: PR): number[] => pr.closes?.length ? pr.closes
+  : [...`${pr.title}\n${pr.body}`.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi)].map((m) => Number(m[1]))
+
+/** Tickets completed by a PR merged into the default branch after the last release. */
+export function releaseTickets(p: Project) {
+  const since = p.release?.date ?? ''
+  const merged = p.prs.filter((pr) => pr.state === 'MERGED' && (pr.mergedAt ?? pr.updatedAt) > since)
+    .sort((a, b) => (b.mergedAt ?? b.updatedAt).localeCompare(a.mergedAt ?? a.updatedAt))
+  const rows: { issue: Issue; pr: PR; idea: Idea | null }[] = []
+  for (const pr of merged) for (const n of closedBy(pr)) {
+    const issue = p.issues.find((i) => i.number === n && i.state === 'CLOSED')
+    if (!issue || rows.some((r) => r.issue.number === n)) continue
+    const idea = ideasOf(p).find((d) => new RegExp(`#${n}(?!\\d)`).test(d.linked)) ?? null
+    rows.push({ issue, pr, idea })
+  }
+  return { rows, merged, untracked: merged.filter((pr) => closedBy(pr).length === 0) }
+}
+
+export function ReleaseTickets({ p, onOpenPr }: { p: Project; onOpenPr?: (pr: PR) => void }) {
+  const { rows, merged, untracked } = releaseTickets(p)
+  const prLink = (pr: PR) => <a href={`#/${p.slug}/prs/${pr.number}`} onClick={onOpenPr ? (e) => { e.preventDefault(); onOpenPr(pr) } : undefined}>#{pr.number}</a>
+  return (
+    <section className="panel-block" aria-labelledby="since-release">
+      <h3 id="since-release">Done since {p.release ? <><code>{p.release.tag}</code> <span className="muted small">({relTime(p.release.date)})</span></> : 'the first commit (no release yet)'}</h3>
+      {rows.length ? (
+        <table className="table">
+          <thead><tr><th>Ticket</th><th>Kind</th><th>Merged in</th><th>Merged</th><th>Idea</th></tr></thead>
+          <tbody>{rows.map(({ issue, pr, idea }) => (
+            <tr key={issue.number}>
+              <td><a href={`#/${p.slug}/issues/${issue.number}`}><span className="num">#{issue.number}</span> {issue.title}</a></td>
+              <td><span className={`badge kind-${issueKind(p, issue)}`}>{issue.labels.includes('bug') ? 'bug' : issueKind(p, issue)}</span></td>
+              <td>{prLink(pr)} <span className="muted small">{pr.title}</span></td>
+              <td className="muted">{relTime(pr.mergedAt ?? pr.updatedAt)}</td>
+              <td>{idea ? <a href={`#/${p.slug}/ideas/${idea.id}`}>#{idea.id} {idea.name}</a> : <span className="muted">–</span>}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      ) : <p className="muted">No ticket has been closed by a merged PR since {p.release ? p.release.tag : 'the start'}.</p>}
+      <p className="muted small">{merged.length} PR{merged.length === 1 ? '' : 's'} merged since then{untracked.length ? <>; {untracked.length} closed no ticket: {untracked.map((pr, i) => <React.Fragment key={pr.number}>{i > 0 && ', '}{prLink(pr)}</React.Fragment>)}</> : ''}.</p>
+    </section>
+  )
+}
+
+export function TestSummary({ p }: { p: Project }) {
+  const t = p.tests
+  if (!t) return <section className="panel-block" aria-labelledby="tests-h"><h3 id="tests-h">Tests</h3><p className="muted">No test report on the latest CI run of {p.local.defaultBranch.name}.</p></section>
+  const pct = (n: number) => `${(n / t.total) * 100}%`
+  return (
+    <section className="panel-block" aria-labelledby="tests-h">
+      <h3 id="tests-h">Tests <span className="muted small">{t.run} · {relTime(t.at)}</span></h3>
+      <div className="test-counts">
+        <div className="test-count"><span className="test-n">{t.total}</span><span className="muted">total</span></div>
+        <div className="test-count ok"><span className="test-n">{t.passed}</span><span className="muted">passing</span></div>
+        <div className={`test-count ${t.failed ? 'bad' : ''}`}><span className="test-n">{t.failed}</span><span className="muted">failing</span></div>
+        <div className="test-count"><span className="test-n">{t.skipped}</span><span className="muted">skipped</span></div>
+      </div>
+      <div className="test-bar" role="img" aria-label={`${t.passed} passing, ${t.failed} failing, ${t.skipped} skipped of ${t.total}`}>
+        <span className="tb-ok" style={{ width: pct(t.passed) }} /><span className="tb-bad" style={{ width: pct(t.failed) }} /><span className="tb-skip" style={{ width: pct(t.skipped) }} />
+      </div>
+      {t.failures.length > 0 && <details className="test-failures"><summary>{t.failed} failing</summary>
+        <ul>{t.failures.map((f) => <li key={f.name}><span className="del">✕</span> {f.name} <code className="muted">{f.file}</code></li>)}</ul></details>}
+    </section>
+  )
+}
+
 export function CommitList({ p, limit = 8 }: { p: Project; limit?: number }) {
   return <ul className="commits">{p.commits.slice(0, limit).map((c) => (
     <li key={c.sha}><code>{c.sha}</code> <span className="commit-subject">{c.subject}</span> <span className="muted">{c.author}, {relTime(c.date)}</span></li>

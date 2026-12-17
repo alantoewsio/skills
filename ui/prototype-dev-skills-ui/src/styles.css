@@ -275,3 +275,17 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .track-note { margin: 2px 0 8px; }
 .b-listfocus .list-tools-bare { padding: 0; }
 .pr-modal-body { flex: 1; min-height: 0; overflow: auto; padding-right: 4px; }
+
+/* Standard modal: fullscreen toggle */
+.dialog-head-actions { display: inline-flex; gap: 4px; }
+.btn-icon-ghost { width: 30px; height: 30px; padding: 0; display: inline-grid; place-items: center; font-size: 15px; }
+.dialog.dialog-full { top: 0; left: 0; transform: none; width: 100vw; height: 100vh; max-height: 100vh; border-radius: 0; }
+.dialog-large .form { display: flex; flex-direction: column; }
+/* Collapsible PR summary */
+.pr-summary { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 6px; }
+.pr-summary-head { display: flex; align-items: center; gap: 6px; }
+.pr-summary-head h2 { margin: 0; font-size: 17px; flex: 1; min-width: 0; }
+.pr-summary:not([data-open]) .pr-summary-head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-summary-mini { display: inline-flex; gap: 6px; }
+.summary-toggle { flex: none; }
+.pr-summary-panel { padding-left: 36px; } .pr-summary-panel .row-meta { margin: 6px 0; }

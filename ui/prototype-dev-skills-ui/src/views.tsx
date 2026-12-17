@@ -1,6 +1,7 @@
 // PROTOTYPE, throwaway. Content blocks (not layouts) the variations arrange as
 // they like: selectors over a Project, and the bodies of detail views.
 import * as React from 'react'
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible'
 import { type Idea, type Issue, type PR, type Project, ideaOf, issueKind, relTime, runAction } from './data'
 import { Modal, PrConversation, PrFiles, ReviewActions, Tabs, TabsList, TabsPanel, TabsTab, Button, CopyCommand, EditIdeaDialog, IdeaTrack, IssueTrack, Label, Markdown, NextCommands, ReviewBadge, StateBadge, SyncBadge, UpdateButton, VoteControl } from './components'
 
@@ -126,13 +127,36 @@ export function PrHeader({ p, pr }: { p: Project; pr: PR }) {
   )
 }
 
+let summaryOpen = true // remembered while you move between PRs, like a real app would per session
+
+/** The PR's title, meta and review buttons; collapses to the title line to give the diff more room. */
+export function PrSummary({ p, pr }: { p: Project; pr: PR }) {
+  const [open, setOpen] = React.useState(summaryOpen)
+  return (
+    <Collapsible open={open} onOpenChange={(o: boolean) => { summaryOpen = o; setOpen(o) }} className="pr-summary">
+      <div className="pr-summary-head">
+        <CollapsibleTrigger className="btn btn-ghost btn-icon-ghost summary-toggle" aria-label={open ? 'Collapse summary' : 'Expand summary'}>
+          <span aria-hidden="true">{open ? '▾' : '▸'}</span></CollapsibleTrigger>
+        <h2><span className="num">#{pr.number}</span> {pr.title}</h2>
+        {!open && <span className="pr-summary-mini"><StateBadge state={pr.state} draft={pr.isDraft} /><ReviewBadge decision={pr.reviewDecision} /></span>}
+      </div>
+      <CollapsiblePanel className="pr-summary-panel">
+        <div className="row-meta"><StateBadge state={pr.state} draft={pr.isDraft} /><ReviewBadge decision={pr.reviewDecision} />
+          <span className="muted"><code>{pr.headRefName}</code> → <code>{pr.baseRefName}</code> · {pr.author} · {pr.changedFiles} files</span>
+          <span className="add">+{pr.additions}</span><span className="del">−{pr.deletions}</span>
+          <a className="muted" href={`${p.url}/pull/${pr.number}`} target="_blank" rel="noreferrer">on GitHub ↗</a></div>
+        <ReviewActions slug={p.slug} pr={pr} />
+      </CollapsiblePanel>
+    </Collapsible>
+  )
+}
+
 /** A pull request in a large modal: the same header, review actions and tabs as the PR view. */
 export function PrDialog({ p, pr, onClose }: { p: Project; pr: PR | null; onClose: () => void }) {
   return (
-    <Modal open={!!pr} onOpenChange={(o) => { if (!o) onClose() }} title={pr ? `Pull request #${pr.number}` : ''} large>
+    <Modal open={!!pr} onOpenChange={(o) => { if (!o) onClose() }} title={pr ? `Pull request #${pr.number}` : ''}>
       {pr && <div className="pr-modal-body">
-        <PrHeader p={p} pr={pr} />
-        <ReviewActions slug={p.slug} pr={pr} />
+        <PrSummary p={p} pr={pr} />
         <Tabs defaultValue="files" className="detail-tabs">
           <TabsList aria-label="Pull request" className="tablist"><TabsTab value="conversation" className="tab">Conversation</TabsTab><TabsTab value="files" className="tab">Files changed</TabsTab></TabsList>
           <TabsPanel value="conversation"><PrConversation pr={pr} /></TabsPanel>

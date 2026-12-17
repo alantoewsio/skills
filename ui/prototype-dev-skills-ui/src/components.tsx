@@ -148,14 +148,25 @@ export function MarkdownField({ label, value, onChange, rows = 8, description, g
 }
 
 // ---------------------------------------------------------------- Dialogs
-export function Modal({ open, onOpenChange, title, description, children, wide, large }: { open: boolean; onOpenChange: (o: boolean) => void; title: string; description?: string; children: React.ReactNode; wide?: boolean; large?: boolean }) {
+/** The one modal: large (92% of the window), with a toggle to fill the whole window. Fullscreen resets on close. */
+export function Modal({ open, onOpenChange, title, description, children }: { open: boolean; onOpenChange: (o: boolean) => void; title: string; description?: string; children: React.ReactNode }) {
+  const [full, setFull] = React.useState(false)
+  React.useEffect(() => { if (!open) setFull(false) }, [open])
+  const toggleLabel = full ? 'Exit full screen' : 'Full screen'
   return (
     <Dialog open={open} onOpenChange={(o) => onOpenChange(o)}>
       <DialogBackdrop className="backdrop" />
-      <DialogContent className={`dialog ${wide ? 'dialog-wide' : ''} ${large ? 'dialog-large' : ''}`}>
+      <DialogContent className={`dialog dialog-large ${full ? 'dialog-full' : ''}`}>
         <div className="dialog-head">
           <DialogTitle className="dialog-title">{title}</DialogTitle>
-          <DialogClose className="btn btn-ghost" aria-label="Close">✕</DialogClose>
+          <span className="dialog-head-actions">
+            <Tooltip delay={300}>
+              <TooltipTrigger className="btn btn-ghost btn-icon-ghost" aria-label={toggleLabel} aria-pressed={full} onClick={() => setFull((f) => !f)}>
+                <span aria-hidden="true">{full ? '↙' : '↗'}</span></TooltipTrigger>
+              <TooltipContent className="tooltip" side="bottom">{toggleLabel}</TooltipContent>
+            </Tooltip>
+            <DialogClose className="btn btn-ghost btn-icon-ghost" aria-label="Close">✕</DialogClose>
+          </span>
         </div>
         {description && <DialogDescription className="muted">{description}</DialogDescription>}
         {children}
@@ -170,13 +181,13 @@ export function FileIssueDialog({ project, open, onOpenChange }: { project: Proj
   const [labels, setLabels] = React.useState<string[]>([])
   const reset = () => { setTitle(''); setBody(''); setLabels([]) }
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title={`File an Issue in ${project.name}`} description="No triage labels are added for you: /triage decides those." wide>
+    <Modal open={open} onOpenChange={onOpenChange} title={`File an Issue in ${project.name}`} description="No triage labels are added for you: /triage decides those.">
       <form className="form" onSubmit={async (e) => {
         e.preventDefault(); if (!title.trim()) return
         await runAction(project.slug, 'issue.file', { title, body, labels }); reset(); onOpenChange(false)
       }}>
         <Field className="field"><FieldLabel className="field-label">Title</FieldLabel><Input className="input" value={title} onChange={(e) => setTitle(e.target.value)} required autoFocus /></Field>
-        <MarkdownField label="Body" value={body} onChange={setBody} />
+        <MarkdownField label="Body" value={body} onChange={setBody} grow />
         <Field className="field">
           <FieldLabel className="field-label">Labels (optional)</FieldLabel>
           <Select multiple value={labels} onValueChange={(v) => setLabels(v as string[])} placeholder="None">
@@ -205,7 +216,7 @@ export function EditIdeaDialog({ slug, idea, open, onOpenChange }: { slug: strin
   React.useEffect(() => { if (idea && open) { setName(idea.name); setDescription(idea.description); setScore(idea.score) } }, [idea, open])
   if (!idea) return null
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title={`Edit Idea #${idea.id}`} description="Status changes and merges stay with their skills." large>
+    <Modal open={open} onOpenChange={onOpenChange} title={`Edit Idea #${idea.id}`} description="Status changes and merges stay with their skills.">
       <form className="form" onSubmit={async (e) => {
         e.preventDefault(); await runAction(slug, 'idea.edit', { id: idea.id, name, description, score: score ?? 0 }); onOpenChange(false)
       }}>
@@ -254,7 +265,7 @@ export function AddIdeaDialog({ slug, open, onOpenChange }: { slug: string; open
   const [description, setDescription] = React.useState('')
   React.useEffect(() => { if (open) { setName(''); setDescription('') } }, [open])
   return (
-    <Modal open={open} onOpenChange={onOpenChange} title="Add an Idea" description="It starts as new, with Score 0." large>
+    <Modal open={open} onOpenChange={onOpenChange} title="Add an Idea" description="It starts as new, with Score 0.">
       <form className="form" onSubmit={async (e) => {
         e.preventDefault(); if (!name.trim()) return
         await runAction(slug, 'idea.add', { name: name.trim(), description: description.trim() }); onOpenChange(false)
@@ -271,12 +282,12 @@ export function ReviewDialog({ slug, pr, kind, open, onOpenChange }: { slug: str
   const [body, setBody] = React.useState('')
   return (
     <Modal open={open} onOpenChange={onOpenChange} title={kind === 'approve' ? `Approve #${pr.number}` : `Request changes on #${pr.number}`}
-      description={kind === 'approve' ? 'A comment is optional.' : 'Say what needs to change. The PR stays open.'} wide>
+      description={kind === 'approve' ? 'A comment is optional.' : 'Say what needs to change. The PR stays open.'}>
       <form className="form" onSubmit={async (e) => {
         e.preventDefault(); if (kind === 'changes' && !body.trim()) return
         await runAction(slug, kind === 'approve' ? 'pr.approve' : 'pr.requestChanges', { number: pr.number, body }); setBody(''); onOpenChange(false)
       }}>
-        <MarkdownField label={kind === 'approve' ? 'Comment (optional)' : 'What needs to change'} value={body} onChange={setBody} rows={6} />
+        <MarkdownField label={kind === 'approve' ? 'Comment (optional)' : 'What needs to change'} value={body} onChange={setBody} rows={6} grow />
         <div className="form-actions"><DialogCloseButton />
           <Button type="submit" className={`btn ${kind === 'approve' ? 'btn-approve' : 'btn-danger'}`} disabled={kind === 'changes' && !body.trim()}>
             {kind === 'approve' ? 'Approve' : 'Request changes'}</Button>

@@ -6,7 +6,7 @@ import { type Project, useStore } from '../data'
 import { type Section, go, href, useRoute } from '../router'
 import { AddIdeaButton, FileIssueButton, Button, ProjectTabs, Pager, ProjectSearch, useProjectDirectory, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, Tabs, TabsList, TabsPanel, TabsTab } from '../components'
 import {
-  ACTIVE_IDEA, BranchTable, CommitList, IdeaDetail, IdeaRow, IssueDetail, IssueRow, MissingProject, PrHeader, PrRow, ProjectFacts,
+  ACTIVE_IDEA, BranchTable, CommitList, IdeaDetail, IdeaRow, IssueDetail, IssueRow, MissingProject, PrHeader, PrSummary, PrRow, ProjectFacts,
   RefreshButton, type StateFilter, StatusBlock, byState, ideasOf, openPrs,
 } from '../views'
 import { issueKind } from '../data'
@@ -105,8 +105,7 @@ function PrSplit({ p, id }: { p: Project; id: string | null }) {
       </>}
       detail={pr ? (
         <article className="detail">
-          <PrHeader p={p} pr={pr} />
-          <ReviewActions slug={p.slug} pr={pr} />
+          <PrSummary p={p} pr={pr} />
           <Tabs defaultValue="files" className="detail-tabs">
             <TabsList aria-label="Pull request" className="tablist"><TabsTab value="conversation" className="tab">Conversation</TabsTab><TabsTab value="files" className="tab">Files changed</TabsTab></TabsList>
             <TabsPanel value="conversation"><PrConversation pr={pr} /></TabsPanel>

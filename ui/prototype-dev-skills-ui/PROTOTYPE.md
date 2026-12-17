@@ -158,3 +158,18 @@ Keyboard: Escape or ✕ closes; Tab stays inside the modal; the tabs and file tr
 Focus: moves into the modal on open and returns to the PR link on close
 UI behaviors: modal dialog, focus trap, dismiss
 
+### Modal (standard for every modal)
+Source: ui-sdk `Dialog` (`Modal` in `src/components.tsx`); File Issue, Add Idea, Edit Idea, Approve, Request changes and the PR modal all use it. The C command palette is not a modal form and keeps its own size
+Size: 92% of the window height, up to 1100px wide; the main text field or content grows to fill it
+States: closed, open, open full screen (edge to edge, square corners). Full screen resets when the modal closes
+Keyboard: Escape closes; Tab stays inside; Enter or Space on the ↗ button toggles full screen
+Focus: into the modal on open, back to what opened it on close. The ↗ / ↙ button sits left of ✕, named "Full screen" / "Exit full screen" with `aria-pressed`, hover text the same
+UI behaviors: modal dialog, focus trap, dismiss, toggle, tooltip
+
+### PR summary (variation A, PR page and PR modal)
+Source: ui-sdk `Collapsible` (`PrSummary` in `src/views.tsx`)
+States: open (title, state and review badges, branch line, +/−, on GitHub, Approve and Request changes); collapsed (one line: ▸, the title cut to fit, state and review badges)
+Keyboard: Enter or Space on ▾ / ▸ toggles
+Focus: the toggle is named "Collapse summary" / "Expand summary"; focus stays on it
+UI behaviors: disclosure. The choice is remembered while you move between PRs and into the PR modal, until reload
+

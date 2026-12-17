@@ -2,7 +2,7 @@
 // they like: selectors over a Project, and the bodies of detail views.
 import * as React from 'react'
 import { type Idea, type Issue, type PR, type Project, ideaOf, issueKind, relTime, runAction } from './data'
-import { Button, CopyCommand, EditIdeaDialog, IdeaTrack, IssueTrack, Label, Markdown, NextCommands, ReviewBadge, StateBadge, SyncBadge, UpdateButton, VoteControl } from './components'
+import { Modal, PrConversation, PrFiles, ReviewActions, Tabs, TabsList, TabsPanel, TabsTab, Button, CopyCommand, EditIdeaDialog, IdeaTrack, IssueTrack, Label, Markdown, NextCommands, ReviewBadge, StateBadge, SyncBadge, UpdateButton, VoteControl } from './components'
 
 // ---------------------------------------------------------------- selectors
 export const ideasOf = (p: Project) => p.issues.map(ideaOf).filter((i): i is Idea => i !== null)
@@ -126,7 +126,26 @@ export function PrHeader({ p, pr }: { p: Project; pr: PR }) {
   )
 }
 
-export function IssueDetail({ p, issue }: { p: Project; issue: Issue }) {
+/** A pull request in a large modal: the same header, review actions and tabs as the PR view. */
+export function PrDialog({ p, pr, onClose }: { p: Project; pr: PR | null; onClose: () => void }) {
+  return (
+    <Modal open={!!pr} onOpenChange={(o) => { if (!o) onClose() }} title={pr ? `Pull request #${pr.number}` : ''} large>
+      {pr && <div className="pr-modal-body">
+        <PrHeader p={p} pr={pr} />
+        <ReviewActions slug={p.slug} pr={pr} />
+        <Tabs defaultValue="files" className="detail-tabs">
+          <TabsList aria-label="Pull request" className="tablist"><TabsTab value="conversation" className="tab">Conversation</TabsTab><TabsTab value="files" className="tab">Files changed</TabsTab></TabsList>
+          <TabsPanel value="conversation"><PrConversation pr={pr} /></TabsPanel>
+          <TabsPanel value="files"><PrFiles pr={pr} layout="stack" /></TabsPanel>
+        </Tabs>
+        <p className="small"><a href={`#/${p.slug}/prs/${pr.number}`} onClick={onClose}>Open in Pull requests →</a></p>
+      </div>}
+    </Modal>
+  )
+}
+
+export function IssueDetail({ p, issue, prInModal }: { p: Project; issue: Issue; prInModal?: boolean }) {
+  const [openPr, setOpenPr] = React.useState<PR | null>(null)
   return (
     <article className="detail">
       <header className="detail-head">
@@ -136,9 +155,10 @@ export function IssueDetail({ p, issue }: { p: Project; issue: Issue }) {
           <span className="muted">{issue.author} · opened {relTime(issue.createdAt)} · {issue.comments} comments</span>
           <a className="muted" href={`${p.url}/issues/${issue.number}`} target="_blank" rel="noreferrer">on GitHub ↗</a></div>
       </header>
-      {ideaOf(issue) ? <IdeaTrack idea={ideaOf(issue)!} /> : <IssueTrack p={p} issue={issue} />}
+      {ideaOf(issue) ? <IdeaTrack idea={ideaOf(issue)!} /> : <IssueTrack p={p} issue={issue} onOpenPr={prInModal ? setOpenPr : undefined} />}
       <Markdown text={issue.body} />
       {issue.labels.includes('idea') && <p><a href={`#/${p.slug}/ideas/${issue.number}`}>Open as an Idea →</a></p>}
+      {prInModal && <PrDialog p={p} pr={openPr} onClose={() => setOpenPr(null)} />}
     </article>
   )
 }

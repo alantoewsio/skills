@@ -150,3 +150,11 @@ Source: the same icon button as Add Idea (`AddIconButton`), opening the File Iss
 Placement: right end of the Issues filter row (A, B focus view); right-aligned above the Issues feed (C); beside All in B's Recent Issues panel. Hover text "File issue"
 Keyboard, focus, UI behaviors: as the Add Idea button
 
+### PR modal (variation A)
+Source: the shared Modal (ui-sdk `Dialog`) at the large size, holding the PR view's own header, review actions and Conversation / Files changed tabs
+Opened by: the PR link under an Issue's status track. The route stays on the Issue; "Open in Pull requests →" at the foot leaves for the full PR view
+States: closed, open (Files changed tab first)
+Keyboard: Escape or ✕ closes; Tab stays inside the modal; the tabs and file tree keep their own keys
+Focus: moves into the modal on open and returns to the PR link on close
+UI behaviors: modal dialog, focus trap, dismiss
+

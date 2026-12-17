@@ -274,3 +274,4 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .tooltip { z-index: 90; background: #e6e8ec; color: #111; font-size: 12px; padding: 3px 8px; border-radius: 5px; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
 .track-note { margin: 2px 0 8px; }
 .b-listfocus .list-tools-bare { padding: 0; }
+.pr-modal-body { flex: 1; min-height: 0; overflow: auto; padding-right: 4px; }

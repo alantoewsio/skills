@@ -148,7 +148,7 @@ export function MarkdownField({ label, value, onChange, rows = 8, description, g
 }
 
 // ---------------------------------------------------------------- Dialogs
-function Modal({ open, onOpenChange, title, description, children, wide, large }: { open: boolean; onOpenChange: (o: boolean) => void; title: string; description?: string; children: React.ReactNode; wide?: boolean; large?: boolean }) {
+export function Modal({ open, onOpenChange, title, description, children, wide, large }: { open: boolean; onOpenChange: (o: boolean) => void; title: string; description?: string; children: React.ReactNode; wide?: boolean; large?: boolean }) {
   return (
     <Dialog open={open} onOpenChange={(o) => onOpenChange(o)}>
       <DialogBackdrop className="backdrop" />
@@ -614,7 +614,7 @@ export function prForIssue(p: Project, issue: Issue): PR | undefined {
 }
 
 /** Where an Issue sits in the GitHub flow: Filed → Branch → Pull request → Review → Merged → Closed. */
-export function IssueTrack({ p, issue }: { p: Project; issue: Issue }) {
+export function IssueTrack({ p, issue, onOpenPr }: { p: Project; issue: Issue; onOpenPr?: (pr: PR) => void }) {
   const pr = prForIssue(p, issue)
   const n = String(issue.number)
   const hasBranch = !!pr || p.branches.some((b) => new RegExp(`(^|[^\\d])${n}([^\\d]|$)`).test(b.name))
@@ -632,7 +632,7 @@ export function IssueTrack({ p, issue }: { p: Project; issue: Issue }) {
   return (
     <>
       <StatusTrack label={`Progress of Issue #${issue.number}`} steps={steps} exit={notPlanned ? { text: 'Closed: not planned', tone: 'muted' } : undefined} />
-      {pr && <p className="track-note muted small">Worked on in <a href={`#/${p.slug}/prs/${pr.number}`}>#{pr.number}</a> ({pr.state.toLowerCase()}{pr.reviewDecision ? `, ${pr.reviewDecision.replace(/_/g, ' ').toLowerCase()}` : ''})</p>}
+      {pr && <p className="track-note muted small">Worked on in <a href={`#/${p.slug}/prs/${pr.number}`} onClick={onOpenPr ? (e) => { e.preventDefault(); onOpenPr(pr) } : undefined}>#{pr.number}</a> ({pr.state.toLowerCase()}{pr.reviewDecision ? `, ${pr.reviewDecision.replace(/_/g, ' ').toLowerCase()}` : ''})</p>}
     </>
   )
 }

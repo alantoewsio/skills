@@ -134,7 +134,7 @@ function IssueSplit({ p, id }: { p: Project; id: string | null }) {
         <ItemList label="Issues" items={issues.map((x) => ({ ...x, value: String(x.number) }))} value={issue ? String(issue.number) : null}
           onChange={(v) => v && go(p.slug, 'issues', v)} render={(x) => <IssueRow p={p} issue={x} />} empty="No Issues match." />
       </>}
-      detail={issue ? <IssueDetail p={p} issue={issue} /> : <p className="empty">Pick an Issue.</p>}
+      detail={issue ? <IssueDetail p={p} issue={issue} prInModal /> : <p className="empty">Pick an Issue.</p>}
     />
   )
 }

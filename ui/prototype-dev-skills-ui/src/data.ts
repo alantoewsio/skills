@@ -62,6 +62,7 @@ export const issueKind = (p: Project, issue: Issue): IssueKind => {
 const real = snapshot.projects[0] as unknown as Project
 const now = Date.now()
 const ago = (h: number) => new Date(now - h * 3600_000).toISOString()
+const DIFF_226 = "diff --git a/src/orders/lookup.ts b/src/orders/lookup.ts\nnew file mode 100644\n--- /dev/null\n+++ b/src/orders/lookup.ts\n@@ -0,0 +1,13 @@\n+import { db } from '../db'\n+\n+/** A guest finds an order with the email they used and the code from the receipt. */\n+export async function lookupGuestOrder(email: string, code: string) {\n+  const order = await db.orders.findFirst({ where: { guestEmail: email.toLowerCase(), lookupCode: code } })\n+  if (!order) return null\n+  return {\n+    id: order.id,\n+    status: order.status,\n+    items: order.items,\n+    total: order.total,\n+  }\n+}\ndiff --git a/src/routes/checkout.ts b/src/routes/checkout.ts\n--- a/src/routes/checkout.ts\n+++ b/src/routes/checkout.ts\n@@ -12,4 +12,6 @@ export const checkoutRoutes = router()\n checkoutRoutes.post('/checkout', requireCart, placeOrder)\n-checkoutRoutes.get('/orders/:id', requireUser, showOrder)\n+checkoutRoutes.get('/orders/:id', requireUser, showOrder)\n+// Guests have no account: they look an order up by email and receipt code.\n+checkoutRoutes.post('/orders/lookup', rateLimit(5), lookupOrder)\n \n"
 const stubWeb: Project = {
   slug: 'web-app', name: 'acme/web-app', url: 'https://github.com/acme/web-app', description: 'STUB project: exercises behind, diverged and dirty states.', stub: true,
   local: { path: 'C:/work/web-app', currentBranch: 'checkout-flow', dirtyFiles: 3, defaultBranch: { name: 'main', ahead: 0, behind: 7 } },
@@ -71,6 +72,9 @@ const stubWeb: Project = {
     { name: 'fix-cart-total', upstream: 'origin/fix-cart-total', gone: false, ahead: 0, behind: 1, date: ago(50), subject: 'Round cart totals' },
     { name: 'old-spike', upstream: 'origin/old-spike', gone: true, ahead: 0, behind: 0, date: ago(900), subject: 'Spike: edge cache' },
     { name: 'local-only', upstream: null, gone: false, ahead: 4, behind: 0, date: ago(5), subject: 'Try new router' },
+    { name: 'guest-lookup-223', upstream: 'origin/guest-lookup-223', gone: false, ahead: 0, behind: 0, date: ago(6), subject: 'Order lookup by email and code' },
+    { name: 'guest-convert-224', upstream: 'origin/guest-convert-224', gone: false, ahead: 0, behind: 2, date: ago(8), subject: 'WIP: convert guest to account' },
+    { name: 'gift-cards-231', upstream: null, gone: false, ahead: 1, behind: 0, date: ago(12), subject: 'Gift card balance model' },
   ],
   commits: [
     { sha: 'a1b2c3d', author: 'dana', date: ago(1), subject: 'Merge #212: payment retries' },
@@ -80,13 +84,33 @@ const stubWeb: Project = {
   runs: [{ name: 'CI', status: 'completed', conclusion: 'failure', headBranch: 'main', createdAt: ago(1), displayTitle: 'Merge #212: payment retries' }],
   prs: [
     { number: 214, title: 'Checkout: address form', state: 'OPEN', author: 'you', headRefName: 'checkout-flow', baseRefName: 'main', createdAt: ago(20), updatedAt: ago(2), additions: 120, deletions: 8, changedFiles: 4, reviewDecision: 'REVIEW_REQUIRED', isDraft: true, labels: [], body: 'Draft.' },
+    { number: 227, title: 'Guest checkout: convert a guest to an account', state: 'OPEN', author: 'you', headRefName: 'guest-convert-224', baseRefName: 'main', createdAt: ago(10), updatedAt: ago(8), additions: 64, deletions: 3, changedFiles: 3, reviewDecision: 'REVIEW_REQUIRED', isDraft: true, labels: [], body: 'Part of #220. Closes #224.\n\nStill needs the password step.' },
+    { number: 226, title: 'Guest checkout: order lookup by email and code', state: 'OPEN', author: 'li', headRefName: 'guest-lookup-223', baseRefName: 'main', createdAt: ago(30), updatedAt: ago(6), additions: 15, deletions: 1, changedFiles: 2, reviewDecision: 'APPROVED', isDraft: false, labels: [], body: 'Closes #223.\n\nRate-limited to 5 tries a minute.',
+      files: [{ path: 'src/orders/lookup.ts', additions: 13, deletions: 0 }, { path: 'src/routes/checkout.ts', additions: 2, deletions: 1 }], diff: DIFF_226,
+      comments: [{ author: 'dana', createdAt: ago(20), body: 'Should the code be case-insensitive?' }, { author: 'li', createdAt: ago(18), body: 'Codes are digits only, so no.' }],
+      reviews: [{ author: 'dana', state: 'APPROVED', submittedAt: ago(6), body: 'Looks good.' }] },
+    { number: 228, title: 'Guest checkout: account from order (first try)', state: 'CLOSED', author: 'you', headRefName: 'guest-account-old', baseRefName: 'main', createdAt: ago(200), updatedAt: ago(150), additions: 210, deletions: 40, changedFiles: 9, reviewDecision: 'CHANGES_REQUESTED', isDraft: false, labels: [], body: 'For #224. Superseded by a smaller approach.' },
+    { number: 225, title: 'Guest checkout: email-only checkout form', state: 'MERGED', author: 'li', headRefName: 'guest-form-222', baseRefName: 'main', createdAt: ago(120), updatedAt: ago(90), additions: 88, deletions: 20, changedFiles: 5, reviewDecision: 'APPROVED', isDraft: false, labels: [], body: 'Closes #222.' },
+    { number: 242, title: 'Express pay buttons on the cart', state: 'MERGED', author: 'dana', headRefName: 'express-pay-241', baseRefName: 'main', createdAt: ago(500), updatedAt: ago(450), additions: 140, deletions: 12, changedFiles: 6, reviewDecision: 'APPROVED', isDraft: false, labels: [], body: 'Closes #241.' },
     { number: 213, title: 'Round cart totals to cents', state: 'OPEN', author: 'li', headRefName: 'fix-cart-total', baseRefName: 'main', createdAt: ago(60), updatedAt: ago(50), additions: 6, deletions: 2, changedFiles: 1, reviewDecision: 'CHANGES_REQUESTED', isDraft: false, labels: ['bug'], body: 'Fixes #201.' },
   ],
   issues: [
+    { number: 220, title: "Guest checkout", state: 'OPEN', stateReason: '', labels: ["idea", "idea:development"], createdAt: ago(400), updatedAt: ago(360), author: 'you', body: "Score: 31\nLinked: #221, #222, #223, #224\n\nLet people buy without making an account, and find their order later by email.", comments: 0 },
+    { number: 221, title: "Spec: guest checkout", state: 'OPEN', stateReason: '', labels: [], createdAt: ago(350), updatedAt: ago(310), author: 'you', body: "Spec for Idea #220.\n\n## Problem\nA third of carts are abandoned at the sign-up step.", comments: 0 },
+    { number: 222, title: "Guest checkout: email-only checkout form", state: 'CLOSED', stateReason: 'COMPLETED', labels: ["ready-for-agent"], createdAt: ago(300), updatedAt: ago(260), author: 'you', body: "Part of #220.", comments: 0 },
+    { number: 223, title: "Guest checkout: order lookup by email and code", state: 'OPEN', stateReason: '', labels: ["ready-for-agent"], createdAt: ago(300), updatedAt: ago(260), author: 'you', body: "Part of #220.", comments: 0 },
+    { number: 224, title: "Guest checkout: convert a guest to an account", state: 'OPEN', stateReason: '', labels: ["ready-for-agent"], createdAt: ago(300), updatedAt: ago(260), author: 'you', body: "Part of #220.", comments: 0 },
+    { number: 230, title: "Gift cards", state: 'OPEN', stateReason: '', labels: ["idea", "idea:has-tickets"], createdAt: ago(260), updatedAt: ago(220), author: 'you', body: "Score: 9\nLinked: #231, #232\n\nSell and redeem gift cards at checkout.", comments: 0 },
+    { number: 231, title: "Gift cards: balance model", state: 'OPEN', stateReason: '', labels: ["ready-for-agent"], createdAt: ago(200), updatedAt: ago(160), author: 'you', body: "Part of #230.", comments: 0 },
+    { number: 232, title: "Gift cards: redeem at checkout", state: 'OPEN', stateReason: '', labels: ["ready-for-agent"], createdAt: ago(200), updatedAt: ago(160), author: 'you', body: "Part of #230.", comments: 0 },
+    { number: 235, title: "Wishlist sharing", state: 'CLOSED', stateReason: 'NOT_PLANNED', labels: ["idea", "idea:rejected"], createdAt: ago(600), updatedAt: ago(560), author: 'you', body: "Score: 2\nLinked: none\n\nShare a wishlist by link. Rejected: low demand.", comments: 0 },
+    { number: 240, title: "Express pay buttons", state: 'CLOSED', stateReason: 'COMPLETED', labels: ["idea", "idea:done"], createdAt: ago(700), updatedAt: ago(660), author: 'you', body: "Score: 18\nLinked: #241\n\nApple Pay and Google Pay on the cart page.", comments: 0 },
+    { number: 241, title: "Express pay buttons on the cart", state: 'CLOSED', stateReason: 'COMPLETED', labels: ["ready-for-agent"], createdAt: ago(600), updatedAt: ago(560), author: 'you', body: "Part of #240.", comments: 0 },
+    { number: 245, title: "Dark mode for the receipt email", state: 'CLOSED', stateReason: 'NOT_PLANNED', labels: ["needs-triage"], createdAt: ago(150), updatedAt: ago(110), author: 'you', body: "Most mail clients ignore it.", comments: 0 },
     { number: 215, title: 'Saved carts', state: 'OPEN', stateReason: '', labels: ['idea', 'idea:new'], createdAt: ago(100), updatedAt: ago(100), author: 'you', body: 'Score: 12\nLinked: none\n\nLet signed-in users save a cart for later.', comments: 0 },
     { number: 201, title: 'Cart total off by a cent', state: 'OPEN', stateReason: '', labels: ['bug', 'needs-triage'], createdAt: ago(300), updatedAt: ago(60), author: 'dana', body: 'Repro: three items at 0.333.', comments: 2 },
   ],
-  labels: [{ name: 'bug', color: 'd73a4a', description: '' }, { name: 'needs-triage', color: 'ededed', description: '' }],
+  labels: [{ name: 'bug', color: 'd73a4a', description: '' }, { name: 'needs-triage', color: 'ededed', description: '' }, { name: 'ready-for-agent', color: '0e8a16', description: '' }],
 }
 const stubGone: Project = {
   ...stubWeb, slug: 'old-notes', name: 'you/old-notes', url: 'https://github.com/you/old-notes', description: 'STUB project: its folder is gone.', missing: true,

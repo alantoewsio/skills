@@ -129,3 +129,12 @@ States per step: done (green ✓, green line into it), current (blue ● with a 
 Keyboard: none (not interactive)
 Focus: not focusable; each step reads as "<stage>, done / current stage / not yet / skipped" to a screen reader
 UI behaviors: none
+
+### Add Idea button
+Source: ui-sdk shipped component (`Tooltip`, its trigger as the button), opening the Add Idea dialog
+Placement: an icon-only **+** at the right end of the Ideas filter row (A); beside All Ideas in the leaderboard header (B); right-aligned above the Ideas feed (C)
+States: idle; tooltip "Add idea" shown after 300 ms of hover, or at once on keyboard focus
+Keyboard: Enter or Space opens the dialog; Escape hides the tooltip
+Focus: named "Add idea" for screen readers; focus returns to it when the dialog closes
+UI behaviors: tooltip (hover and focus), press
+

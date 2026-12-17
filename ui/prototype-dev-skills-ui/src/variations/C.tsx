@@ -98,7 +98,7 @@ function Queue({ p }: { p: Project }) {
             <TabsTab value="branches" className="tab">Branches</TabsTab>
           </TabsList>
         </Tabs>
-        {tab === 'ideas' && <div className="add-idea"><AddIdeaButton slug={p.slug} /></div>}
+        {tab === 'ideas' && <div className="list-tools list-tools-bare"><span className="list-tools-end"><AddIdeaButton slug={p.slug} /></span></div>}
         <ItemList label="Feed" items={items} value={item?.value ?? null} onChange={setPicked} empty="Inbox zero." render={(i) => (
           <div className="c-item">
             {i.why && <span className="c-why">{i.why}</span>}

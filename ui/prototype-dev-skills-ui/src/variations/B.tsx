@@ -68,8 +68,7 @@ function Board({ p }: { p: Project }) {
         <ul className="b-list">{openPrs(p).map((pr) => <li key={pr.number}><a href={href(p.slug, 'prs', pr.number)}><PrRow pr={pr} /></a></li>)}
           {openPrs(p).length === 0 && <li className="empty">No open PRs.</li>}</ul>
       </Panel>
-      <Panel title="Idea leaderboard" className="row-2" action={<a href={href(p.slug, 'ideas')}>All Ideas →</a>}>
-        <div className="add-idea add-idea-inline"><AddIdeaButton slug={p.slug} /></div>
+      <Panel title="Idea leaderboard" className="row-2" action={<span className="b-actions"><a href={href(p.slug, 'ideas')}>All Ideas →</a><AddIdeaButton slug={p.slug} /></span>}>
         <ol className="b-leader">{ideas.map((idea) => (
           <li key={idea.id}>
             <a href={href(p.slug, 'ideas', idea.id)} className="b-leader-name"><span className="num">#{idea.id}</span> {idea.name} <span className={`badge status-${idea.status}`}>{idea.status}</span></a>

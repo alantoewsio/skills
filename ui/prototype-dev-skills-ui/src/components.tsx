@@ -16,6 +16,7 @@ import { Input, InputClear, InputGroup } from '@ui-sdk/react/input'
 import { Pagination, PaginationEllipsis, PaginationItem, PaginationLink, PaginationList, PaginationNext, PaginationPrevious } from '@ui-sdk/react/pagination'
 import { Textarea } from '@ui-sdk/react/textarea'
 import { Select, SelectContent, SelectItem, SelectItemIndicator, SelectTrigger, SelectValue } from '@ui-sdk/react/select'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip'
 import { Toast, ToastClose, ToastDescription, ToastRegion, ToastTitle, toast } from '@ui-sdk/react/toast'
 import { href } from './router'
 import { recentProjects } from './data'
@@ -231,7 +232,10 @@ export function AddIdeaButton({ slug }: { slug: string }) {
   const [open, setOpen] = React.useState(false)
   return (
     <>
-      <Button className="btn btn-primary" onClick={() => setOpen(true)}>+ Add Idea</Button>
+      <Tooltip delay={300}>
+        <TooltipTrigger className="btn btn-primary btn-icon" aria-label="Add idea" onClick={() => setOpen(true)}><span aria-hidden="true">+</span></TooltipTrigger>
+        <TooltipContent className="tooltip" side="bottom">Add idea</TooltipContent>
+      </Tooltip>
       <AddIdeaDialog slug={slug} open={open} onOpenChange={setOpen} />
     </>
   )

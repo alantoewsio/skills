@@ -266,3 +266,9 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .track-off .track-steps { opacity: .45; }
 .track-exit { font-size: 12px; font-weight: 600; color: var(--bad); border: 1px solid var(--bad); border-radius: 999px; padding: 1px 10px; white-space: nowrap; }
 .track-exit.merged { color: var(--muted); border-color: var(--muted); }
+
+/* Add idea icon button + tooltip */
+.list-tools { align-items: center; } .list-tools-end { margin-left: auto; display: inline-flex; }
+.list-tools-bare { border-bottom: 0; padding: 0 14px 6px; }
+.btn-icon { width: 30px; height: 30px; padding: 0; display: inline-grid; place-items: center; font-size: 18px; line-height: 1; border-radius: 7px; }
+.tooltip { z-index: 90; background: #e6e8ec; color: #111; font-size: 12px; padding: 3px 8px; border-radius: 5px; box-shadow: 0 4px 14px rgba(0,0,0,.4); }

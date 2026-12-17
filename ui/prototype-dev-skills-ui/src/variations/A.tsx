@@ -145,8 +145,8 @@ function IdeaSplit({ p, id }: { p: Project; id: string | null }) {
   return (
     <Split
       list={<>
-        <div className="list-tools"><Filter label="Idea status" value={f} onChange={setF} options={[{ value: 'active', label: 'Active' }, { value: 'done', label: 'Done' }, { value: 'rejected', label: 'Rejected' }, { value: 'all', label: 'All' }]} /></div>
-        <div className="add-idea"><AddIdeaButton slug={p.slug} /></div>
+        <div className="list-tools"><Filter label="Idea status" value={f} onChange={setF} options={[{ value: 'active', label: 'Active' }, { value: 'done', label: 'Done' }, { value: 'rejected', label: 'Rejected' }, { value: 'all', label: 'All' }]} />
+          <span className="list-tools-end"><AddIdeaButton slug={p.slug} /></span></div>
         <ItemList label="Ideas" items={ideas.map((x) => ({ ...x, value: String(x.id) }))} value={idea ? String(idea.id) : null}
           onChange={(v) => v && go(p.slug, 'ideas', v)} render={(x) => <IdeaRow idea={x} />} empty="No Ideas match." />
       </>}

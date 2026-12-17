@@ -522,9 +522,13 @@ export function ProjectTabs({ projects, current }: { projects: Project[]; curren
     return () => ro.disconnect()
   }, [ordered.map((p) => p.slug).join('|')])
   const label = (p: Project) => p.name.split('/')[1] ?? p.name
+  const behindText = (p: Project) => {
+    const d = p.local.defaultBranch
+    return d.behind > 0 ? `${d.name} is ${d.behind} commit${d.behind === 1 ? '' : 's'} behind GitHub. Update it from Status.` : null
+  }
   const tab = (p: Project, measure = false) => (
-    <a key={p.slug} href={measure ? undefined : href(p.slug)} title={`${p.name}  ${p.local.path}`} aria-current={!measure && p.slug === current ? 'page' : undefined}
-      className={`ptab ${p.slug === current ? 'active' : ''} ${p.missing ? 'missing' : ''}`}>{label(p)}{p.local.defaultBranch.behind > 0 && <span className="ptab-dot" aria-label="behind" />}</a>
+    <a key={p.slug} href={measure ? undefined : href(p.slug)} title={`${p.name}  ${p.local.path}${behindText(p) ? `\n${behindText(p)}` : ''}`} aria-current={!measure && p.slug === current ? 'page' : undefined}
+      className={`ptab ${p.slug === current ? 'active' : ''} ${p.missing ? 'missing' : ''}`}>{label(p)}{behindText(p) && <span className="ptab-dot" title={behindText(p)!} aria-label={behindText(p)!} />}</a>
   )
   const hidden = ordered.length - fit
   return (

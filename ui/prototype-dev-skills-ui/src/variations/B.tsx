@@ -3,9 +3,9 @@
 // recent Issues). Anything you open takes over the screen as a focus view with
 // its actions pinned in a bar at the bottom; Esc or Back returns to the board.
 import * as React from 'react'
-import { type Project, ideaOf, issueKind, recentProjects, useStore } from '../data'
+import { type Project, ideaOf, issueKind, useStore } from '../data'
 import { type Section, go, href, useRoute } from '../router'
-import { AddIdeaButton, Button, Pager, ProjectSearch, useProjectDirectory, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, VoteControl } from '../components'
+import { AddIdeaButton, Button, ProjectTabs, Pager, ProjectSearch, useProjectDirectory, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, VoteControl } from '../components'
 import {
   ACTIVE_IDEA, BranchTable, CommitList, IdeaDetail, IdeaRow, IssueDetail, IssueRow, MissingProject, PrHeader, PrRow, ProjectFacts,
   RefreshButton, type StateFilter, StatusBlock, behindBranches, byState, ideasOf, needsReview, openPrs,
@@ -19,10 +19,7 @@ export function VariationB() {
     <div className="b-shell">
       <header className="b-top">
         <a className="b-brand" href={href()}>dev-skills UI</a>
-        <nav className="b-chips" aria-label="Projects">
-          {recentProjects(projects, 5).map((x) => <a key={x.slug} href={href(x.slug)} className={`chip ${x.slug === route.slug ? 'active' : ''} ${x.missing ? 'missing' : ''}`}>{x.name.split('/')[1]}</a>)}
-          {projects.length > 5 && <a className="chip chip-more" href={href()}>More ({projects.length - 5}) →</a>}
-        </nav>
+        <ProjectTabs projects={projects} current={route.slug} />
         {p && !p.missing && <RefreshButton p={p} />}
       </header>
       {!p ? <Home /> : p.missing ? <div className="b-pad"><MissingProject p={p} /></div> : <Board p={p} />}

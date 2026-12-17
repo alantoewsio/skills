@@ -162,7 +162,10 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .missing { padding: 24px; }
 
 /* ---------------- Variation A: Workspace */
-.a-shell { display: grid; grid-template-columns: 230px 1fr; height: 100vh; }
+.a-shell { display: grid; grid-template-columns: 200px 1fr; grid-template-rows: auto 1fr; height: 100vh; }
+.a-bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 0 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.a-bar .a-brand { padding: 0; white-space: nowrap; }
+.a-side-project { padding: 4px 14px 8px; font-weight: 600; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .a-side { background: var(--panel); border-right: 1px solid var(--line); padding: 12px 0; overflow: auto; }
 .a-brand { display: block; font-weight: 700; color: var(--text); padding: 0 14px 12px; }
 .a-projects { display: flex; flex-direction: column; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
@@ -235,3 +238,16 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .chip-more { border-style: dashed; }
 .b-home-wrap { padding: 12px 24px; } .b-home-wrap .b-home { padding: 0; }
 .c-home-search { padding: 0 14px; }
+
+/* ProjectTabs: as many recent projects as fit, More right-most */
+.ptabs-wrap { position: relative; flex: 1; min-width: 0; align-self: stretch; display: flex; overflow: hidden; }
+.ptabs { display: flex; gap: 4px; align-items: stretch; flex: 1; min-width: 0; overflow: hidden; }
+.ptabs-measure { position: absolute; visibility: hidden; pointer-events: none; height: 0; overflow: visible; left: 0; top: 0; }
+.ptab { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; padding: 10px 12px 8px; color: var(--muted); border-bottom: 2px solid transparent; font-size: 13px; }
+.ptab:hover { color: var(--text); text-decoration: none; background: var(--panel-2); }
+.ptab.active { color: var(--text); border-bottom-color: var(--accent); }
+.ptab.missing { text-decoration: line-through; }
+.ptab-more { margin-left: auto; color: var(--accent); }
+.ptab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--warn); }
+.b-top, .c-top { padding-top: 0; padding-bottom: 0; }
+.c-top > .c-brand, .b-top > .b-brand { white-space: nowrap; }

@@ -9,7 +9,7 @@ import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/reac
 import { type Branch, type Idea, type Issue, type PR, type Project, ideaOf, runAction, useStore } from '../data'
 import { type Section, go, href, useRoute } from '../router'
 import {
-  EditIdeaDialog, FileIssueDialog, Pager, ProjectSearch, useProjectDirectory, ItemList, PrConversation, PrFiles, ReviewDialog, SyncBadge, Tabs, TabsList, TabsTab, VoteControl,
+  EditIdeaDialog, FileIssueDialog, ProjectTabs, Pager, ProjectSearch, useProjectDirectory, ItemList, PrConversation, PrFiles, ReviewDialog, SyncBadge, Tabs, TabsList, TabsTab, VoteControl,
   NextCommands, Markdown, AddIdeaButton,
 } from '../components'
 import { BranchTable, IdeaRow, IssueDetail, IssueRow, MissingProject, PrHeader, PrRow, ProjectFacts, StatusBlock, ideasOf, needsReview } from '../views'
@@ -55,7 +55,7 @@ export function VariationC() {
     <div className="c-shell">
       <header className="c-top">
         <a href={href()} className="c-brand">dev-skills UI</a>
-        <span className="c-crumb">{p ? p.name : 'all projects'}</span>
+        <ProjectTabs projects={projects} current={route.slug} />
         <button type="button" className="c-k" onClick={() => setPalette(true)}>Search or run… <kbd>Ctrl K</kbd></button>
       </header>
       {!p ? <Home /> : p.missing ? <div className="c-pad"><MissingProject p={p} /></div> : <Queue p={p} />}

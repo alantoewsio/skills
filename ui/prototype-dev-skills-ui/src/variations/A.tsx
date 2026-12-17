@@ -2,9 +2,9 @@
 // then sections with counts) and a list/detail split in the main area. Closest
 // to a GitHub-like app; every section has the same list-then-detail rhythm.
 import * as React from 'react'
-import { type Project, recentProjects, useStore } from '../data'
+import { type Project, useStore } from '../data'
 import { type Section, go, href, useRoute } from '../router'
-import { AddIdeaButton, Button, Pager, ProjectSearch, useProjectDirectory, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, Tabs, TabsList, TabsPanel, TabsTab } from '../components'
+import { AddIdeaButton, Button, ProjectTabs, Pager, ProjectSearch, useProjectDirectory, FileIssueDialog, Filter, ItemList, PrConversation, PrFiles, ReviewActions, Tabs, TabsList, TabsPanel, TabsTab } from '../components'
 import {
   ACTIVE_IDEA, BranchTable, CommitList, IdeaDetail, IdeaRow, IssueDetail, IssueRow, MissingProject, PrHeader, PrRow, ProjectFacts,
   RefreshButton, type StateFilter, StatusBlock, byState, ideasOf, openPrs,
@@ -22,17 +22,12 @@ export function VariationA() {
   const p = projects.find((x) => x.slug === route.slug)
   return (
     <div className="a-shell">
-      <nav className="a-side" aria-label="Projects and sections">
+      <header className="a-bar">
         <a className="a-brand" href={href()}>dev-skills UI</a>
-        <div className="a-projects">
-          <span className="a-side-label muted small">Recent</span>
-          {recentProjects(projects, 5).map((x) => (
-            <a key={x.slug} href={href(x.slug)} className={`a-project ${x.slug === route.slug ? 'active' : ''} ${x.missing ? 'missing' : ''}`}>
-              {x.name}{x.stub && <span className="stub">stub</span>}
-            </a>
-          ))}
-          {projects.length > 5 && <a className="more-link" href={href()}>More ({projects.length - 5}) →</a>}
-        </div>
+        <ProjectTabs projects={projects} current={route.slug} />
+      </header>
+      <nav className="a-side" aria-label="Sections">
+        {p && <div className="a-side-project">{p.name}</div>}
         {p && !p.missing && (
           <ul className="a-sections">
             {SECTIONS.map((s) => (

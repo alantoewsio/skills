@@ -24,7 +24,7 @@ npm --prefix ui/prototype-dev-skills-ui run snapshot   # re-read this repo's rea
 | B | Dashboard | One dense board per project: sync with GitHub (behind branches with Update inline), PRs waiting on review, an Idea leaderboard with inline votes, recent Issues, recent commits. Opening anything takes over the screen as a focus view; a PR's review buttons sit in a pinned bottom bar. Homepage is project cards. | Overview first: see what wants you, act from the board, drill in only to review. |
 | C | Queue | Keyboard first. Each project has one feed; its **Inbox** tab mixes branches behind, PRs waiting on review, Issues needing triage and new Ideas, each tagged with why it is there. Single-key shortcuts act on the picked item (`a` approve, `r` request changes, `u` update branch, `+`/`-` vote, Shift for 5, `e` edit, `n` file Issue). `Ctrl K` opens a palette over every project, PR, Issue and Idea. | The keyboard and the palette. |
 
-What is the same in all three, because you settled it: the project switcher (A's sidebar, B's chips) shows the 5 most recently used projects, plus **More (n)** to the homepage when there are more; the homepage lists every project, most recently used first, with a search box (name, slug or folder) and pages of 10 (12 cards in B). Opening a project makes it the most recent. Also settled in grooming: fast-forward only (refused with the reason when dirty or diverged), Approve or Request changes with an overall comment and no merge or close, line comments read-only, status changes and merges shown as commands to copy, refresh on demand.
+What is the same in all three, because you settled it: recent projects run across the top as tabs in all three, as many as fit the width, most recently used first, with **More (n)** right-most linking to the homepage; the homepage lists every project, most recently used first, with a search box (name, slug or folder) and pages of 10 (12 cards in B). Opening a project makes it the most recent. Also settled in grooming: fast-forward only (refused with the reason when dirty or diverged), Approve or Request changes with an overall comment and no merge or close, line comments read-only, status changes and merges shown as commands to copy, refresh on demand.
 
 ## Interaction specs
 
@@ -113,4 +113,11 @@ States: hidden when everything fits on one page; current page marked; Previous o
 Keyboard: Tab between Previous, the page buttons and Next; Enter or Space goes to that page
 Focus: stays on the pressed control
 UI behaviors: pagination range, disabled steps
+
+### ProjectTabs
+Source: build without ui-sdk (links in a `nav`; each tab is a page link, so no tablist pattern), `src/components.tsx`
+States: as many tabs as fit, recalculated on resize; More (n) right-most only when some don't fit; current project marked (`aria-current="page"`); a dot on a project whose default branch is behind; a missing project struck through
+Keyboard: Tab moves through the tabs and More; Enter opens
+Focus: none of its own beyond the links
+UI behaviors: overflow measurement (a hidden copy of every tab is measured, so the visible row never reflows mid-measure). A project already showing keeps its place when you open it, so tabs never jump under the pointer; one opened from More or the homepage moves to the front.
 

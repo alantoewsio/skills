@@ -17,6 +17,8 @@ import { Pagination, PaginationEllipsis, PaginationItem, PaginationLink, Paginat
 import { Textarea } from '@ui-sdk/react/textarea'
 import { Select, SelectContent, SelectItem, SelectItemIndicator, SelectTrigger, SelectValue } from '@ui-sdk/react/select'
 import { Toast, ToastClose, ToastDescription, ToastRegion, ToastTitle, toast } from '@ui-sdk/react/toast'
+import { href } from './router'
+import { recentProjects } from './data'
 import { type Branch, type Idea, type LineComment, type PR, type Project, nextCommands, relTime, runAction } from './data'
 
 // ---------------------------------------------------------------- Markdown
@@ -474,5 +476,67 @@ export function Pager({ page, pageCount, onPageChange, label = 'Project pages' }
         )}
       </PaginationList>
     </Pagination>
+  )
+}
+
+// ---------------------------------------------------------------- ProjectTabs: recent projects across the top, as many as fit
+/**
+ * Most recently used projects as a row of tabs, as many as fit the width, with
+ * More (n) right-most linking to the homepage. A project already showing keeps
+ * its place when you switch to it, so tabs don't jump under the pointer; one
+ * opened from More or the homepage moves to the front.
+ */
+export function ProjectTabs({ projects, current }: { projects: Project[]; current: string | null }) {
+  const navRef = React.useRef<HTMLDivElement>(null)
+  const measureRef = React.useRef<HTMLDivElement>(null)
+  const [order, setOrder] = React.useState<string[]>(() => recentProjects(projects, projects.length).map((p) => p.slug))
+  const [fit, setFit] = React.useState(projects.length)
+  // Keep the order in step with the registry, and bring a project opened from outside the row to the front.
+  React.useEffect(() => {
+    setOrder((prev) => {
+      const known = new Set(projects.map((p) => p.slug))
+      let next = prev.filter((s) => known.has(s))
+      for (const p of recentProjects(projects, projects.length)) if (!next.includes(p.slug)) next.push(p.slug)
+      if (current && next.indexOf(current) >= fit) next = [current, ...next.filter((s) => s !== current)]
+      return next
+    })
+  }, [current, projects.length])
+  const bySlug = new Map(projects.map((p) => [p.slug, p]))
+  const ordered = order.map((s) => bySlug.get(s)).filter((p): p is Project => !!p)
+  React.useLayoutEffect(() => {
+    const nav = navRef.current, m = measureRef.current
+    if (!nav || !m) return
+    const compute = () => {
+      const gap = 4
+      const kids = [...m.children] as HTMLElement[]
+      const more = kids.pop()!.offsetWidth
+      const widths = kids.map((k) => k.offsetWidth)
+      const avail = nav.clientWidth
+      if (widths.reduce((a, w) => a + w, 0) + gap * (widths.length - 1) <= avail) { setFit(widths.length); return }
+      let used = more, n = 0
+      for (const w of widths) { if (used + gap + w > avail) break; used += gap + w; n++ }
+      setFit(Math.max(1, n))
+    }
+    compute()
+    const ro = new ResizeObserver(compute); ro.observe(nav)
+    return () => ro.disconnect()
+  }, [ordered.map((p) => p.slug).join('|')])
+  const label = (p: Project) => p.name.split('/')[1] ?? p.name
+  const tab = (p: Project, measure = false) => (
+    <a key={p.slug} href={measure ? undefined : href(p.slug)} title={`${p.name}  ${p.local.path}`} aria-current={!measure && p.slug === current ? 'page' : undefined}
+      className={`ptab ${p.slug === current ? 'active' : ''} ${p.missing ? 'missing' : ''}`}>{label(p)}{p.local.defaultBranch.behind > 0 && <span className="ptab-dot" aria-label="behind" />}</a>
+  )
+  const hidden = ordered.length - fit
+  return (
+    <div className="ptabs-wrap">
+      <nav ref={navRef} className="ptabs" aria-label="Recent projects">
+        {ordered.slice(0, fit).map((p) => tab(p))}
+        {hidden > 0 && <a className="ptab ptab-more" href={href()}>More ({hidden}) →</a>}
+      </nav>
+      <div ref={measureRef} className="ptabs ptabs-measure" aria-hidden="true">
+        {ordered.map((p) => tab(p, true))}
+        <span className="ptab ptab-more">More ({ordered.length}) →</span>
+      </div>
+    </div>
   )
 }

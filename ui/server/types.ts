@@ -122,6 +122,24 @@ export type IssueView = Issue & {
   track: Track
 }
 
+export type TicketStatus = 'done' | 'dropped' | 'in-review' | 'in-progress' | 'blocked' | 'ready'
+
+export type TicketRow = {
+  issue: number
+  title: string
+  // 1 for a ticket nothing in the Idea blocks; a ticket in a blocking cycle
+  // sits in one wave after all the others.
+  wave: number
+  status: TicketStatus
+  blockedBy: number[]
+  // The open or merged PRs that close it, newest first.
+  prs: number[]
+}
+
+// An Idea's tickets, read when its page opens: the Issues it links, with a
+// linked spec standing for its children.
+export type IdeaTickets = { specs: number[]; rows: TicketRow[] }
+
 export type ReleaseRow = { issue: number; kind: string; pr: number; mergedAt: string; idea: number | null }
 
 export type ReleaseTickets = {

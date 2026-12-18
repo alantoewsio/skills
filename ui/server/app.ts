@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { runAction } from './actions.ts'
 import type { Deps } from './deps.ts'
-import { identify, loadPrDetail, loadProject, summarize } from './project.ts'
+import { identify, loadIdeaTickets, loadPrDetail, loadProject, NotFound, summarize } from './project.ts'
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
 
 export const COOKIE = 'dev_skills_ui'
@@ -171,6 +171,18 @@ export const createApp = (deps: Deps) => {
 
     if (method === 'GET' && sub === 'prs' && id !== undefined && /^\d+$/.test(id) && more === undefined) {
       return reply(200, await loadPrDetail(deps, entry, Number(id)))
+    }
+
+    if (method === 'GET' && sub === 'ideas' && id !== undefined && /^\d+$/.test(id) && more === 'tickets') {
+      try {
+        return reply(200, await loadIdeaTickets(deps, entry, Number(id)))
+      } catch (error) {
+        if (error instanceof NotFound) {
+          return reply(404, { error: error.message })
+        }
+
+        throw error
+      }
     }
 
     if (method === 'POST' && sub === 'actions' && id !== undefined) {

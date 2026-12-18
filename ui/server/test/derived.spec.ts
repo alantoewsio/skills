@@ -157,6 +157,40 @@ test('done since the last release: closed tickets a PR merged after the tag clos
   })
 })
 
+// The project names a separate repo its releases are published to.
+const releasesConfig = { '/repo/app/.dev-skills-ui.json': JSON.stringify({ releases: 'acme/app-releases' }) }
+
+test('with a releases repo, the last release is its newest published release, pre-releases included', async () => {
+  const project = await load(
+    { ...released, tag: { name: 'v0.1.0', date: '2026-10-01T00:00:00Z' } },
+    {
+      files: projectFiles(releasesConfig),
+      answers: [
+        when(
+          ['gh', 'release', 'list', '--repo', 'acme/app-releases'],
+          JSON.stringify([
+            { tagName: 'v1.3.1', publishedAt: '2026-11-20T00:00:00Z', isDraft: false },
+            { tagName: 'v1.4.0', publishedAt: '2026-12-11T00:00:00Z', isDraft: false },
+            { tagName: 'v1.5.0', publishedAt: null, isDraft: true },
+          ]),
+        ),
+      ],
+    },
+  )
+
+  assert.deepEqual(project.release.since, { tag: 'v1.4.0', date: '2026-12-11T00:00:00Z' })
+  assert.deepEqual(project.release.rows.map(row => row.issue), [3])
+})
+
+test('when the releases repo cannot be read, the local tag counts', async () => {
+  const project = await load(
+    { ...released, tag: { name: 'v1.3.2', date: '2026-12-01T00:00:00Z' } },
+    { files: projectFiles(releasesConfig), answers: [when(['gh', 'release', 'list'], { code: 1, stdout: '', stderr: 'HTTP 404' })] },
+  )
+
+  assert.deepEqual(project.release.since, { tag: 'v1.3.2', date: '2026-12-01T00:00:00Z' })
+})
+
 test('with no tag, the release counts from the first commit', async () => {
   const project = await load({ ...released, tag: null })
 

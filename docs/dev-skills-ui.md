@@ -14,7 +14,7 @@ A project page has five sections:
 | **Branches** | Local branches with their last commit and how far each is ahead of or behind its upstream. |
 | **Pull requests** | Open, closed or all pull requests. Pick one to read its conversation and its changed files as a file tree and a diff (unified or split), then **Approve** or **Request changes**. |
 | **Issues** | Issues filtered by state and by kind (tickets or other), each with a track of where it stands (filed, branch, pull request, review, merged, closed). **File Issue** files a new one. |
-| **Ideas** | The **Idea Backlog** by Score. Pick an Idea to see its track through grooming, the pull requests that build it, vote it up or down, set its Score, edit it, and copy the next skill to run for it. The **+** button adds one. |
+| **Ideas** | The **Idea Backlog** by Score. Pick an Idea to see its track through grooming, its tickets in the order they get built (each with its status and the pull requests that close it, which open on their diff), the pull requests that build it, vote it up or down, set its Score, edit it, and copy the next skill to run for it. The **+** button adds one. |
 
 Reads come from `git` and `gh` in the project's folder, and from your tracker doc's own **Idea operations** commands. Writes go through a fixed set of actions: adding, editing and voting on Ideas (through the tracker doc's commands), filing an Issue and reviewing a pull request (through `gh`), and updating the default branch (through `git`). The UI never runs a skill and no skill knows the UI exists ([ADR 0006](../.agents/adr/0006-harness-specific-helpers-over-neutral-skills.md)); it writes to GitHub directly by design ([ADR 0008](../.agents/adr/0008-dev-skills-ui-may-write-github-directly.md)).
 
@@ -54,6 +54,8 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 **Where does the test summary come from?** From the latest CI run on the default branch: the server downloads its artifact named `test-report` with `gh run download` and reads the JUnit-style XML inside. A project whose CI publishes no such artifact shows a note in place of the summary.
 
 **What counts as done since the last release?** Closed Issues that a pull request merged after the newest release tag closed (by GitHub's closing references, or a `Closes`, `Fixes` or `Resolves #n` line in the pull request). A footnote counts the merged pull requests that closed no ticket.
+
+**My releases are published to a separate repo.** Name it in a `.dev-skills-ui.json` file at the project's root: `{"releases": "<owner>/<repo>"}`. The last release is then that repo's newest published release, pre-releases included, read with `gh release list`. Without the file, or when that repo can't be read, it is the newest tag on the default branch.
 
 **Someone else edited the Idea while I had the form open.** Saving refuses and keeps your text, so you can compare and save again.
 

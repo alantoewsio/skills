@@ -239,10 +239,17 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 
 /* PRs on an Idea */
 .idea-prs { margin: 4px 0 10px; }
-.idea-prs-title { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 4px; }
+.idea-section-title { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 4px; }
 .idea-prs-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .idea-pr { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .idea-pr a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Tickets on an Idea */
+.idea-tickets { margin: 4px 0 12px; } .idea-tickets .table td .badge { margin-left: 0; }
+.idea-tickets .wave { color: var(--muted); font-variant-numeric: tabular-nums; width: 1%; }
+.ticket-done { color: var(--ok); } .ticket-dropped { color: var(--muted); text-decoration: line-through; }
+.ticket-in-review { color: var(--idea); } .ticket-in-progress { color: var(--accent); }
+.ticket-blocked { color: var(--warn); } .ticket-ready { color: var(--text); }
 
 /* Status: tests + since release */
 .panel-block { margin: 16px 0; } .panel-block h3 { display: flex; align-items: baseline; gap: 8px; }

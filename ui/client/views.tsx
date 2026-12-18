@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible'
 
-import { act, relTime, usePrDetail } from './api.ts'
+import { act, relTime, useIdeaTickets, usePrDetail } from './api.ts'
 import {
   Button,
   CopyCommand,
@@ -26,7 +26,7 @@ import {
   VoteControl,
 } from './components.tsx'
 import { href } from './router.ts'
-import type { Idea, IssueView, PR, Project } from '../server/types.ts'
+import type { Idea, IssueView, PR, Project, TicketStatus } from '../server/types.ts'
 
 export const ACTIVE_IDEA = new Set(['new', 'grooming', 'has-spec', 'has-tickets', 'planning', 'development'])
 export const openPrs = (project: Project) => project.prs.filter(pr => pr.state === 'OPEN')
@@ -517,7 +517,7 @@ function IdeaPrList({ project, idea, onOpenPr }: { project: Project; idea: Idea;
 
   return (
     <section className="idea-prs" aria-label="Pull requests for this Idea">
-      <h3 className="idea-prs-title">
+      <h3 className="idea-section-title">
         Pull requests <span className="muted">({rows.length})</span>
       </h3>
       <ul className="idea-prs-list">
@@ -532,6 +532,90 @@ function IdeaPrList({ project, idea, onOpenPr }: { project: Project; idea: Idea;
           </li>
         ))}
       </ul>
+    </section>
+  )
+}
+
+const TICKET_STATUS: Record<TicketStatus, string> = {
+  done: 'Done',
+  dropped: 'Dropped',
+  'in-review': 'In review',
+  'in-progress': 'In progress',
+  blocked: 'Blocked',
+  ready: 'Ready',
+}
+
+// The Idea's tickets in implementation order: wave, then number. A PR number
+// opens that PR's diff in the PR modal.
+function IdeaTicketTable({ project, idea, onOpenPr }: { project: Project; idea: Idea; onOpenPr: (pr: PR) => void }) {
+  const tickets = useIdeaTickets(project.slug, idea.id)
+
+  if (tickets.error) {
+    return idea.linked.length > 0 ? <p className="notice">Couldn't read this Idea's tickets: {tickets.error}</p> : null
+  }
+
+  const rows = tickets.data?.rows ?? []
+
+  if (rows.length === 0) {
+    return null
+  }
+
+  const closed = rows.filter(row => row.status === 'done' || row.status === 'dropped').length
+
+  return (
+    <section className="idea-tickets" aria-labelledby={`idea-${idea.id}-tickets`}>
+      <h3 className="idea-section-title" id={`idea-${idea.id}-tickets`}>
+        Tickets{' '}
+        <span className="muted">
+          ({closed} of {rows.length} closed)
+        </span>
+      </h3>
+      <table className="table">
+        <thead>
+          <tr>
+            <th>Wave</th>
+            <th>Ticket</th>
+            <th>Status</th>
+            <th>PR</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(row => (
+            <tr key={row.issue}>
+              <td className="wave">{row.wave}</td>
+              <td>
+                <a href={href(project.slug, 'issues', row.issue)}>
+                  <span className="num">#{row.issue}</span> {row.title}
+                </a>
+              </td>
+              <td>
+                <span
+                  className={`badge ticket-${row.status}`}
+                  title={row.blockedBy.length ? `Blocked by ${row.blockedBy.map(n => `#${n}`).join(', ')}` : undefined}
+                >
+                  {TICKET_STATUS[row.status]}
+                </span>
+              </td>
+              <td>
+                {row.prs.length === 0 ? (
+                  <span className="muted">–</span>
+                ) : (
+                  row.prs.map((number, index) => {
+                    const pr = prOf(project, number)
+
+                    return (
+                      <React.Fragment key={number}>
+                        {index > 0 && ', '}
+                        {pr === undefined ? `#${number}` : <PrLink project={project} pr={pr} onOpenPr={onOpenPr} />}
+                      </React.Fragment>
+                    )
+                  })
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </section>
   )
 }
@@ -565,6 +649,7 @@ export function IdeaDetail({ project, idea, onOpenPr }: { project: Project; idea
         </div>
       </header>
       <StatusTrack label={`Progress of Idea #${idea.id}`} track={idea.track} />
+      <IdeaTicketTable project={project} idea={idea} onOpenPr={onOpenPr} />
       <IdeaPrList project={project} idea={idea} onOpenPr={onOpenPr} />
       {project.trackerProblem === null ? <VoteControl slug={project.slug} idea={idea} /> : <p className="notice">{project.trackerProblem}</p>}
       <Markdown text={idea.description} />

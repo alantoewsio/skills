@@ -4,9 +4,9 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, PrDetail, Project, ProjectSummary } from '../server/types.ts'
+import type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary } from '../server/types.ts'
 
-export type { ActionResult, PrDetail, Project, ProjectSummary }
+export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
 const read = async <T>(path: string): Promise<T> => {
   const answer = await fetch(path, { headers: { accept: 'application/json' } })
@@ -79,6 +79,10 @@ export const useProject = (slug: string | null) =>
 
 export const usePrDetail = (slug: string, number: number | null) =>
   useResource<PrDetail>(number === null ? null : `/_/api/projects/${encodeURIComponent(slug)}/prs/${number}`)
+
+// An Idea's tickets, read when its page opens.
+export const useIdeaTickets = (slug: string, id: number) =>
+  useResource<IdeaTickets>(`/_/api/projects/${encodeURIComponent(slug)}/ideas/${id}/tickets`)
 
 // Runs a named action, toasts what happened or why it failed, and refetches.
 export const act = async (slug: string, name: string, input: unknown): Promise<ActionResult> => {

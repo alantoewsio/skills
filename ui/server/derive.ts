@@ -12,6 +12,8 @@ import type {
   ReleaseTickets,
   StepState,
   TestSummary,
+  TicketRow,
+  TicketStatus,
   Track,
 } from './types.ts'
 
@@ -81,14 +83,16 @@ export const issueKind = (issue: Issue, linkedFromIdeas: ReadonlySet<number>): I
   return 'other'
 }
 
-// The Issues a PR closes: its closing references, else "Closes / Fixes /
+// The Issues a PR closes: its closing references, and "Closes / Fixes /
 // Resolves #n" in its title or body.
-export const closedBy = (pr: { closes: number[]; title: string; body: string }): number[] =>
-  pr.closes.length > 0
-    ? pr.closes
-    : [...`${pr.title}\n${pr.body}`.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi)].map(match =>
-        Number(match[1]),
-      )
+export const closedBy = (pr: { closes: number[]; title: string; body: string }): number[] => [
+  ...new Set([
+    ...pr.closes,
+    ...[...`${pr.title}\n${pr.body}`.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi)].map(match =>
+      Number(match[1]),
+    ),
+  ]),
+]
 
 const namesNumber = (text: string, n: number): boolean => new RegExp(`(^|[^\\w])#${n}(?!\\d)`).test(text)
 const branchNames = (branch: string, n: number): boolean => new RegExp(`(^|\\D)${n}(\\D|$)`).test(branch)
@@ -265,6 +269,145 @@ export const releaseTickets = (
     merged: merged.length,
     untracked: merged.filter(pr => closedBy(pr).length === 0).map(pr => pr.number),
   }
+}
+
+// What GitHub's native sub-issues and issue dependencies say about an Issue;
+// missing when the tracker has none, or they couldn't be read.
+export type NativeLink = { children: number[]; blockedBy: number[] }
+export type NativeLinks = ReadonlyMap<number, NativeLink>
+
+const numbersIn = (text: string): number[] => [...text.matchAll(/#(\d+)/g)].map(match => Number(match[1]))
+
+// The text under a `## <heading>` up to the next `## ` heading, or ''.
+const section = (body: string, heading: string): string =>
+  body.replace(/\r\n/g, '\n').match(new RegExp(`^##\\s+${heading}[^\\n]*\\n([\\s\\S]*?)(?=^##\\s|(?![\\s\\S]))`, 'im'))?.[1] ?? ''
+
+// A child names its parent with `Part of #n` or a `## Parent` section.
+export const bodyParents = (body: string): number[] => {
+  const partOf = [...body.matchAll(/^Part of #(\d+)/gm)].map(match => Number(match[1]))
+
+  return [...new Set([...partOf, ...numbersIn(section(body, 'Parent'))])]
+}
+
+// Blockers written in the body: a `Blocked by: #n, #m` line or a `## Blocked by` section.
+const bodyBlockers = (body: string): number[] => {
+  const line = [...body.matchAll(/^Blocked by:(.*)$/gim)].flatMap(match => numbersIn(match[1] ?? ''))
+
+  return [...line, ...numbersIn(section(body, 'Blocked by'))]
+}
+
+const unique = (numbers: readonly number[]): number[] => [...new Set(numbers)].sort((a, b) => a - b)
+
+// Waves over the blocking edges between `tickets`: wave 1 has no blocker
+// among them, each later wave only blockers in earlier ones. When only
+// cycles are left, the tickets on one share the next wave, and what they
+// block follows after.
+const wavesOf = (tickets: readonly number[], blockers: (n: number) => readonly number[]): Map<number, number> => {
+  const wave = new Map<number, number>()
+  let unplaced = [...tickets]
+  let current = 0
+
+  while (unplaced.length > 0) {
+    current += 1
+    const ready = unplaced.filter(n =>
+      blockers(n).every(blocker => !tickets.includes(blocker) || (wave.get(blocker) ?? current) < current),
+    )
+
+    // A ticket on a cycle reaches itself through unplaced blockers.
+    const onCycle = (start: number): boolean => {
+      const seen = new Set<number>()
+      const walk = (n: number): boolean =>
+        blockers(n).some(blocker => {
+          if (blocker === start) {
+            return true
+          }
+
+          if (!unplaced.includes(blocker) || seen.has(blocker)) {
+            return false
+          }
+
+          seen.add(blocker)
+
+          return walk(blocker)
+        })
+
+      return walk(start)
+    }
+    const cycles = ready.length > 0 ? [] : unplaced.filter(onCycle)
+    const placed = ready.length > 0 ? ready : cycles.length > 0 ? cycles : unplaced
+
+    placed.forEach(n => wave.set(n, current))
+    unplaced = unplaced.filter(n => !placed.includes(n))
+  }
+
+  return wave
+}
+
+// An Idea's tickets in implementation order: by wave, then by number. A
+// linked Issue with children is a spec and stands for them; so is one titled
+// `Spec:`, or the only link of an Idea that has a spec, while it has none.
+export const ideaTickets = (
+  idea: { status: IdeaStatus; linked: readonly number[] },
+  issues: readonly Issue[],
+  prs: readonly PR[],
+  branches: readonly Branch[],
+  native: NativeLinks,
+): { specs: number[]; rows: TicketRow[] } => {
+  const issueOf = (n: number) => issues.find(one => one.number === n)
+  const specs: number[] = []
+  const linkedTickets: number[] = []
+
+  for (const n of idea.linked) {
+    const children = unique([
+      ...(native.get(n)?.children ?? []),
+      ...issues.filter(one => bodyParents(one.body).includes(n)).map(one => one.number),
+    ])
+    const isSpec =
+      children.length > 0 || /^Spec:/.test(issueOf(n)?.title ?? '') || (idea.status === 'has-spec' && idea.linked.length === 1)
+
+    if (isSpec) {
+      specs.push(n)
+    }
+
+    linkedTickets.push(...(isSpec ? children : [n]))
+  }
+
+  const tickets = unique(linkedTickets)
+  const blockersOf = (n: number) => unique([...(native.get(n)?.blockedBy ?? []), ...bodyBlockers(issueOf(n)?.body ?? '')])
+  const waves = wavesOf(tickets, blockersOf)
+
+  const statusOf = (n: number, closing: readonly PR[]): TicketStatus => {
+    const issue = issueOf(n)
+
+    if (issue?.state === 'CLOSED') {
+      return issue.stateReason === 'NOT_PLANNED' ? 'dropped' : 'done'
+    }
+
+    if (closing.some(pr => pr.state === 'OPEN')) {
+      return 'in-review'
+    }
+
+    if (closing.length > 0 || branches.some(branch => branchNames(branch.name, n))) {
+      return 'in-progress'
+    }
+
+    return blockersOf(n).some(blocker => issueOf(blocker)?.state === 'OPEN') ? 'blocked' : 'ready'
+  }
+
+  const rows = tickets.map((n): TicketRow => {
+    const closing = prs.filter(pr => pr.state !== 'CLOSED' && pr.closes.includes(n)).sort((a, b) => b.number - a.number)
+
+    return {
+      issue: n,
+      title: issueOf(n)?.title ?? '',
+      wave: waves.get(n) ?? 1,
+      status: statusOf(n, closing),
+      blockedBy: blockersOf(n),
+      prs: closing.map(pr => pr.number),
+    }
+  })
+
+  return { specs, rows: rows.sort((a, b) => a.wave - b.wave || a.issue - b.issue) }
 }
 
 const attr = (tag: string, name: string): string | undefined =>

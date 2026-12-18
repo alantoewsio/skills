@@ -5,6 +5,8 @@ import { join } from 'node:path'
 
 import { findCreateCommand, findRecordCommands } from '../../hooks/backlog.ts'
 import {
+  bodyParents,
+  ideaTickets,
   ideaCommands,
   ideaOf,
   ideaTrack,
@@ -17,12 +19,14 @@ import {
   sortIdeas,
   closedBy,
 } from './derive.ts'
+import type { NativeLink, NativeLinks } from './derive.ts'
 import type { Deps, RunResult } from './deps.ts'
 import { parseRemote } from './registry.ts'
 import type { Entry } from './registry.ts'
 import type {
   Branch,
   Commit,
+  IdeaTickets,
   Issue,
   Label,
   LineComment,
@@ -112,6 +116,18 @@ const PR_FIELDS =
   'number,title,state,author,headRefName,baseRefName,createdAt,updatedAt,mergedAt,additions,deletions,changedFiles,reviewDecision,isDraft,labels,body,closingIssuesReferences'
 const ISSUE_FIELDS = 'number,title,state,stateReason,labels,createdAt,updatedAt,author,body,comments'
 const RUN_FIELDS = 'databaseId,name,status,conclusion,headBranch,createdAt,displayTitle'
+
+const listPrs = (deps: Deps, path: string) => ok(deps, path, ['gh', 'pr', 'list', '--state', 'all', '--limit', '200', '--json', PR_FIELDS])
+const listIssues = (deps: Deps, path: string) =>
+  ok(deps, path, ['gh', 'issue', 'list', '--state', 'all', '--limit', '1000', '--json', ISSUE_FIELDS])
+const listBranches = (deps: Deps, path: string) =>
+  ok(deps, path, [
+    'git',
+    'for-each-ref',
+    'refs/heads',
+    '--sort=-committerdate',
+    '--format=%(refname:short)%09%(upstream:short)%09%(upstream:track)%09%(committerdate:iso8601-strict)%09%(subject)',
+  ])
 
 export const readPrs = (out: string): PR[] =>
   json<RawPr[]>(out, []).map(raw => {
@@ -266,17 +282,11 @@ export const loadProject = async (deps: Deps, entry: Entry, options: { fetch: bo
     ok(deps, path, ['git', 'rev-parse', '--abbrev-ref', 'HEAD']),
     ok(deps, path, ['git', 'status', '--porcelain']),
     aheadBehind(deps, path, main),
-    ok(deps, path, [
-      'git',
-      'for-each-ref',
-      'refs/heads',
-      '--sort=-committerdate',
-      '--format=%(refname:short)%09%(upstream:short)%09%(upstream:track)%09%(committerdate:iso8601-strict)%09%(subject)',
-    ]),
+    listBranches(deps, path),
     maybe(deps, path, ['git', 'log', `origin/${main}`, '-12', '--format=%h%x09%an%x09%aI%x09%s'], ''),
     maybe(deps, path, ['gh', 'run', 'list', '--branch', main, '--limit', '10', '--json', RUN_FIELDS], '[]'),
-    ok(deps, path, ['gh', 'pr', 'list', '--state', 'all', '--limit', '200', '--json', PR_FIELDS]),
-    ok(deps, path, ['gh', 'issue', 'list', '--state', 'all', '--limit', '1000', '--json', ISSUE_FIELDS]),
+    listPrs(deps, path),
+    listIssues(deps, path),
     maybe(deps, path, ['gh', 'label', 'list', '--limit', '200', '--json', 'name,color,description'], '[]'),
     maybe(deps, path, ['git', 'describe', '--tags', '--abbrev=0', `origin/${main}`], ''),
     trackerProblem(deps, path),
@@ -339,6 +349,69 @@ export const loadProject = async (deps: Deps, entry: Entry, options: { fetch: bo
     tests: await readTests(deps, path, runs.find(run => run.status === 'completed')),
     trackerProblem: problem,
   }
+}
+
+type GqlNumbers = { nodes?: { number: number }[] } | null
+type GqlIssue = { subIssues?: { nodes?: { number: number; blockedBy?: GqlNumbers }[] } | null; blockedBy?: GqlNumbers } | null
+
+// GitHub's native sub-issues and issue dependencies of `numbers` (and the
+// dependencies of their sub-issues), in one GraphQL read. Empty when the
+// project has no GitHub repo or GitHub won't answer: body links still count.
+const readNativeLinks = async (deps: Deps, entry: Entry, numbers: readonly number[]): Promise<NativeLinks> => {
+  const links = new Map<number, NativeLink>()
+
+  if (entry.owner === '' || entry.repo === '' || numbers.length === 0) {
+    return links
+  }
+
+  const blocked = 'blockedBy(first: 100) { nodes { number } }'
+  const fields = numbers
+    .map(n => `i${n}: issue(number: ${n}) { ${blocked} subIssues(first: 100) { nodes { number ${blocked} } } }`)
+    .join(' ')
+  const query = `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ${fields} } }`
+  const out = await maybe(deps, entry.path, ['gh', 'api', 'graphql', '-f', `query=${query}`, '-f', `owner=${entry.owner}`, '-f', `name=${entry.repo}`], '')
+  const repository = json<{ data?: { repository?: Record<string, GqlIssue> | null } }>(out, {}).data?.repository ?? {}
+  const numbersOf = (list: GqlNumbers | undefined) => (list?.nodes ?? []).map(node => node.number)
+  const add = (n: number, children: number[], blockedBy: number[]) => {
+    const known = links.get(n) ?? { children: [], blockedBy: [] }
+
+    links.set(n, { children: [...known.children, ...children], blockedBy: [...known.blockedBy, ...blockedBy] })
+  }
+
+  for (const n of numbers) {
+    const node = repository[`i${n}`]
+    const children = node?.subIssues?.nodes ?? []
+
+    add(n, children.map(child => child.number), numbersOf(node?.blockedBy))
+    children.forEach(child => add(child.number, [], numbersOf(child.blockedBy)))
+  }
+
+  return links
+}
+
+export class NotFound extends Error {}
+
+// An Idea's tickets, read only when its page opens: the native links cost a
+// GraphQL call the project load doesn't make.
+export const loadIdeaTickets = async (deps: Deps, entry: Entry, id: number): Promise<IdeaTickets> => {
+  const path = entry.path
+  const [prOut, issueOut, branchOut] = await Promise.all([
+    listPrs(deps, path),
+    listIssues(deps, path),
+    listBranches(deps, path),
+  ])
+  const issues = readIssues(issueOut)
+  const idea = issues.map(ideaOf).find(one => one?.id === id)
+
+  if (idea === undefined || idea === null) {
+    throw new NotFound(`No Idea #${id}.`)
+  }
+
+  // Children that name a linked Issue in their body: their native blockers count too.
+  const bodyChildren = issues.filter(one => bodyParents(one.body).some(n => idea.linked.includes(n))).map(one => one.number)
+  const native = await readNativeLinks(deps, entry, [...new Set([...idea.linked, ...bodyChildren])])
+
+  return ideaTickets(idea, issues, readPrs(prOut), readBranches(branchOut), native)
 }
 
 type RawView = {

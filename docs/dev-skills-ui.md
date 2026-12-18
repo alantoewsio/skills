@@ -14,7 +14,7 @@ A project page has five sections:
 | **Branches** | Local branches with their last commit and how far each is ahead of or behind its upstream. |
 | **Pull requests** | Open, closed or all pull requests. Pick one to read its conversation and its changed files as a file tree and a diff (unified or split), then **Approve** or **Request changes**. |
 | **Issues** | Issues filtered by state and by kind (tickets or other), each with a track of where it stands (filed, branch, pull request, review, merged, closed). **File Issue** files a new one. |
-| **Ideas** | The **Idea Backlog** by Score. Pick an Idea to see its track through grooming, the pull requests that build it, vote it up or down, set its Score, edit it, and copy the next skill to run for it. The **+** button adds one. |
+| **Ideas** | The **Idea Backlog** by Score. Pick an Idea to see its track through grooming, its tickets in the order they get built (each with its status and the pull requests that close it, which open on their diff), the pull requests that build it, vote it up or down, set its Score, edit it, and copy the next skill to run for it. The **+** button adds one. |
 
 Reads come from `git` and `gh` in the project's folder, and from your tracker doc's own **Idea operations** commands. Writes go through a fixed set of actions: adding, editing and voting on Ideas (through the tracker doc's commands), filing an Issue and reviewing a pull request (through `gh`), and updating the default branch (through `git`). The UI never runs a skill and no skill knows the UI exists ([ADR 0006](../.agents/adr/0006-harness-specific-helpers-over-neutral-skills.md)); it writes to GitHub directly by design ([ADR 0008](../.agents/adr/0008-dev-skills-ui-may-write-github-directly.md)).
 

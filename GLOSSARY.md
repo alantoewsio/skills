@@ -10,7 +10,11 @@ _Avoid_: backlog manager, backlog backend, issue host
 
 **Issue**:
 A single tracked unit of work inside an **Issue tracker**: a bug, task, spec, or slice produced by `to-tickets`.
-_Avoid_: ticket (use only when quoting external systems that call them tickets, or for a **Decision ticket**, see below)
+_Avoid_: ticket for any other kind of Issue (use it only for a **Ticket** or a **Decision ticket**, see below, or when quoting external systems that call them tickets)
+
+**Ticket**:
+An **Issue** that `to-tickets` produced: one slice of a groomed piece of work, with blocking edges to the other Tickets of the same spec or **Idea**. An Idea's Tickets are the ones it links, plus the children of a spec it links.
+_Avoid_: task, slice (on its own)
 
 **Decision ticket**:
 A `wayfinder` unit: a child **Issue** of a `wayfinder:map` holding a *question* whose resolution is a decision, not a slice of a build to execute. The **decision** qualifier is what keeps it distinct from an implementation ticket; `wayfinder` introduces the term, then uses "ticket".

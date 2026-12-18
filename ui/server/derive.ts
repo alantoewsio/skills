@@ -226,7 +226,8 @@ export const ideaCommands = (id: number, status: IdeaStatus, linked: readonly nu
 }
 
 // The tickets a PR merged since the last release completed. The last
-// release is the newest tag on the default branch; none counts from the start.
+// release is the newest release in the project's releases repo, else the
+// newest tag on the default branch; none counts from the start.
 export const releaseTickets = (
   prs: readonly PR[],
   issues: readonly Issue[],

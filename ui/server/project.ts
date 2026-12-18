@@ -193,6 +193,33 @@ const readTests = async (deps: Deps, path: string, run: Run | undefined): Promis
   }
 }
 
+// A project that publishes its releases to a separate repo names it in
+// UI_CONFIG as {"releases": "<owner>/<repo>"}. Its last release is then that
+// repo's newest published release, pre-releases included; null when the
+// project names none or the repo can't be read, so the local tag counts.
+export const UI_CONFIG = '.dev-skills-ui.json'
+
+const publishedRelease = async (deps: Deps, path: string): Promise<{ tag: string; date: string } | null> => {
+  let repo: unknown
+
+  try {
+    repo = (JSON.parse(await deps.files.read(join(path, UI_CONFIG))) as { releases?: unknown }).releases
+  } catch {
+    return null
+  }
+
+  if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+    return null
+  }
+
+  const out = await maybe(deps, path, ['gh', 'release', 'list', '--repo', repo, '--limit', '50', '--json', 'tagName,publishedAt,isDraft'], '[]')
+  const newest = json<{ tagName: string; publishedAt: string | null; isDraft: boolean }[]>(out, [])
+    .filter(release => !release.isDraft && release.publishedAt !== null)
+    .sort((a, b) => new Date(b.publishedAt ?? 0).getTime() - new Date(a.publishedAt ?? 0).getTime())[0]
+
+  return newest === undefined ? null : { tag: newest.tagName, date: newest.publishedAt ?? '' }
+}
+
 const trackerProblem = async (deps: Deps, path: string): Promise<string | null> => {
   let doc: string
 
@@ -270,9 +297,8 @@ export const loadProject = async (deps: Deps, entry: Entry, options: { fetch: bo
   const branches = readBranches(branchOut)
   const tagName = tag.trim()
   const since =
-    tagName === ''
-      ? null
-      : { tag: tagName, date: (await maybe(deps, path, ['git', 'log', '-1', '--format=%cI', tagName], '')).trim() }
+    (await publishedRelease(deps, path)) ??
+    (tagName === '' ? null : { tag: tagName, date: (await maybe(deps, path, ['git', 'log', '-1', '--format=%cI', tagName], '')).trim() })
 
   const bareIdeas = rawIssues.map(ideaOf).filter(idea => idea !== null)
   const linkedFromIdeas = new Set(bareIdeas.flatMap(idea => idea.linked))

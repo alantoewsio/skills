@@ -55,6 +55,8 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 
 **What counts as done since the last release?** Closed Issues that a pull request merged after the newest release tag closed (by GitHub's closing references, or a `Closes`, `Fixes` or `Resolves #n` line in the pull request). A footnote counts the merged pull requests that closed no ticket.
 
+**My releases are published to a separate repo.** Name it in a `.dev-skills-ui.json` file at the project's root: `{"releases": "<owner>/<repo>"}`. The last release is then that repo's newest published release, pre-releases included, read with `gh release list`. Without the file, or when that repo can't be read, it is the newest tag on the default branch.
+
 **Someone else edited the Idea while I had the form open.** Saving refuses and keeps your text, so you can compare and save again.
 
 **Does it work offline?** It shows what `git` already has locally, but GitHub reads and every write need `gh` to reach GitHub.

@@ -20,7 +20,9 @@ For the other status moves:
 | Move | Use |
 | --- | --- |
 | To `rejected` | [reject-idea](https://aihero.dev/skills-reject-idea) |
-| To `planning` | [groom-idea](https://aihero.dev/skills-groom-idea) |
+| To `grooming` | [groom-idea](https://aihero.dev/skills-groom-idea) |
+| To `has-spec` | [to-spec-idea](https://aihero.dev/skills-to-spec-idea) |
+| To `has-tickets` | [to-tickets-idea](https://aihero.dev/skills-to-tickets-idea) |
 | To `development` or `done` | [implement-idea](https://aihero.dev/skills-implement-idea) or [implement-spec-idea](https://aihero.dev/skills-implement-spec-idea) |
 
 ## Prerequisites

@@ -17,7 +17,7 @@ Reachable only when you type them (Claude Code: `disable-model-invocation: true`
 - **[implement-spec](./implement-spec/SKILL.md)**: Implement a whole spec on one integration branch. Works the tickets as a task graph, running implementer subagents across the ready frontier for maximum concurrency, then closes out with `/code-review`.
 - **[wayfinder](./wayfinder/SKILL.md)**: Plan a huge chunk of work (more than one agent session can hold) as a shared map of decision tickets on the issue tracker, resolved one at a time until the way to the destination is clear.
 - **[retro](./retro/SKILL.md)**: Suggest improvements to the coding agent's environment (navigation, automated checks, coding standards, steering files, tooling) after a session, most severe first.
-- **[get-project-status](./get-project-status/SKILL.md)**: Report where the project stands: open branches, open issues per triage role, open Ideas per status, and the current release. Read-only.
+- **[get-project-status](./get-project-status/SKILL.md)**: Report where the project stands: open branches, open issues per triage role, open Ideas (`new`, being groomed with each one's exact status and next skill, in development), and the current release. Read-only.
 - **[map-architecture](./map-architecture/SKILL.md)**: Map a repo's architecture into a committed Architecture Model and render every relevant Architecture Diagram from it.
 - **[grill-with-docs-visual](./grill-with-docs-visual/SKILL.md)**: `grill-with-docs`, plus a live Layer Stack overlay of the change, re-rendered after every round.
 - **[to-spec-visual](./to-spec-visual/SKILL.md)**: `to-spec`, plus a Layer Stack overlay of what the spec adds, modifies, and removes, shown before it is published.
@@ -34,6 +34,7 @@ Reachable only when you type them (Claude Code: `disable-model-invocation: true`
 Model- or user-reachable (rich trigger phrasing so the model can reach for them).
 
 - **[prototype](./prototype/SKILL.md)**: Build a throwaway prototype to answer a design question: a single shareable HTML file for state/logic, or several toggleable UI variations.
+- **[ux-design](./ux-design/SKILL.md)**: Design the interaction of a UI component or screen as an Interaction spec, reusing the app's existing UI components and building only the missing ones, with ui-sdk where the framework supports it.
 
 - **[diagnosing-bugs](./diagnosing-bugs/SKILL.md)**: Disciplined diagnosis loop for hard bugs and performance regressions: build a feedback loop that goes red on this bug → minimise → hypothesise → instrument → fix → regression-test.
 - **[research](./research/SKILL.md)**: Investigate a question against high-trust primary sources and capture the findings as a cited Markdown file in the repo, run as a background agent.

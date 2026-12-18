@@ -1,15 +1,25 @@
 // The dev-skills pane's state contract: each value the hooks module keeps in
 // `$.state`, under the plugin's name.
 
-// The Idea statuses the pane lists.
-export type ListedStatus = 'new' | 'planning'
+// The grooming statuses, `planning` the legacy one the other three replace.
+// The contract must be self-contained, so backlog.ts's GROOMING_STATUSES, the
+// one runtime list, is checked against this union rather than derived from it.
+export type GroomingStatus = 'planning' | 'grooming' | 'has-spec' | 'has-tickets'
+
+// The Idea statuses the pane lists: `new`, and every grooming status.
+export type ListedStatus = 'new' | GroomingStatus
+
+// Every Idea status.
+export type IdeaStatus = ListedStatus | 'development' | 'done' | 'rejected'
 
 export type IdeaRow = {
   id: number
   name: string
-  status: ListedStatus
+  status: IdeaStatus
   score: number
   added: string
+  // Whether the `Linked:` line names a spec (one link) rather than tickets.
+  hasSpec: boolean
 }
 
 export type SkillRow = {
@@ -26,12 +36,22 @@ export type IdeasView =
   | { kind: 'ready'; items: IdeaRow[] }
   | { kind: 'manual'; reason: string }
 
+// The open edit form: the Idea, the person's text, and the title and body
+// as read when it opened, to refuse a save over a change made since.
+export type EditForm = {
+  id: number
+  draft: { name: string; description: string; score: string }
+  base: { title: string; body: string }
+  notice: string | null
+}
+
 declare module 'claude-code' {
   interface PluginState {
     'dev-skills': {
       tab: PaneTab
       ideas: Shaped<IdeasView>
       selected: number[]
+      editing: Shaped<EditForm | null>
       skills: Shaped<SkillRow[]>
       glossary: string
       isOpen: boolean

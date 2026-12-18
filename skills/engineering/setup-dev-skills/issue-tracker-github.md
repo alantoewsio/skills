@@ -53,7 +53,7 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 
 Used by the Idea skills (`/add-idea`, `/view-ideas`, `/groom-idea` and the rest, plus `set-idea-status`). An **Idea** is an issue labelled `idea`; its id is the issue number.
 
-- **Labels**: an Idea carries `idea` plus exactly one status label: `idea:new`, `idea:planning`, `idea:development`, `idea:done`, `idea:rejected`. Before the first Idea write of a session, list the repo's labels (`gh label list --search idea`) and create any of the six that are missing with `gh label create <name>`.
+- **Labels**: an Idea carries `idea` plus exactly one status label: `idea:new`, `idea:planning`, `idea:grooming`, `idea:has-spec`, `idea:has-tickets`, `idea:development`, `idea:done`, `idea:rejected`. Before the first Idea write of a session, list the repo's labels (`gh label list --search idea`) and create any of the nine that are missing with `gh label create <name>`.
 - **Record**: the title is the Idea's name. The body opens with two lines, then a blank line, then the description:
 
   ```
@@ -67,6 +67,6 @@ Used by the Idea skills (`/add-idea`, `/view-ideas`, `/groom-idea` and the rest,
 - **Create**: `gh issue create --title "<name>" --body "<body>" --label idea --label idea:new`.
 - **Read**: `gh issue view <n> --json number,title,body,labels,state,createdAt`.
 - **List by status**: `gh issue list --label idea --label idea:<status> --state all --limit 1000 --json number,title,body,createdAt`.
-- **Edit name, description, score or links**: rewrite the title or the body lines in place with `gh issue edit <n> --title "..."` / `--body "..."`.
+- **Edit name, description, score or links**: write the title and the whole body back in one command, every body line you are not changing kept as it was: `gh issue edit <n> --title "<name>" --body "<body>"`.
 - **Set status**: `gh issue edit <n> --remove-label idea:<old> --add-label idea:<new>`. Then match the issue's state to the status: `done` → `gh issue close <n> --reason completed`; `rejected` → `gh issue close <n> --reason "not planned"`; any other status on a closed issue → `gh issue reopen <n>`.
 - **Merge away**: `gh issue comment <n> --body "Merged into #<survivor>."`, then `gh issue edit <n> --remove-label idea:new`, then `gh issue close <n> --reason "not planned"`. A closed Idea with no status label was merged away; its last comment names the survivor.

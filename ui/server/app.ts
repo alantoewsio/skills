@@ -1,0 +1,208 @@
+// The dev-skills UI's HTTP API and pages. Every request but /_/health needs
+// the access token: once in the URL the command opens (traded for an
+// HTTP-only cookie), or as a Bearer header from the command itself.
+
+import type { IncomingMessage, ServerResponse } from 'node:http'
+
+import { runAction } from './actions.ts'
+import type { Deps } from './deps.ts'
+import { identify, loadPrDetail, loadProject, summarize } from './project.ts'
+import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
+
+export const COOKIE = 'dev_skills_ui'
+export const APP_NAME = 'dev-skills-ui'
+
+type Reply = { status: number; headers?: Record<string, string>; body?: string | Buffer; type?: string }
+
+const reply = (status: number, value: unknown): Reply => ({
+  status,
+  body: JSON.stringify(value),
+  type: 'application/json; charset=utf-8',
+})
+
+const cookieOf = (header: string | undefined): string | null => {
+  for (const part of (header ?? '').split(';')) {
+    const [name, ...value] = part.trim().split('=')
+
+    if (name === COOKIE) {
+      return decodeURIComponent(value.join('='))
+    }
+  }
+
+  return null
+}
+
+const readBody = async (request: IncomingMessage): Promise<unknown> => {
+  const chunks: Buffer[] = []
+
+  for await (const chunk of request) {
+    chunks.push(chunk as Buffer)
+  }
+
+  const text = Buffer.concat(chunks).toString('utf8')
+
+  return text === '' ? {} : JSON.parse(text)
+}
+
+// Writes come only from the UI's own pages (or the command): JSON, and no
+// cross-site Origin.
+const isSameOrigin = (request: IncomingMessage): boolean => {
+  const origin = request.headers.origin
+
+  return origin === undefined || origin === `http://${request.headers.host ?? ''}`
+}
+
+export const createApp = (deps: Deps) => {
+  let lastRequest = deps.now().getTime()
+
+  const route = async (request: IncomingMessage): Promise<Reply> => {
+    const url = new URL(request.url ?? '/', 'http://localhost')
+    const method = request.method ?? 'GET'
+    const path = url.pathname
+
+    if (path === '/_/health') {
+      return reply(200, { app: APP_NAME, version: deps.version, host: deps.host, port: deps.port })
+    }
+
+    // The token from the opened URL: set the cookie once, then drop it from
+    // the address.
+    const offered = url.searchParams.get('token')
+
+    if (method === 'GET' && offered !== null) {
+      if (offered !== deps.token) {
+        return reply(401, { error: 'That link has an old or wrong token. Run /dev-skills-ui again.' })
+      }
+
+      url.searchParams.delete('token')
+
+      return {
+        status: 302,
+        headers: {
+          location: `${path}${url.search}`,
+          'set-cookie': `${COOKIE}=${encodeURIComponent(deps.token)}; HttpOnly; SameSite=Strict; Path=/`,
+        },
+      }
+    }
+
+    const bearer = request.headers.authorization?.replace(/^Bearer\s+/i, '')
+
+    if (cookieOf(request.headers.cookie) !== deps.token && bearer !== deps.token) {
+      return reply(401, { error: 'Not signed in. Run /dev-skills-ui in a Claude Code session to open the UI.' })
+    }
+
+    if (method === 'POST' && !isSameOrigin(request)) {
+      return reply(403, { error: 'Cross-site request refused.' })
+    }
+
+    if (path.startsWith('/_/api/')) {
+      return api(request, method, path.slice('/_/api/'.length).split('/').map(decodeURIComponent), url)
+    }
+
+    if (path.startsWith('/_/assets/')) {
+      const asset = await deps.asset(path.slice('/_/'.length))
+
+      return asset === null ? reply(404, { error: 'No such file.' }) : { status: 200, body: asset.body, type: asset.type }
+    }
+
+    // Any other path is a page of the app: /, /<slug>/, /<slug>/<section>/<id>.
+    const page = method === 'GET' ? await deps.asset('index.html') : null
+
+    return page === null ? reply(404, { error: 'Not found.' }) : { status: 200, body: page.body, type: page.type }
+  }
+
+  const entryFor = async (slug: string) => (await readRegistry(deps.files, deps.dataDir)).projects.find(one => one.slug === slug)
+
+  const api = async (request: IncomingMessage, method: string, parts: string[], url: URL): Promise<Reply> => {
+    const [head, slug, sub, id, more] = parts
+    const now = deps.now().toISOString()
+
+    if (method === 'POST' && head === 'register') {
+      const input = (await readBody(request)) as { path?: unknown }
+
+      if (typeof input.path !== 'string' || !(await deps.files.exists(input.path))) {
+        return reply(400, { error: 'No such folder.' })
+      }
+
+      const found = await identify(deps, input.path)
+      const next = register(await readRegistry(deps.files, deps.dataDir), found, now)
+
+      await writeRegistry(deps.files, deps.dataDir, next.registry)
+
+      return reply(200, { slug: next.slug })
+    }
+
+    if (method === 'POST' && head === 'forget') {
+      const input = (await readBody(request)) as { path?: unknown }
+      const next = forget(await readRegistry(deps.files, deps.dataDir), String(input.path ?? ''))
+
+      await writeRegistry(deps.files, deps.dataDir, next.registry)
+
+      return reply(200, { forgotten: next.forgotten?.slug ?? null })
+    }
+
+    if (method === 'POST' && head === 'stop') {
+      setTimeout(deps.stop, 10)
+
+      return reply(200, { stopping: true })
+    }
+
+    if (head !== 'projects') {
+      return reply(404, { error: 'Not found.' })
+    }
+
+    if (method === 'GET' && slug === undefined) {
+      const { projects } = await readRegistry(deps.files, deps.dataDir)
+      const summaries = await Promise.all(projects.map(entry => summarize(deps, entry)))
+
+      return reply(200, summaries.sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt)))
+    }
+
+    const entry = slug === undefined ? undefined : await entryFor(slug)
+
+    if (entry === undefined) {
+      return reply(404, { error: `No project at /${slug ?? ''}/.` })
+    }
+
+    if (method === 'GET' && sub === undefined) {
+      await writeRegistry(deps.files, deps.dataDir, touch(await readRegistry(deps.files, deps.dataDir), entry.slug, now))
+
+      return reply(200, await loadProject(deps, entry, { fetch: url.searchParams.get('fetch') === '1' }))
+    }
+
+    if (method === 'GET' && sub === 'prs' && id !== undefined && /^\d+$/.test(id) && more === undefined) {
+      return reply(200, await loadPrDetail(deps, entry, Number(id)))
+    }
+
+    if (method === 'POST' && sub === 'actions' && id !== undefined) {
+      const result = await runAction({ deps, entry }, id, await readBody(request))
+
+      return result === null ? reply(404, { error: `No action ${id}.` }) : reply(200, result)
+    }
+
+    return reply(404, { error: 'Not found.' })
+  }
+
+  const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+    lastRequest = deps.now().getTime()
+    let result: Reply
+
+    try {
+      result = await route(request)
+    } catch (error) {
+      result = reply(500, { error: error instanceof Error ? error.message : String(error) })
+    }
+
+    response.writeHead(result.status, {
+      ...(result.type === undefined ? {} : { 'content-type': result.type }),
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      // Issue and PR text is written by anyone on GitHub: no script but our own runs.
+      'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      ...result.headers,
+    })
+    response.end(result.body)
+  }
+
+  return { handle, idleMs: () => deps.now().getTime() - lastRequest }
+}

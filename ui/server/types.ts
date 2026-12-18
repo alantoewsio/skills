@@ -1,0 +1,180 @@
+// The shapes the dev-skills UI server returns, shared with the browser client.
+// Type-only: nothing here runs.
+
+export type Branch = {
+  name: string
+  upstream: string | null
+  gone: boolean
+  ahead: number
+  behind: number
+  date: string
+  subject: string
+}
+
+export type Commit = { sha: string; author: string; date: string; subject: string }
+
+export type Run = {
+  id: number
+  name: string
+  status: string
+  conclusion: string
+  headBranch: string
+  createdAt: string
+  displayTitle: string
+}
+
+export type Comment = { author: string; createdAt: string; body: string }
+export type Review = { author: string; state: string; submittedAt: string; body: string }
+export type LineComment = { path: string; line: number; author: string; body: string; createdAt: string }
+
+export type PrState = 'OPEN' | 'CLOSED' | 'MERGED'
+
+export type PR = {
+  number: number
+  title: string
+  state: PrState
+  author: string
+  headRefName: string
+  baseRefName: string
+  createdAt: string
+  updatedAt: string
+  mergedAt: string | null
+  additions: number
+  deletions: number
+  changedFiles: number
+  reviewDecision: string
+  isDraft: boolean
+  labels: string[]
+  body: string
+  // The Issues it closes: GitHub's closing references, else "Closes #n" in its text.
+  closes: number[]
+}
+
+// What only the PR's own page needs, read when it is opened.
+export type PrDetail = {
+  number: number
+  comments: Comment[]
+  reviews: Review[]
+  files: { path: string; additions: number; deletions: number }[]
+  lineComments: LineComment[]
+  diff: string
+}
+
+export type Issue = {
+  number: number
+  title: string
+  state: 'OPEN' | 'CLOSED'
+  stateReason: string
+  labels: string[]
+  createdAt: string
+  updatedAt: string
+  author: string
+  body: string
+  comments: number
+}
+
+export type Label = { name: string; color: string; description: string }
+
+export type StepState = 'done' | 'current' | 'todo' | 'skipped'
+export type Track = {
+  steps: { label: string; state: StepState }[]
+  exit: { text: string; tone: 'bad' | 'muted' } | null
+}
+
+export type IdeaStatus =
+  | 'new'
+  | 'planning'
+  | 'grooming'
+  | 'has-spec'
+  | 'has-tickets'
+  | 'development'
+  | 'done'
+  | 'rejected'
+  // A closed Idea with no status label was merged into another.
+  | 'merged'
+
+export type IdeaPr = { number: number; via: number[] }
+
+export type Idea = {
+  id: number
+  name: string
+  status: IdeaStatus
+  score: number
+  linked: number[]
+  description: string
+  added: string
+  // The issue's title and body as read, sent back with an edit to refuse a
+  // save over a change made since the form opened.
+  base: { title: string; body: string }
+  track: Track
+  prs: IdeaPr[]
+  // The skill commands that move it on, to copy into a session.
+  commands: string[]
+}
+
+export type IssueKind = 'idea' | 'ticket' | 'other'
+
+export type IssueView = Issue & {
+  kind: IssueKind
+  // The PR working on it: merged beats open beats closed.
+  pr: number | null
+  // An Issue that is an Idea shows the Idea's track instead.
+  track: Track
+}
+
+export type ReleaseRow = { issue: number; kind: string; pr: number; mergedAt: string; idea: number | null }
+
+export type ReleaseTickets = {
+  since: { tag: string; date: string } | null
+  rows: ReleaseRow[]
+  merged: number
+  untracked: number[]
+}
+
+export type TestSummary = {
+  total: number
+  passed: number
+  failed: number
+  skipped: number
+  run: string
+  at: string
+  failures: { name: string; file: string }[]
+}
+
+export type Local = {
+  path: string
+  currentBranch: string
+  dirtyFiles: number
+  defaultBranch: { name: string; ahead: number; behind: number }
+}
+
+// One registered project as the homepage and the tabs list it.
+export type ProjectSummary = {
+  slug: string
+  name: string
+  path: string
+  url: string
+  missing: boolean
+  lastUsedAt: string
+  // How far the local default branch is behind GitHub, as of the last fetch.
+  behind: { branch: string; count: number } | null
+}
+
+export type Project = ProjectSummary & {
+  local: Local
+  branches: Branch[]
+  commits: Commit[]
+  runs: Run[]
+  prs: PR[]
+  issues: IssueView[]
+  ideas: Idea[]
+  labels: Label[]
+  release: ReleaseTickets
+  tests: TestSummary | null
+  // Why the tracker can't take Idea writes here, or null when it can.
+  trackerProblem: string | null
+}
+
+export type ActionResult =
+  | { ok: true; message: string }
+  | { ok: false; error: string; stale?: { title: string; body: string; name: string; score: number } }

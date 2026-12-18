@@ -1,6 +1,6 @@
 ## What it does
 
-`to-spec-idea` runs [to-spec](https://aihero.dev/skills-to-spec) exactly as written, for a groomed Idea, and then links the published [spec](https://www.aihero.dev/ai-coding-dictionary/spec) to that Idea. Like `to-spec`, it does not interview you again: it synthesises the grooming conversation into a spec.
+`to-spec-idea` runs [to-spec](https://aihero.dev/skills-to-spec) exactly as written, for a groomed Idea, and then links the published [spec](https://www.aihero.dev/ai-coding-dictionary/spec) to that Idea and moves it to `has-spec`, in one write. Publishing the spec counts as approving it. Like `to-spec`, it does not interview you again: it synthesises the grooming conversation into a spec.
 
 The spec itself comes out the same as plain `to-spec` would write it. What changes is that the Idea now points at its spec, so [implement-spec-idea](https://aihero.dev/skills-implement-spec-idea) can find the work from the Idea's id, and [view-ideas](https://aihero.dev/skills-view-ideas) shows where the Idea went.
 
@@ -15,11 +15,11 @@ An issue tracker configured by [setup-dev-skills](https://aihero.dev/skills-setu
 ## Common questions
 
 **What happens if I run plain `/to-spec` on a groomed Idea?**
-You get the same spec, but it is not linked to the Idea, and the Idea chain loses track of it. The roots are deliberately left unaware of Ideas, so only the `-idea` variant records the link.
+You get the same spec, but it is not linked to the Idea, the Idea stays in `grooming`, and the Idea chain loses track of it. The roots are deliberately left unaware of Ideas, so only the `-idea` variant records the link.
 
 ## It's working if
 
-- The Idea's full record in [view-ideas](https://aihero.dev/skills-view-ideas) lists the new spec as linked.
+- The Idea's full record in [view-ideas](https://aihero.dev/skills-view-ideas) lists the new spec as linked, and the Idea is in `has-spec`.
 - It ends with the next commands, the Idea's id already filled in.
 
 ## Where it fits

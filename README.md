@@ -222,7 +222,7 @@ Daily code work.
 - **[implement-spec](./skills/engineering/implement-spec/SKILL.md)**: Implement a whole spec on one integration branch. Works the tickets as a task graph, running implementer subagents across the ready frontier for maximum concurrency, then closes out with `/code-review`.
 - **[wayfinder](./skills/engineering/wayfinder/SKILL.md)**: Plan a huge chunk of work, more than one agent session can hold, as a shared map of decision tickets on the issue tracker, and resolve them one at a time until the way to the destination is clear.
 - **[retro](./skills/engineering/retro/SKILL.md)**: Suggest improvements to the coding agent's environment (navigation, automated checks, coding standards, steering files, tooling) after a session, most severe first.
-- **[get-project-status](./skills/engineering/get-project-status/SKILL.md)**: Report where the project stands: open branches (merged ones marked safe to delete), open issues per triage role, open Ideas per status, and the current release with what is waiting to ship. Read-only.
+- **[get-project-status](./skills/engineering/get-project-status/SKILL.md)**: Report where the project stands: open branches (merged ones marked safe to delete), open issues per triage role, open Ideas (`new`, being groomed with each one's exact status and next skill, in development), and the current release with what is waiting to ship. Read-only.
 - **[map-architecture](./skills/engineering/map-architecture/SKILL.md)**: Map a repo's architecture into a committed Architecture Model and render every relevant Architecture Diagram from it (Layer Stack, Context, Component, Service Topology, Sequence).
 - **[grill-with-docs-visual](./skills/engineering/grill-with-docs-visual/SKILL.md)**: `grill-with-docs`, plus a live Layer Stack overlay of the change, re-rendered after every round.
 - **[to-spec-visual](./skills/engineering/to-spec-visual/SKILL.md)**: `to-spec`, plus a Layer Stack overlay of what the spec adds, modifies, and removes, shown before it is published.
@@ -237,6 +237,7 @@ Daily code work.
 **Model-invoked**
 
 - **[prototype](./skills/engineering/prototype/SKILL.md)**: Build a throwaway prototype to answer a design question, either a single shareable HTML file for state/logic questions, or several radically different UI variations toggleable from one route.
+- **[ux-design](./skills/engineering/ux-design/SKILL.md)**: Design the interaction of a UI component or screen (states, keyboard and focus model) as an Interaction spec, reusing the UI components the app already has and building only the missing ones, with ui-sdk where the framework supports it.
 - **[diagnosing-bugs](./skills/engineering/diagnosing-bugs/SKILL.md)**: Disciplined diagnosis loop for hard bugs and performance regressions: build a feedback loop that goes red on this bug → minimise → hypothesise → instrument → fix → regression-test.
 - **[research](./skills/engineering/research/SKILL.md)**: Investigate a question against high-trust primary sources and capture the findings as a cited Markdown file in the repo, run as a background agent.
 - **[tdd](./skills/engineering/tdd/SKILL.md)**: Test-driven development with a red-green-refactor loop. Builds features or fixes bugs one vertical slice at a time.

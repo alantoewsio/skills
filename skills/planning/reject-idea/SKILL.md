@@ -8,6 +8,6 @@ disable-model-invocation: true
 
 Set each **Idea** named by id to `rejected`. Name, description, Score and links stay exactly as they are; `/edit-idea` can set it back to `new` later.
 
-For each id, call the Skill tool with "set-idea-status" to move it to `rejected`. It accepts an Idea in `new` or `planning`, and reports the status of any other.
+For each id, call the Skill tool with "set-idea-status" to move it to `rejected`. It accepts an Idea in `new`, `planning`, `grooming`, `has-spec` or `has-tickets`, and reports the status of any other.
 
 Report one line per Idea.

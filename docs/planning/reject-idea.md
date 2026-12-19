@@ -2,7 +2,7 @@
 
 `reject-idea` sets one or more Ideas to `rejected`, and reports one line per Idea. Rejecting changes the status and nothing else: the name, description, Score and links stay exactly as they were, so a rejected Idea can come back whole.
 
-It accepts Ideas in `new` or `planning`. An Idea already in development, done or rejected is reported as it stands and left alone.
+It accepts Ideas in `new` or any grooming status (`grooming`, `has-spec`, `has-tickets`, or the legacy `planning`), so you can drop an Idea at any point before development. An Idea already in development, done or rejected is reported as it stands and left alone.
 
 ## When to reach for it
 

@@ -17,7 +17,7 @@ Use the **Idea operations** section of the issue tracker doc for every read and 
 | Set the Score | The given whole number, 0 or more |
 | Back to `new` from `rejected` | Call the Skill tool with "set-idea-status" |
 
-Every other status move belongs to another skill: rejecting to `/reject-idea`, planning to `/groom-idea`, development and done to `/implement-idea` and `/implement-spec-idea`. Point the user there.
+Every other status move belongs to another skill: rejecting to `/reject-idea`, `grooming` to `/groom-idea`, `has-spec` to `/to-spec-idea`, `has-tickets` to `/to-tickets-idea`, development and done to `/implement-idea` and `/implement-spec-idea`. Point the user there.
 
 1. Read the Idea, and show the fields the change touches as they stand.
 2. Write the change.

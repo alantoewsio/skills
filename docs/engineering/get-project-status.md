@@ -18,7 +18,7 @@ An issue tracker configured by [setup-dev-skills](https://aihero.dev/skills-setu
 | --- | --- |
 | Branches | Each remote branch other than the default, with its open PR and last-commit date; merged ones marked **safe to delete**; local branches never pushed |
 | Issues | Open issues that aren't Ideas, counted per triage role, plus unlabelled |
-| Ideas | Open Ideas per status, and the top-scored `new` one |
+| Ideas | Open Ideas counted as `new`, being groomed and `development`; the top-scored `new` one; and each Idea being groomed with its exact status and next skill |
 | Release | The latest release or tag, the manifest version if it differs, commits since, and pending changesets |
 
 ## Common questions
@@ -27,9 +27,14 @@ An issue tracker configured by [setup-dev-skills](https://aihero.dev/skills-setu
 
 The report never fetches, because fetching writes refs and the report only reads. Remote branches are shown as of the last fetch; run `git fetch` first when you want them current.
 
+**Why are `planning`, `grooming`, `has-spec` and `has-tickets` counted together?**
+
+They are all stages of grooming, so the count stays short as `being groomed`. Each of those Ideas still gets its own line with its exact status and the skill that moves it on: [to-spec-idea](https://aihero.dev/skills-to-spec-idea) or [to-tickets-idea](https://aihero.dev/skills-to-tickets-idea) from `grooming` (or the legacy `planning`), `to-tickets-idea` from `has-spec`, and [implement-spec-idea](https://aihero.dev/skills-implement-spec-idea) or [implement-idea](https://aihero.dev/skills-implement-idea) from `has-tickets`, depending on whether the Idea links a spec.
+
 ## It's working if
 
 - A section you can act on ends with a pointer line (naming `/triage` or `/groom-next-idea` where they apply), and a quiet section ends without one.
+- An Idea in `has-spec` is shown with `/to-tickets-idea <id>` beside it, and one in `has-tickets` with an implement command.
 - When the code host or the tracker can't be reached, only the parts that need it say unavailable; the git-only parts still print.
 
 ## Where it fits

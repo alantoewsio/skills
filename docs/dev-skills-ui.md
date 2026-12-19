@@ -1,0 +1,69 @@
+# The dev-skills UI
+
+## What it does
+
+The dev-skills UI is a browser page for the projects you work on with dev-skills. It comes with the `dev-skills` Claude Code plugin, and you start it from a Claude Code session with `/dev-skills-ui`. The command starts one small server for the whole machine (port 4747 unless you pick another), adds the session's project to it, and opens that project's page in your browser.
+
+Every project you have run `/dev-skills-ui` from is listed on the homepage (`/`), most recently used first, with its folder and whether its default branch is behind GitHub. Each project lives at its own address: `/<repo>/` first, then `/<owner>-<repo>/` when two projects share a repo name, then a `-2` suffix. Open projects sit in tabs across the top.
+
+A project page has five sections:
+
+| Section | What it shows |
+| --- | --- |
+| **Status** | Whether the default branch is in sync with GitHub (with an **Update** button when it can fast-forward), the latest CI run, the tickets done since the last release, a summary of the latest test report, and recent commits. |
+| **Branches** | Local branches with their last commit and how far each is ahead of or behind its upstream. |
+| **Pull requests** | Open, closed or all pull requests. Pick one to read its conversation and its changed files as a file tree and a diff (unified or split), then **Approve** or **Request changes**. |
+| **Issues** | Issues filtered by state and by kind (tickets or other), each with a track of where it stands (filed, branch, pull request, review, merged, closed). **File Issue** files a new one. |
+| **Ideas** | The **Idea Backlog** by Score. Pick an Idea to see its track through grooming, its tickets in the order they get built (each with its status and the pull requests that close it, which open on their diff), the pull requests that build it, vote it up or down, set its Score, edit it, and copy the next skill to run for it. The **+** button adds one. |
+
+Reads come from `git` and `gh` in the project's folder, and from your tracker doc's own **Idea operations** commands. Writes go through a fixed set of actions: adding, editing and voting on Ideas (through the tracker doc's commands), filing an Issue and reviewing a pull request (through `gh`), and updating the default branch (through `git`). The UI never runs a skill and no skill knows the UI exists ([ADR 0006](../.agents/adr/0006-harness-specific-helpers-over-neutral-skills.md)); it writes to GitHub directly by design ([ADR 0008](../.agents/adr/0008-dev-skills-ui-may-write-github-directly.md)).
+
+## When to reach for it
+
+- You want to look over a project's state without spending a chat turn on it: what is open, what CI said, what shipped since the last release.
+- You review pull requests and want a diff with a file tree, outside the terminal.
+- You keep several projects on one machine and want them in one place.
+- You want to vote on or tidy Ideas while a long session is busy.
+
+For grooming, building or shipping, run the skills in Claude Code as usual: the Ideas section copies the right command for you.
+
+## Common questions
+
+**What can I pass to `/dev-skills-ui`?**
+
+| You type | What happens |
+| --- | --- |
+| `/dev-skills-ui` | Starts the server on localhost if it is not running, adds this project, and opens its page. |
+| `/dev-skills-ui listen` | Listens on every network address, so other machines can reach it. |
+| `/dev-skills-ui listen <ip>` | Listens on that one address. Anything that is not an IP address falls back to localhost, with a note. |
+| `/dev-skills-ui port <n>` | Uses port `n`, and remembers it. Combine it with `listen`. |
+| `/dev-skills-ui stop` | Stops the server. |
+| `/dev-skills-ui stop rotate` | Stops the server and makes a new access token, so every open page has to be reopened from Claude Code. |
+| `/dev-skills-ui forget` | Takes this project off the homepage. |
+
+**Who can open it?** Only a browser holding the access token. The page `/dev-skills-ui` opens carries the token in its address once; the server trades it for a cookie and drops it from the address. Every write must also come from the page itself.
+
+**Is it safe to `listen` on the network?** It has no TLS, so the token and everything you read cross the network in the clear: the command warns you each time. Starting or restarting it beyond localhost always makes a new token, and so does coming back to localhost afterwards.
+
+**Why did it restart?** The server restarts when you ask for a different address or port, or when the plugin has been updated since it started. Otherwise `/dev-skills-ui` reuses the running server and only opens the page.
+
+**When does it stop on its own?** After 30 minutes with no requests.
+
+**The port is taken.** The command says so and changes nothing. Pick another with `/dev-skills-ui port <n>`.
+
+**Where does the test summary come from?** From the latest CI run on the default branch: the server downloads its artifact named `test-report` with `gh run download` and reads the JUnit-style XML inside. A project whose CI publishes no such artifact shows a note in place of the summary.
+
+**What counts as done since the last release?** Closed Issues that a pull request merged after the newest release tag closed (by GitHub's closing references, or a `Closes`, `Fixes` or `Resolves #n` line in the pull request). A footnote counts the merged pull requests that closed no ticket.
+
+**My releases are published to a separate repo.** Name it in a `.dev-skills-ui.json` file at the project's root: `{"releases": "<owner>/<repo>"}`. The last release is then that repo's newest published release, pre-releases included, read with `gh release list`. Without the file, or when that repo can't be read, it is the newest tag on the default branch.
+
+**Someone else edited the Idea while I had the form open.** Saving refuses and keeps your text, so you can compare and save again.
+
+**Does it work offline?** It shows what `git` already has locally, but GitHub reads and every write need `gh` to reach GitHub.
+
+## It's working if
+
+- `/dev-skills-ui` opens the project's page in your browser, and the reply names the address.
+- The homepage lists every project you have started it from.
+- Voting on an Idea in the UI changes its Score on the tracker, and the change shows in the dev-skills pane after the next turn.
+- Opening the address from another browser, without the token, is refused.

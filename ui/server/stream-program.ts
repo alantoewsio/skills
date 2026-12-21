@@ -1,18 +1,16 @@
 // Runs a program that prints lines as it works, takes its input on stdin,
-// and can be ended together with everything it started. With `isTalking`,
-// stdin stays open after `input`, for a program that is spoken to line by
-// line while it runs.
+// and can be ended together with everything it started. With
+// `keepStdinOpen`, stdin stays open after `input`, for a program that is
+// spoken to line by line while it runs.
 
-import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { fileURLToPath } from 'node:url'
 
-import { endTree } from './end-tree.ts'
+import { spawnGuarded, stopProgram } from './guarded.ts'
 import { findProgram } from './programs.ts'
 import type { Env } from './programs.ts'
 
-export type StreamOptions = { cwd: string; env: Env; input: string; onLine: (line: string) => void; isTalking?: boolean }
+export type StreamOptions = { cwd: string; env: Env; input: string; onLine: (line: string) => void; keepStdinOpen?: boolean }
 export type StreamEnd = { code: number; stderr: string; isNotFound?: boolean }
 
 export type Streamed = {
@@ -20,7 +18,7 @@ export type Streamed = {
   done: Promise<StreamEnd>
   // Ends the program and everything it started, and waits until it is gone.
   stop: () => Promise<void>
-  // More input, for a program started with `isTalking`. Dropped once it has ended.
+  // More input, for a program started with `keepStdinOpen`. Dropped once it has ended.
   write: (text: string) => void
 }
 
@@ -28,21 +26,7 @@ export type Streamer = (argv: readonly string[], options: StreamOptions) => Stre
 
 const STDERR_KEPT = 8_000
 
-// A guard stands between the server and the program (guard.ts), so that a
-// server that is killed outright takes the program with it. Node says on
-// stderr that running TypeScript is experimental, where the program's own
-// errors are read.
-const GUARD = ['--disable-warning=ExperimentalWarning', fileURLToPath(new URL('./guard.ts', import.meta.url))]
-
-const stopProgram = async (child: ChildProcess, env: Env): Promise<void> => {
-  if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
-    await endTree(child.pid, env)
-    // Does nothing when the tree is gone, as it should be.
-    child.kill('SIGKILL')
-  }
-}
-
-export const realStreamer: Streamer = ([name = '', ...args], { cwd, env, input, onLine, isTalking = false }) => {
+export const realStreamer: Streamer = ([name = '', ...args], { cwd, env, input, onLine, keepStdinOpen = false }) => {
   let child: ChildProcess | null = null
   let isStopped = false
   // What was written before the program had started.
@@ -60,15 +44,9 @@ export const realStreamer: Streamer = ([name = '', ...args], { cwd, env, input, 
       return { code: 1, stderr: '' }
     }
 
-    const started = spawn(process.execPath, [...GUARD, ...program, ...args], {
-      cwd,
-      env,
-      stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
-      windowsHide: true,
-      // Its own process group. On Windows, also out of the group of children
-      // that Node ends with itself: the guard has to outlive the server.
-      detached: true,
-    })
+    // Under the guard, so that a server that is killed outright takes the
+    // program with it (guard.ts).
+    const started = spawnGuarded([...program, ...args], { cwd, env })
     let stderr = ''
 
     child = started
@@ -79,7 +57,7 @@ export const realStreamer: Streamer = ([name = '', ...args], { cwd, env, input, 
     started.stdin.on('error', () => undefined)
     started.stdio[3]?.on('error', () => undefined)
 
-    if (isTalking) {
+    if (keepStdinOpen) {
       started.stdin.write(input + queued)
       queued = ''
     } else {

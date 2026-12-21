@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { setTimeout as wait } from 'node:timers/promises'
 import { test } from 'node:test'
 
+import { IDEA_STATUSES } from '../derive.ts'
 import { fail, fake, when } from './harness.ts'
 import type { Fake } from './harness.ts'
 import { answers, checked, idea, read, result, RIGHT, runOf, server, settled, SETTINGS, start, tell, unlocked, WRONG } from './run-driver.ts'
@@ -19,7 +20,7 @@ const LABELS = ['gh', 'label', 'list', '--search', 'idea']
 const ideaWith = (statuses: string[], over: Record<string, unknown> = {}) => idea({ labels: ['idea', ...statuses.map(one => `idea:${one}`)].map(name => ({ name })), ...over })
 
 // A server whose Idea #42 a test can change, as GitHub would have it.
-const ALL_LABELS = ['idea', ...['new', 'planning', 'grooming', 'has-spec', 'has-tickets', 'development', 'done', 'shipped', 'rejected'].map(one => `idea:${one}`)]
+const ALL_LABELS = ['idea', ...IDEA_STATUSES.map(one => `idea:${one}`)]
 
 const github = async (first = ideaWith(['development']), labels = ALL_LABELS) => {
   const now = { idea: first, labels }

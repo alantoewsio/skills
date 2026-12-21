@@ -211,6 +211,10 @@ export type HarnessStatus = {
   name: string
   // What the user types to sign in.
   loginCommand: string
+  // What the user's paid plan with it is called, as in "Skill runs use your ...".
+  planName: string
+  // What to do when it is signed in with an API key, to use that plan instead.
+  apiKeyHelp: string
 } & ({ state: 'signed-in'; billing: Billing } | { state: 'not-installed' | 'signed-out' | 'unknown'; billing: null })
 
 // What one scope (the machine, or a project) chose. Null is unset; a model

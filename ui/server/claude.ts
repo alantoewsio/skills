@@ -203,7 +203,13 @@ const createReader = (commands: readonly Command[], events: TurnEvents) => {
 export const claude: Harness = {
   id: 'claude',
   status: async deps => {
-    const about = { id: 'claude', name: 'Claude', loginCommand: 'claude auth login' } as const
+    const about = {
+      id: 'claude',
+      name: 'Claude',
+      loginCommand: 'claude auth login',
+      planName: 'Claude subscription',
+      apiKeyHelp: 'If a variable such as ANTHROPIC_API_KEY holds the key, unset it and restart the UI from a new session.',
+    } as const
     // Without the user's setting files, as a Skill run starts it: an API key
     // set in one of them is not what a run would be billed to.
     const result = await deps.run(['claude', '--setting-sources', '', 'auth', 'status'], { cwd: deps.dataDir, env: harnessEnv(deps.env) })

@@ -1,18 +1,24 @@
 // Runs a program to its end and returns what it printed.
 
-import { execFile } from 'node:child_process'
-import type { ChildProcess } from 'node:child_process'
+import { spawn } from 'node:child_process'
 
+import { spawnGuarded, stopProgram } from './guarded.ts'
 import { findProgram } from './programs.ts'
 import type { Env } from './programs.ts'
 
 // `isNotFound`: there is no such program on this machine.
 export type RunResult = { code: number; stdout: string; stderr: string; isNotFound?: boolean }
 
-// `running` holds the program while it runs, for a caller that may end it.
+const MOST_PRINTED = 64 * 1024 * 1024
+const LONGEST_MS = 120_000
+
+// With a `signal`, the program can be stopped: it runs under the guard, so it
+// also ends when the server does, and stopping it ends it with everything it
+// started. Stopped before it began, it never starts. A program that runs too
+// long or prints too much is ended the same way.
 export const runProgram = async (
   [name = '', ...args]: readonly string[],
-  { cwd, env = process.env, running }: { cwd: string; env?: Env; running?: Set<ChildProcess> },
+  { cwd, env = process.env, signal }: { cwd: string; env?: Env; signal?: AbortSignal },
 ): Promise<RunResult> => {
   const program = await findProgram(name, env)
 
@@ -20,27 +26,49 @@ export const runProgram = async (
     return { code: 1, stdout: '', stderr: `There is no ${name} program on the PATH.`, isNotFound: true }
   }
 
+  if (signal?.aborted === true) {
+    return { code: 1, stdout: '', stderr: 'Stopped before it began.' }
+  }
+
   const [file = '', ...before] = program
+  const child = signal === undefined ? spawn(file, [...before, ...args], { cwd, env, windowsHide: true }) : spawnGuarded([...program, ...args], { cwd, env })
+  const printed = { stdout: '', stderr: '' }
+  let why = ''
 
-  return new Promise(resolve => {
-    const child = execFile(
-      file,
-      [...before, ...args],
-      { cwd, env, maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout: 120_000, encoding: 'utf8' },
-      (error, stdout, stderr) => {
-        const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1
+  const end = (reason: string) => {
+    why ||= reason
+    void stopProgram(child, env)
+  }
+  const onAbort = () => end('Stopped.')
+  const timer = setTimeout(() => end(`It ran for longer than ${LONGEST_MS / 1000} seconds.`), LONGEST_MS)
 
-        running?.delete(child)
-        resolve({
-          code,
-          stdout,
-          stderr: stderr || (error !== null && code !== 0 ? error.message : ''),
-          ...(error?.code === 'ENOENT' ? { isNotFound: true } : {}),
-        })
-      },
-    )
+  signal?.addEventListener('abort', onAbort, { once: true })
+  child.stdin.on('error', () => undefined)
+  child.stdin.end()
 
-    child.stdin?.end()
-    running?.add(child)
+  for (const stream of ['stdout', 'stderr'] as const) {
+    child[stream].setEncoding('utf8').on('data', (text: string) => {
+      printed[stream] += text
+
+      if (printed[stream].length > MOST_PRINTED) {
+        end('It printed more than this server reads.')
+      }
+    })
+  }
+
+  const [code, error] = await new Promise<[number, NodeJS.ErrnoException | null]>(resolve => {
+    child.on('error', failed => resolve([1, failed]))
+    child.on('close', exit => resolve([exit ?? 1, null]))
   })
+
+  clearTimeout(timer)
+  signal?.removeEventListener('abort', onAbort)
+
+  return {
+    // An ended program may still say 0 on some systems.
+    code: why === '' ? code : code || 1,
+    stdout: printed.stdout,
+    stderr: [printed.stderr, why || (code !== 0 ? (error?.message ?? '') : '')].filter(Boolean).join('\n'),
+    ...(error?.code === 'ENOENT' ? { isNotFound: true } : {}),
+  }
 }

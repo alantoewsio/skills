@@ -10,14 +10,13 @@
 // Turning tools off is a list, so a later Codex may add one: anything the
 // turn does that isn't one of the expected items ends it.
 
-import type { ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
 
-import { isAllowed, REFUSED, shown, TOOL_INPUT, TOOL_NAME } from './commands.ts'
+import { REFUSED, shown, SLOTS_SAID, TOOL_INPUT, TOOL_NAME, toolDescriptionForMessages } from './commands.ts'
+import type { ToolResult } from './commands.ts'
 import type { Deps } from './deps.ts'
 import type { Harness, TurnEnd, TurnEvents, TurnRequest } from './harness.ts'
 import { runListed } from './listed.ts'
-import type { ListedResult } from './listed.ts'
 import { harnessEnv } from './programs.ts'
 import type { Env } from './programs.ts'
 import { READ_INPUT, READ_TOOL, readDescription, readInside } from './read-file.ts'
@@ -74,14 +73,13 @@ const TOOLS = (roots: readonly string[]) => [
   {
     type: 'function',
     name: TOOL_NAME,
-    description:
-      'Runs one command in the project and returns what it printed. It is the only way to run a command here, and there is no shell: pass the command as `argv`, one array item per word, without quotes, pipes, redirects or variables. Only the commands the latest message lists run, exactly as written there. Anything else is refused, and trying other forms of it will not help.',
+    description: toolDescriptionForMessages,
     inputSchema: TOOL_INPUT,
   },
   { type: 'function', name: READ_TOOL, description: readDescription(roots), inputSchema: READ_INPUT },
 ]
 
-type Message = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: { message?: string } }
+export type Message = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: { message?: string } }
 type Item = { type?: string; id?: string; text?: string; phase?: string | null; tool?: string; arguments?: Record<string, unknown> }
 
 // One app-server process: requests out, answers and notifications in.
@@ -93,7 +91,7 @@ const connect = (deps: Deps, cwd: string, args: readonly string[], onMessage: (m
     cwd,
     env: codexEnv(deps.env),
     input: '',
-    isTalking: true,
+    keepStdinOpen: true,
     onLine: line => {
       let message: Message
 
@@ -174,15 +172,17 @@ const mcpServersOf = async (deps: Deps, cwd: string): Promise<string[]> => {
   }
 }
 
-// The plugin's skill by name, in whichever bucket folder holds it.
-const BUCKETS = ['engineering', 'productivity', 'planning', 'misc', 'in-progress']
-
+// The plugin's skill by name: `skills/<bucket>/<name>/SKILL.md`, in whichever
+// bucket folder holds it.
 const skillFile = async (deps: Deps, name: string): Promise<string | null> => {
-  for (const bucket of BUCKETS) {
-    const file = join(deps.pluginRoot, 'skills', bucket, name, 'SKILL.md')
+  const skills = join(deps.pluginRoot, 'skills')
+  const ending = `/${name}/SKILL.md`
 
-    if (await deps.files.exists(file)) {
-      return file
+  for (const file of await deps.files.list(skills)) {
+    const way = file.slice(skills.length).replaceAll('\\', '/')
+
+    if (way.endsWith(ending) && way.split('/').length === 4) {
+      return join(skills, way.split('/')[1] ?? '', name, 'SKILL.md')
     }
   }
 
@@ -215,7 +215,7 @@ const messageOf = async (deps: Deps, request: TurnRequest): Promise<string> => {
     [
       `There is no Skill tool here. Where a skill or a message says to call one of the plugin's skills, read its SKILL.md with ${READ_TOOL} and follow it. The plugin's files are under ${deps.pluginRoot}.`,
       ...(skills.length === 0 ? [] : [`The skills you may use in this turn:\n${skills.join('\n')}`]),
-      `In this turn the ${TOOL_NAME} tool runs only these commands, exactly as written. In them <n> is a number, <fields> is a comma-separated list of field names, <branch> a branch name and <commit> a commit hash:`,
+      `In this turn the ${TOOL_NAME} tool runs only these commands, exactly as written. ${SLOTS_SAID}`,
       ...request.commands.map(command => JSON.stringify(command)),
     ].join('\n\n'),
   )
@@ -223,12 +223,56 @@ const messageOf = async (deps: Deps, request: TurnRequest): Promise<string> => {
   return parts.join('\n\n')
 }
 
+// What a message from Codex means for a Skill run's turn, before anything
+// is done with it: a call to one of our tools, a request to refuse (with
+// what to say), and whether it ends the turn. Anything not named here is
+// left to the turn.
+export type Verdict = { isToolCall?: true; refuse?: string; end?: string }
+
+export const vetMessage = (message: Message): Verdict => {
+  const { method } = message
+
+  // A request from Codex.
+  if (message.id !== undefined && method !== undefined) {
+    if (method === 'item/tool/call') {
+      return { isToolCall: true }
+    }
+
+    // Nothing here asks: a turn that wants an approval used a tool it shouldn't have.
+    if (APPROVALS.has(method)) {
+      return { refuse: 'Refused: a Skill run approves nothing.', end: `Codex asked to approve something (${method}), which a Skill run never does, so the turn was ended.` }
+    }
+
+    return { refuse: 'Refused: a Skill run answers no such request.' }
+  }
+
+  if (method === 'hook/started') {
+    return { end: "Codex started a hook, which a Skill run doesn't allow, so the turn was ended." }
+  }
+
+  if (method === 'item/started' || method === 'item/completed') {
+    const { type } = (message.params?.item ?? {}) as Item
+
+    if (!EXPECTED_ITEMS.has(type ?? '')) {
+      return { end: `Codex used ${type ?? 'something unknown'}, which a Skill run doesn't allow, so the turn was ended.` }
+    }
+  }
+
+  return {}
+}
+
 const billingOf = (said: string): Billing => (/using ChatGPT/i.test(said) ? 'subscription' : /API key/i.test(said) ? 'api-key' : 'other')
 
 export const codex: Harness = {
   id: 'codex',
   status: async deps => {
-    const about = { id: 'codex', name: 'Codex', loginCommand: 'codex login' } as const
+    const about = {
+      id: 'codex',
+      name: 'Codex',
+      loginCommand: 'codex login',
+      planName: 'ChatGPT plan',
+      apiKeyHelp: 'Codex was signed in with one: run codex logout, then codex login, to use your ChatGPT plan.',
+    } as const
     const result = await deps.run(['codex', 'login', 'status'], { cwd: deps.dataDir, env: codexEnv(deps.env) })
 
     if (result.isNotFound) {
@@ -249,7 +293,11 @@ export const codex: Harness = {
   turn: (deps, request, events) => {
     const roots = [request.cwd, deps.pluginRoot]
     const env = codexEnv(deps.env)
-    const running = new Set<ChildProcess>()
+    // Aborted once the turn is over, in any way: the commands still running
+    // end with everything they started, and nothing more starts.
+    const over = new AbortController()
+    // Our tools' answers still being worked out.
+    const calls = new Set<Promise<unknown>>()
     const steps = new Map<string, RunStep>()
     let reply: string | null = null
     let problem: string | null = null
@@ -274,17 +322,17 @@ export const codex: Harness = {
       finish({ error: problem })
     }
 
-    const onTool = async (params: Record<string, unknown>): Promise<ListedResult> => {
+    const onTool = async (params: Record<string, unknown>): Promise<ToolResult> => {
       const { tool, callId } = params as { tool?: string; callId?: string }
       const input = (params.arguments ?? {}) as { argv?: unknown; path?: unknown }
       const id = String(callId ?? '')
 
       if (tool === TOOL_NAME) {
-        const argv = Array.isArray(input.argv) ? input.argv : [JSON.stringify(input)]
+        const listed = runListed(request.commands, input.argv, { cwd: request.cwd, env, signal: over.signal })
 
-        step({ id, kind: 'command', text: shown(argv), isRefused: !isAllowed(request.commands, argv) })
+        step({ id, kind: 'command', text: shown(Array.isArray(input.argv) ? input.argv : [JSON.stringify(input)]), isRefused: listed.isRefused })
 
-        return runListed(request.commands, input.argv, { cwd: request.cwd, env, running })
+        return listed.result
       }
 
       if (tool === READ_TOOL) {
@@ -300,44 +348,46 @@ export const codex: Harness = {
       return { text: REFUSED, isError: true }
     }
 
+    // Answers one of our tools, unless the turn is over by then: Codex is
+    // being stopped, and is told nothing more.
+    const callTool = (codex: ReturnType<typeof connect>, id: number | string, params: Record<string, unknown>) => {
+      const call = onTool(params).then(({ text, isError }) => {
+        if (!over.signal.aborted) {
+          codex.answer(id, { contentItems: [{ type: 'inputText', text }], success: !isError })
+        }
+      })
+
+      calls.add(call)
+      void call.finally(() => calls.delete(call))
+    }
+
     const onMessage = (message: Message) => {
       const codex = codexProcess
-      const params = message.params ?? {}
 
-      if (codex === null) {
+      if (codex === null || over.signal.aborted) {
         return
       }
 
-      // A request from Codex.
-      if (message.id !== undefined && message.method !== undefined) {
-        const { id } = message
+      const verdict = vetMessage(message)
 
-        if (message.method === 'item/tool/call') {
-          return void onTool(params).then(({ text, isError }) => codex.answer(id, { contentItems: [{ type: 'inputText', text }], success: !isError }))
-        }
-
-        if (APPROVALS.has(message.method)) {
-          // Nothing here asks: a turn that wants an approval used a tool it shouldn't have.
-          codex.refuse(id, 'Refused: a Skill run approves nothing.')
-
-          return end(`Codex asked to approve something (${message.method}), which a Skill run never does, so the turn was ended.`)
-        }
-
-        return codex.refuse(id, 'Refused: a Skill run answers no such request.')
+      if (verdict.refuse !== undefined && message.id !== undefined) {
+        codex.refuse(message.id, verdict.refuse)
       }
 
-      if (message.method === 'hook/started') {
-        return end('Codex started a hook, which a Skill run doesn\'t allow, so the turn was ended.')
+      if (verdict.end !== undefined) {
+        return end(verdict.end)
       }
 
-      if (message.method === 'item/started' || message.method === 'item/completed') {
+      if (verdict.isToolCall && message.id !== undefined) {
+        return callTool(codex, message.id, message.params ?? {})
+      }
+
+      const params = message.params ?? {}
+
+      if (message.method === 'item/completed') {
         const item = (params.item ?? {}) as Item
 
-        if (!EXPECTED_ITEMS.has(item.type ?? '')) {
-          return end(`Codex used ${item.type ?? 'something unknown'}, which a Skill run doesn't allow, so the turn was ended.`)
-        }
-
-        if (message.method === 'item/completed' && item.type === 'agentMessage' && typeof item.text === 'string') {
+        if (item.type === 'agentMessage' && typeof item.text === 'string') {
           if (item.phase === 'final_answer' || item.phase === null || item.phase === undefined) {
             reply = item.text
           } else if (item.text.trim() !== '') {
@@ -426,11 +476,13 @@ export const codex: Harness = {
       return ending
     }
 
-    // Asks Codex to stop the turn, then ends it and the commands it asked for.
+    // Ends the commands Codex asked for, with all they started, then asks
+    // Codex to stop the turn and ends it.
     const close = async () => {
       const codex = codexProcess
 
-      running.forEach(child => child.kill())
+      over.abort()
+      await Promise.allSettled(calls)
 
       if (codex === null) {
         return

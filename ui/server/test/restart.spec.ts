@@ -20,6 +20,8 @@ import type { SkillRun } from '../types.ts'
 
 const MAIN = fileURLToPath(new URL('../main.ts', import.meta.url))
 const STAND_IN = fileURLToPath(new URL('./stand-in-claude.cjs', import.meta.url))
+const STAND_IN_CODEX = fileURLToPath(new URL('./stand-in-codex.cjs', import.meta.url))
+const HANGING = fileURLToPath(new URL('./hanging-command.cjs', import.meta.url))
 
 const freePort = (): Promise<number> =>
   new Promise(resolve => {
@@ -44,10 +46,12 @@ const until = async <T>(what: string, look: () => Promise<T | null | undefined |
   throw new Error(`timed out waiting for ${what}`)
 }
 
-const setUp = async (plan: Record<string, unknown>) => {
+const setUp = async (plan: Record<string, unknown>, harness: 'claude' | 'codex' = 'claude') => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'dev-skills-ui-test-')))
   const [bin, project, data] = [join(root, 'bin'), join(root, 'my project'), join(root, 'data')]
   const planFile = join(root, 'plan.json')
+  // A listed command, as `git`, that never ends (hanging-command.cjs).
+  const hang = join(root, 'hang.pids')
   const servers: ChildProcess[] = []
 
   after(async () => {
@@ -55,6 +59,7 @@ const setUp = async (plan: Record<string, unknown>) => {
     // What a failing test left behind.
     const left = JSON.parse(await readFile(`${planFile}.pids`, 'utf8').catch(() => '[]')) as number[]
 
+    left.push(...(JSON.parse(await readFile(hang, 'utf8').catch(() => '[]')) as number[]))
     left.filter(isRunning).forEach(pid => process.kill(pid, 'SIGKILL'))
     await wait(100)
     await rm(root, { recursive: true, force: true, maxRetries: 10 })
@@ -62,16 +67,18 @@ const setUp = async (plan: Record<string, unknown>) => {
   await Promise.all([bin, project, data].map(dir => mkdir(dir)))
   await writeFile(planFile, JSON.stringify(plan))
   await install(bin, 'claude', STAND_IN)
+  await install(bin, 'codex', STAND_IN_CODEX)
+  await install(bin, 'git', HANGING)
   await writeFile(join(bin, 'gh.js'), `console.log(process.argv[2] === 'issue' ? ${JSON.stringify(JSON.stringify(issue({ number: 42, labels: [{ name: 'idea' }, { name: 'idea:new' }] })))} : '[]')`)
   await install(bin, 'gh', join(bin, 'gh.js'))
   await writeFile(join(data, 'ui-settings.json'), JSON.stringify({ token: TOKEN }))
   await writeFile(join(data, 'ui-registry.json'), registryWith({ slug: 'app', path: project }))
-  await writeFile(join(data, 'skill-run-settings.json'), '{"machine":{"enabled":true,"harness":"claude"}}')
+  await writeFile(join(data, 'skill-run-settings.json'), JSON.stringify({ machine: { enabled: true, harness } }))
 
   const serve = async () => {
     const port = await freePort()
     const server = spawn(process.execPath, [MAIN, 'serve', '--data', data, '--host', '127.0.0.1', '--port', String(port)], {
-      env: { PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, SystemRoot: process.env.SystemRoot, STAND_IN: planFile },
+      env: { PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, SystemRoot: process.env.SystemRoot, STAND_IN: planFile, HANG: hang },
       stdio: 'ignore',
       windowsHide: true,
     })
@@ -90,7 +97,12 @@ const setUp = async (plan: Record<string, unknown>) => {
     return { server, call, run: async () => (await call('api/projects/app/ideas/42/run')).run as SkillRun | null }
   }
 
-  return { serve, planFile, pids: () => until('the harness', async () => JSON.parse(await readFile(`${planFile}.pids`, 'utf8')) as number[]) }
+  return {
+    serve,
+    planFile,
+    hanging: () => until('the listed command', async () => JSON.parse(await readFile(hang, 'utf8')) as number[]),
+    pids: () => until('the harness', async () => JSON.parse(await readFile(`${planFile}.pids`, 'utf8')) as number[]),
+  }
 }
 
 const gone = (pids: readonly number[]) => until('the processes to end', async () => !pids.some(isRunning))
@@ -137,5 +149,22 @@ for (const [how, end] of ENDINGS) {
 
     assert.equal(ended.state, 'finished')
     assert.equal(seen.args[seen.args.indexOf('--resume') + 1], conversation)
+  })
+}
+
+// Codex asks this server to run its commands, so they are the server's own
+// children, not Codex's.
+for (const [how, end] of ENDINGS) {
+  test(`a server ${how} ends a listed command it ran for Codex, with what that command started`, async () => {
+    const { serve, hanging } = await setUp({ calls: [{ tool: 'run', arguments: { argv: ['git', 'branch', '-vv'] } }] }, 'codex')
+    const first = await serve()
+
+    await first.call('api/projects/app/runs', { skill: 'check', idea: 42 })
+    const command = await hanging()
+
+    assert.deepEqual(command.map(isRunning), [true, true])
+    end(first)
+    await until('the server to end', async () => first.server.exitCode !== null || first.server.signalCode !== null)
+    await gone(command)
   })
 }

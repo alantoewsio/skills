@@ -5,13 +5,11 @@
 //
 // It holds the turn's whole list and refuses everything else (listed.ts).
 
-import type { ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
 import { REFUSED, TOOL_INPUT, TOOL_NAME, toolDescription } from './commands.ts'
-import type { Command } from './commands.ts'
+import type { Command, ToolResult } from './commands.ts'
 import { runListed } from './listed.ts'
-import type { ListedResult } from './listed.ts'
 import { harnessEnv } from './programs.ts'
 
 type Message = { id?: number | string; method?: string; params?: Record<string, unknown> }
@@ -20,14 +18,25 @@ const option = (name: string): string => process.argv[process.argv.indexOf(`--${
 
 const cwd = option('cwd')
 const commands = JSON.parse(option('commands')) as Command[]
-const running = new Set<ChildProcess>()
+// Aborted when the harness is gone: the commands still running end with it.
+const stopping = new AbortController()
+const calls = new Set<Promise<unknown>>()
 
-const answer = ({ text, isError }: ListedResult) => ({ content: [{ type: 'text', text }], isError })
+const answer = ({ text, isError }: ToolResult) => ({ content: [{ type: 'text', text }], isError })
 
 const call = async (params: Record<string, unknown> = {}) => {
   const { argv } = (params.arguments ?? {}) as { argv?: unknown }
 
-  return answer(params.name === TOOL_NAME ? await runListed(commands, argv, { cwd, env: harnessEnv(process.env), running }) : { text: REFUSED, isError: true })
+  if (params.name !== TOOL_NAME) {
+    return answer({ text: REFUSED, isError: true })
+  }
+
+  const { result } = runListed(commands, argv, { cwd, env: harnessEnv(process.env), signal: stopping.signal })
+
+  calls.add(result)
+  void result.finally(() => calls.delete(result))
+
+  return answer(await result)
 }
 
 const handle = async ({ method, params }: Message): Promise<unknown> => {
@@ -83,7 +92,8 @@ createInterface({ input: process.stdin })
     }
   })
   // The harness is gone: end what it started.
-  .on('close', () => {
-    running.forEach(child => child.kill())
+  .on('close', async () => {
+    stopping.abort()
+    await Promise.allSettled(calls)
     process.exit(0)
   })

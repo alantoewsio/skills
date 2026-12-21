@@ -2,7 +2,7 @@
 // another version, so everything the server and the page rely on is checked.
 
 import { IDEA_STATUSES } from './derive.ts'
-import { HARNESS_IDS } from './harness-list.ts'
+import { isHarness } from './harness-list.ts'
 import { isRunnable } from './skills.ts'
 import type { RunState, SkillRun } from './types.ts'
 
@@ -71,7 +71,7 @@ export const parseRun = (saved: unknown, idea: number): SkillRun | null => {
     id: isText,
     skill: isRunnable,
     idea: value => value === idea,
-    harness: value => HARNESS_IDS.some(one => one === value),
+    harness: isHarness,
     model: orNull(isText),
     // Not in a file saved before it was kept: the user is asked again.
     isBillingAccepted: value => value === undefined || isFlag(value),

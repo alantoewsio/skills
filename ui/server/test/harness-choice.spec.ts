@@ -109,7 +109,13 @@ const codexStatus = async (answer: Parameters<typeof when>[1]) => {
   return { status: all.find(one => one.id === 'codex'), ran: on.ran.filter(({ argv }) => argv[0] === 'codex') }
 }
 
-const CODEX = { id: 'codex', name: 'Codex', loginCommand: 'codex login' }
+const CODEX = {
+  id: 'codex',
+  name: 'Codex',
+  loginCommand: 'codex login',
+  planName: 'ChatGPT plan',
+  apiKeyHelp: 'Codex was signed in with one: run codex logout, then codex login, to use your ChatGPT plan.',
+}
 
 test('Codex signed in with ChatGPT is billed to the subscription, as its own status command says', async () => {
   const { status, ran } = await codexStatus({ code: 0, stdout: '', stderr: 'Logged in using ChatGPT\n' })

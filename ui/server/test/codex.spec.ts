@@ -6,6 +6,7 @@ import { after, test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
+import { vetMessage } from '../codex.ts'
 import { realStreamer } from '../stream-program.ts'
 import { ALLOWED, REFUSED } from './command-cases.ts'
 import { issue } from './fixture.ts'
@@ -18,6 +19,7 @@ import type { SkillRun } from '../types.ts'
 // stand-ins for `gh` and `git` beside it that write down each time they run.
 
 const STAND_IN = fileURLToPath(new URL('./stand-in-codex.cjs', import.meta.url))
+const HANGING = fileURLToPath(new URL('./hanging-command.cjs', import.meta.url))
 
 type Seen = { pid: number; args?: string[]; cwd?: string; env?: string[]; message?: { id?: number; method?: string; params?: Record<string, unknown>; result?: unknown; error?: unknown } }
 
@@ -28,6 +30,8 @@ const setUp = async (plan: Record<string, unknown>, settings: Record<string, unk
   const plugin = join(root, 'plugin')
   const planFile = join(root, 'plan.json')
   const log = join(root, 'log.txt')
+  // Once this file is there, a listed command never ends (hanging-command.cjs).
+  const hang = join(root, 'hang.pids')
   const skill = (bucket: string, name: string) => join(plugin, 'skills', bucket, name, 'SKILL.md')
 
   after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
@@ -44,7 +48,7 @@ const setUp = async (plan: Record<string, unknown>, settings: Record<string, unk
   await copyFile(STAND_IN, join(bin, 'stand-in-codex.cjs'))
   await writeFile(
     join(bin, 'noted.js'),
-    `require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n'); console.log('ran', process.cwd(), Object.keys(process.env).filter(name => /^CLAUDE|API_KEY$/.test(name)).length)`,
+    `require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n'); if (require('node:fs').existsSync(${JSON.stringify(`${hang}.on`)})) require(${JSON.stringify(HANGING)}); else console.log('ran', process.cwd(), Object.keys(process.env).filter(name => /^CLAUDE|API_KEY$/.test(name)).length)`,
   )
   await install(bin, 'codex', join(bin, 'stand-in-codex.cjs'))
   await install(bin, 'gh', join(bin, 'noted.js'))
@@ -64,6 +68,7 @@ const setUp = async (plan: Record<string, unknown>, settings: Record<string, unk
       PATH: `.${delimiter}${bin}${delimiter}${process.env.PATH ?? ''}`,
       SystemRoot: process.env.SystemRoot ?? '',
       STAND_IN: planFile,
+      HANG: hang,
       CLAUDECODE: '1',
       OPENAI_API_KEY: 'sk-not-for-runs',
     },
@@ -125,6 +130,24 @@ const setUp = async (plan: Record<string, unknown>, settings: Record<string, unk
     turns: async () => (await processes()).filter(one => one.received.some(message => message.method === 'turn/start')),
     started: async () => (await readFile(log, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line) as string[]),
     childPid: async () => (JSON.parse(await readFile(`${planFile}.pids`, 'utf8')) as number[])[1] ?? 0,
+    // Makes the next listed command hang, and hands over its pid and its child's.
+    hanging: async () => {
+      await writeFile(`${hang}.on`, '')
+
+      return async () => {
+        for (let tries = 0; tries < 400; tries += 1) {
+          const pids = JSON.parse(await readFile(hang, 'utf8').catch(() => '[]')) as number[]
+
+          if (pids.length === 2) {
+            return pids
+          }
+
+          await wait(25)
+        }
+
+        throw new Error('the command never started')
+      }
+    },
   }
 }
 
@@ -284,6 +307,46 @@ test('read_file reads inside the project and the plugin only, and refuses links 
   assert.deepEqual(done.turns[0]?.steps.filter(step => step.kind === 'tool').map(step => step.isRefused), reads.map((_, at) => at >= 4))
 })
 
+test('read_file refuses network paths, device names, streams and short names by their spelling, before looking anything up', async () => {
+  const setup = await setUp({})
+
+  await setup.until(one => one.state !== 'working')
+
+  // Each with the reason it is refused for. A path that was looked up and
+  // not found says "there is no" instead, so these were never looked up: a
+  // network path looked up on Windows opens a connection to its host.
+  const cases: [string, RegExp][] = [
+    ['\\\\nonexistent.invalid\\x\\y', /network or device path/],
+    ['//nonexistent.invalid/x/y', /network or device path/],
+    ['\\/nonexistent.invalid\\x', /network or device path/],
+    [`\\\\?\\${join(setup.project, 'notes.md')}`, /network or device path/],
+    ['\\\\.\\pipe\\x', /network or device path/],
+    ['\\\\?\\UNC\\nonexistent.invalid\\x', /network or device path/],
+    ['CON', /names a device/],
+    ['nul.txt', /names a device/],
+    [join('sub', 'Com1.md'), /names a device/],
+    ['lpt9', /names a device/],
+    ['conout$', /names a device/],
+    ['notes.md:hidden', /stream/],
+    ['notes.md::$DATA', /stream/],
+    [`${join(setup.project, 'notes.md')}:x`, /stream/],
+    ['NOTES~1.MD', /short name/],
+    ['notes.md.', /ends in a dot or a space/],
+    ['notes.md ', /ends in a dot or a space/],
+  ]
+
+  await setup.plan({ calls: cases.map(([path]) => ({ tool: 'read_file', arguments: { path } })) })
+  assert.equal((await setup.on.post('/_/api/projects/app/runs', { skill: 'check', idea: 42 })).status, 200)
+  const done = await setup.until(one => one.state !== 'working' && one.turns[0]?.steps.some(step => step.kind === 'tool') === true)
+  const { evidence = [] } = done.turns[0]?.reply ?? {}
+
+  assert.equal(evidence.length, cases.length)
+  cases.forEach(([path, why], at) => {
+    assert.match(evidence[at]?.text ?? '', /^error: Refused/, path)
+    assert.match(evidence[at]?.text ?? '', why, path)
+  })
+})
+
 test('an approval request is refused and ends the turn; so does an item a Skill run never has', async () => {
   for (const [over, error] of [
     [{ request: { method: 'item/commandExecution/requestApproval', params: { command: 'rm -rf x', availableDecisions: ['accept', 'acceptForSession', 'decline'] } } }, /asked to approve/],
@@ -338,4 +401,73 @@ test('Stop ends Codex and what Codex started', async () => {
   assert.equal((await setup.until(() => true)).state, 'stopped')
   // Codex was asked to stop the turn first.
   assert.ok((await setup.turns())[0]?.received.some(message => message.method === 'turn/interrupt'))
+})
+
+// What Codex was told back about one call, if anything.
+const answered = (received: NonNullable<Seen['message']>[], callId: number) => received.filter(message => message.method === undefined && message.id === callId)
+
+test('Stop ends a listed command Codex asked for, with what that command started, and Codex gets no answer to it', async () => {
+  const setup = await setUp({ calls: [] })
+
+  await setup.until(one => one.state !== 'working')
+  const pidsOf = await setup.hanging()
+
+  await setup.plan({ calls: [run(['git', 'branch', '-vv'])] })
+  assert.equal((await setup.on.post('/_/api/projects/app/runs', { skill: 'check', idea: 42 })).status, 200)
+  const pids = await pidsOf()
+  const working = await setup.until(one => one.state === 'working')
+
+  assert.deepEqual(pids.map(isRunning), [true, true])
+  assert.equal((await setup.on.post('/_/api/projects/app/ideas/42/run/stop', { id: working.id })).status, 200)
+  assert.deepEqual(pids.map(isRunning), [false, false])
+  assert.equal((await setup.until(one => one.state !== 'working')).state, 'stopped')
+  assert.deepEqual(answered((await setup.turns()).at(-1)?.received ?? [], 0), [])
+})
+
+test('a turn that ends while a listed command runs ends the command too, and Codex gets no answer to it', async () => {
+  const setup = await setUp({ calls: [] })
+
+  await setup.until(one => one.state !== 'working')
+  const pidsOf = await setup.hanging()
+
+  // Codex goes on without waiting for the command, and does what ends the turn.
+  await setup.plan({ calls: [{ ...run(['git', 'branch', '-vv']), isNotWaiting: true }], waitFor: `${setup.root}/hang.pids`, item: { type: 'commandExecution', id: 'c-1', command: 'whoami', status: 'inProgress' } })
+  assert.equal((await setup.on.post('/_/api/projects/app/runs', { skill: 'check', idea: 42 })).status, 200)
+  const pids = await pidsOf()
+  const done = await setup.until(one => one.state !== 'working')
+
+  assert.equal(done.state, 'failed')
+  assert.match(done.turns[0]?.error?.message ?? '', /used commandExecution/)
+  assert.deepEqual(pids.map(isRunning), [false, false])
+  assert.deepEqual(answered((await setup.turns()).at(-1)?.received ?? [], 0), [])
+})
+
+test('what a message from Codex means for the turn, before anything is done with it', () => {
+  const request = (method: string) => ({ id: 3, method, params: {} })
+  const item = (method: string, type?: string) => ({ method, params: { item: type === undefined ? {} : { type } } })
+
+  assert.deepEqual(vetMessage(request('item/tool/call')), { isToolCall: true })
+  assert.deepEqual(vetMessage(request('currentTime/read')), { refuse: 'Refused: a Skill run answers no such request.' })
+
+  for (const method of ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/permissions/requestApproval', 'applyPatchApproval', 'execCommandApproval']) {
+    const { refuse, end } = vetMessage(request(method))
+
+    assert.match(refuse ?? '', /approves nothing/, method)
+    assert.match(end ?? '', /asked to approve/, method)
+  }
+
+  assert.match(vetMessage({ method: 'hook/started', params: {} }).end ?? '', /started a hook/)
+
+  for (const type of ['userMessage', 'reasoning', 'agentMessage', 'dynamicToolCall', 'contextCompaction']) {
+    assert.deepEqual(vetMessage(item('item/started', type)), {}, type)
+    assert.deepEqual(vetMessage(item('item/completed', type)), {}, type)
+  }
+
+  for (const type of ['commandExecution', 'fileChange', 'mcpToolCall', 'webSearch', 'imageView', undefined]) {
+    assert.match(vetMessage(item('item/started', type)).end ?? '', /which a Skill run doesn't allow/, String(type))
+  }
+
+  // Notifications that say nothing about what the turn may do.
+  assert.deepEqual(vetMessage({ method: 'turn/completed', params: {} }), {})
+  assert.deepEqual(vetMessage({ method: 'item/agentMessage/delta', params: {} }), {})
 })

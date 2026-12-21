@@ -2,6 +2,7 @@
 // Every read is a command through the runner, so tests answer them.
 
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { findCreateCommand, findRecordCommands } from '../../hooks/backlog.ts'
 import {
@@ -38,6 +39,7 @@ import type {
   ProjectSummary,
   Run,
   TestSummary,
+  Waiting,
 } from './types.ts'
 
 // The artifact a project's CI publishes its JUnit-style test report as.
@@ -209,22 +211,38 @@ const readTests = async (deps: Deps, path: string, run: Run | undefined): Promis
   }
 }
 
-// A project that publishes its releases to a separate repo names it in
-// UI_CONFIG as {"releases": "<owner>/<repo>"}. Its last release is then that
-// repo's newest published release, pre-releases included; null when the
-// project names none or the repo can't be read, so the local tag counts.
+// Where a project named its releases repo before the tracker doc did, as
+// {"releases": "<owner>/<repo>"}; still read until setup is run again.
 export const UI_CONFIG = '.dev-skills-ui.json'
 
-const publishedRelease = async (deps: Deps, path: string): Promise<{ tag: string; date: string } | null> => {
-  let repo: unknown
-
+const readOr = async (deps: Deps, path: string, fallback: string): Promise<string> => {
   try {
-    repo = (JSON.parse(await deps.files.read(join(path, UI_CONFIG))) as { releases?: unknown }).releases
+    return await deps.files.read(path)
   } catch {
-    return null
+    return fallback
+  }
+}
+
+// The separate repo a project publishes its releases to: the tracker doc's
+// **Releases repo** line, else UI_CONFIG; null when it names none.
+const releasesRepo = async (deps: Deps, path: string): Promise<string | null> => {
+  const named = (await readOr(deps, join(path, TRACKER_DOC), '')).match(/^\W*\*\*Releases repo\*\*:\s*`?([\w.-]+\/[\w.-]+)/m)?.[1]
+
+  if (named !== undefined) {
+    return named
   }
 
-  if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+  const old = json<{ releases?: unknown } | null>(await readOr(deps, join(path, UI_CONFIG), ''), null)?.releases
+
+  return typeof old === 'string' && /^[\w.-]+\/[\w.-]+$/.test(old) ? old : null
+}
+
+// That repo's newest published release, pre-releases included; null when
+// there is no such repo or it can't be read, so the local tag counts.
+const publishedRelease = async (deps: Deps, path: string): Promise<{ tag: string; date: string } | null> => {
+  const repo = await releasesRepo(deps, path)
+
+  if (repo === null) {
     return null
   }
 
@@ -349,6 +367,23 @@ export const loadProject = async (deps: Deps, entry: Entry, options: { fetch: bo
     tests: await readTests(deps, path, runs.find(run => run.status === 'completed')),
     trackerProblem: problem,
   }
+}
+
+const SYNC_SCRIPT = fileURLToPath(new URL('../../skills/engineering/sync-shipped/scripts/sync-shipped.mjs', import.meta.url))
+
+// How many changes the sync-shipped script would make, from its preview,
+// which writes nothing. Read on its own: it takes a few seconds, and the
+// project shouldn't wait for it.
+export const loadWaiting = async (deps: Deps, entry: Entry): Promise<Waiting> => {
+  const result = await deps.run([process.execPath, SYNC_SCRIPT, '--preview', '--json'], { cwd: entry.path })
+
+  if (result.code !== 0) {
+    return { count: null, problem: firstLine(result.stderr).replace(/^sync-shipped: /, '') || `exit code ${result.code}` }
+  }
+
+  const changes = json<{ changes?: unknown } | null>(result.stdout, null)?.changes
+
+  return Array.isArray(changes) ? { count: changes.length, problem: null } : { count: null, problem: "the check's answer couldn't be read" }
 }
 
 type GqlNumbers = { nodes?: { number: number }[] } | null

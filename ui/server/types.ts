@@ -89,6 +89,7 @@ export type IdeaStatus =
   | 'has-tickets'
   | 'development'
   | 'done'
+  | 'shipped'
   | 'rejected'
   // A closed Idea with no status label was merged into another.
   | 'merged'
@@ -148,6 +149,10 @@ export type ReleaseTickets = {
   merged: number
   untracked: number[]
 }
+
+// How many Ideas and Issues merged or shipped without their status saying
+// so yet; when that couldn't be worked out, no count and why.
+export type Waiting = { count: number; problem: null } | { count: null; problem: string }
 
 export type TestSummary = {
   total: number

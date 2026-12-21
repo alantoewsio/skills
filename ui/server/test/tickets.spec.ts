@@ -117,6 +117,12 @@ test('status: done, dropped, in review with an open PR, in progress with a branc
   )
 })
 
+test('a shipped ticket still counts as done', async () => {
+  const tickets = await ticketsOf(1, { issues: [idea(1, '#2', 'shipped'), issue({ number: 2, state: 'CLOSED', stateReason: 'COMPLETED', labels: [{ name: 'shipped' }] })] })
+
+  assert.deepEqual(rows(tickets), ['#2 w1 done'])
+})
+
 test('when GitHub won’t answer the native links, the body links still count; no Idea is a 404', async () => {
   const server = await fake({
     files: projectFiles(),

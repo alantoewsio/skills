@@ -267,8 +267,12 @@ export type IdeaState = {
 }
 
 // The user's answer to one question. Only `accepted`, on a question with a
-// change, lets anything be written; `text` never does.
-export type Answer = { kind: 'accepted' } | { kind: 'text'; text: string }
+// change, lets anything be written; `text` never does, nor does `choice`,
+// which names one of the question's `choices` by its place, from 0.
+export type Answer = { kind: 'accepted' } | { kind: 'choice'; choice: number } | { kind: 'text'; text: string }
+
+// The answers to a Round so far: null for a question without one.
+export type Drafts = (Answer | null)[]
 
 // What the server found once a turn that could write had ended. No `idea`:
 // it couldn't be read, and `error` says why.
@@ -278,9 +282,13 @@ export type Written = { idea: IdeaState; error: null; isAsAccepted: boolean } | 
 export type RunTurn = {
   startedAt: string
   endedAt: string | null
-  // The answers to the turn before, one per question; null on a first turn.
+  // The answers to the turn before, one per question; null on a first turn,
+  // and on one that a reply without finishing started.
   answers: Answer[] | null
-  // The Idea as it was just before the turn. An answer is held against it.
+  // The user's reply that left a Round open, and that Round's number.
+  aside: { text: string; round: number } | null
+  // The Idea as it was just before the turn, or before the turn that asked
+  // the Round this one left as it was. An answer is held against it.
   before: IdeaState
   // The user accepted a change, but the Idea was no longer as it was when it
   // was proposed, so this turn only reads.
@@ -291,6 +299,8 @@ export type RunTurn = {
   written: Written | null
   steps: RunStep[]
   reply: RunReply | null
+  // The answers given so far to this reply's questions, one per question.
+  drafts: Drafts
   error: RunError | null
 }
 

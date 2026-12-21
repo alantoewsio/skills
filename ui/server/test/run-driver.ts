@@ -31,7 +31,7 @@ export const runOf = async (answer: Response) => {
   return ((await answer.json()) as { run: SkillRun }).run
 }
 export const read = async (on: Fake, id = 42) => ((await (await on.get(`/_/api/projects/app/ideas/${id}/run`)).json()) as { run: SkillRun | null }).run
-export const tell = (on: Fake, verb: 'stop' | 'decline' | 'answer', body: unknown, id = 42) => on.post(`/_/api/projects/app/ideas/${id}/run/${verb}`, body)
+export const tell = (on: Fake, verb: 'stop' | 'decline' | 'answer' | 'draft' | 'reply', body: unknown, id = 42) => on.post(`/_/api/projects/app/ideas/${id}/run/${verb}`, body)
 
 // The run once it is no longer working.
 export const settled = async (on: Fake, id = 42): Promise<SkillRun> => {

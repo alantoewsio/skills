@@ -8,7 +8,8 @@ import { Textarea } from '@ui-sdk/react/textarea'
 import { toast } from '@ui-sdk/react/toast'
 
 import { relTime, useIdeaRun } from './api.ts'
-import { Button, CopyCommand, Markdown } from './components.tsx'
+import { Button, Markdown } from './components.tsx'
+import { ANSWER_LENGTH, AnsweredQuestions, Proposal, RoundForm } from './rounds.tsx'
 import { go, href } from './router.ts'
 import type { Answer, Change, Idea, IdeaStatus, Project, Question, RunState, RunStep, RunTurn, SkillRun, Written } from '../server/types.ts'
 
@@ -63,9 +64,23 @@ const statusLine = (run: SkillRun): string => {
     case 'working':
       return turn?.change
         ? `Claude is moving #${run.idea} to ${turn.change.to}. It can write that one change and nothing else.`
-        : 'Claude is checking the status. It can only read, and you can leave this page meanwhile.'
-    case 'waiting':
-      return `${turn?.isOutdated ? 'The Idea changed after the last proposal, so nothing was written. ' : wrote === undefined ? '' : `${outcome} `}The check has a question for you.${note}`
+        : turn?.aside
+          ? 'Claude is reading your reply. It can only read, and your answers are kept.'
+          : 'Claude is checking the status. It can only read, and you can leave this page meanwhile.'
+    case 'waiting': {
+      const count = turn?.reply?.questions.length ?? 0
+      const round = roundOf(run, run.turns.length - 1)
+
+      if (turn?.aside) {
+        const isSame = JSON.stringify(turn.reply?.questions) === JSON.stringify(run.turns[turn.aside.round - 1]?.reply?.questions)
+
+        return isSame
+          ? `Claude replied, and its ${count} questions are still open.${note}`
+          : `Claude replied, and changed what it asks: ${some(count, 'question')} for you. Your answers to unchanged questions are kept.${note}`
+      }
+
+      return `${turn?.isOutdated ? 'The Idea changed after the last proposal, so nothing was written. ' : wrote === undefined ? '' : `${outcome} `}The check has ${count === 1 ? 'a question' : `${count} questions`} for you${count > 1 && round > 1 ? ` (Round ${round})` : ''}.${note}`
+    }
     case 'interrupted':
       return turn?.change
         ? `The server stopped while Claude was moving #${run.idea} to ${turn.change.to}, so that may or may not be written.`
@@ -81,27 +96,12 @@ const statusLine = (run: SkillRun): string => {
   }
 }
 
-const StatusBadge = ({ status }: { status: IdeaStatus | null }) =>
-  status === null ? <span className="badge">no single status</span> : <span className={`badge status-${status}`}>{status}</span>
+// Which Round a turn's questions are. A reply without finishing doesn't
+// start another one.
+const roundOf = (run: SkillRun, at: number): number =>
+  1 + run.turns.slice(0, at).filter((turn, index) => turn.reply !== null && run.turns[index + 1]?.answers !== null).length
 
-// Drawn from the same data the server builds the permission from, the
-// Issue's closing or reopening included.
-const Proposal = ({ change, isOpen, label }: { change: Change; isOpen: boolean; label: string }) => {
-  const closes = change.to === 'done' || change.to === 'shipped'
-
-  return (
-    <p className="run-change">
-      <span>
-        {label} #{change.idea}:
-      </span>
-      <StatusBadge status={change.from} />
-      <span aria-hidden="true">→</span>
-      <span className="sr-only">to</span>
-      <StatusBadge status={change.to} />
-      {closes === isOpen && <span className="muted">and {closes ? 'close' : 'reopen'} its Issue</span>}
-    </p>
-  )
-}
+const some = (count: number, what: string): string => `${count} ${what}${count === 1 ? '' : 's'}`
 
 function Steps({ steps, isWorking }: { steps: RunStep[]; isWorking: boolean }) {
   // Open while it works and closed after, until the user picks.
@@ -181,18 +181,31 @@ function Reply({ turn }: { turn: RunTurn }) {
 }
 
 // What the user answered to start this turn.
-function Given({ turn }: { turn: RunTurn }) {
+function Given({ turn, asked }: { turn: RunTurn; asked: RunTurn | undefined }) {
+  if (turn.aside !== null) {
+    return (
+      <p className="run-given">
+        <span className="muted">You replied:</span> {turn.aside.text}
+      </p>
+    )
+  }
+
   if (turn.answers === null) {
     return null
+  }
+
+  // The answers to several questions are read with them, in the Round above.
+  if (turn.answers.length > 1) {
+    return turn.change === null ? null : <Proposal change={turn.change} isOpen={turn.before.isOpen} label="You accepted for" />
   }
 
   return (
     <>
       {turn.change !== null && <Proposal change={turn.change} isOpen={turn.before.isOpen} label="You accepted for" />}
       {turn.answers.map((answer, index) =>
-        answer.kind === 'text' ? (
+        answer.kind !== 'accepted' ? (
           <p key={index} className="run-given">
-            <span className="muted">You answered:</span> {answer.text}
+            <span className="muted">You answered:</span> {answer.kind === 'text' ? answer.text : asked?.reply?.questions[index]?.choices[answer.choice]}
           </p>
         ) : (
           turn.change === null && (
@@ -206,8 +219,37 @@ function Given({ turn }: { turn: RunTurn }) {
   )
 }
 
-// One question: accept its recommended answer, or type another. Only
-// accepting can lead to a write, and the button says which.
+// The Rounds before the one on screen, each collapsed and read-only.
+function EarlierRounds({ run }: { run: SkillRun }) {
+  return run.turns.slice(0, -1).map((turn, index) => {
+    const next = run.turns[index + 1]
+
+    if (next === undefined || turn.reply === null) {
+      return null
+    }
+
+    const count = turn.reply.questions.length
+    const kept = turn.drafts.filter(draft => draft !== null).length
+    const title = next.aside === null ? `${some(count, 'question')}, answered` : `you replied without finishing, ${kept} of ${count} answered`
+
+    return (
+      <Collapsible key={index} className="run-earlier">
+        <CollapsibleTrigger className="btn btn-ghost btn-small run-toggle">
+          Round {roundOf(run, index)}: {title}
+        </CollapsibleTrigger>
+        <CollapsiblePanel className="run-earlier-panel">
+          {turn.change !== null && turn.written !== null && <p>{writtenLine(turn.change, turn.written, turn.before)}</p>}
+          <Reply turn={turn} />
+          <AnsweredQuestions turn={turn} next={next} />
+          <Steps steps={turn.steps} isWorking={false} />
+        </CollapsiblePanel>
+      </Collapsible>
+    )
+  })
+}
+
+// One question: accept its recommended answer, pick another, or type one.
+// Only accepting can lead to a write, and the button says which.
 function QuestionForm({ question, isOpen, isPending, onAnswer, onEnd }: {
   question: Question
   isOpen: boolean
@@ -230,7 +272,6 @@ function QuestionForm({ question, isOpen, isPending, onAnswer, onEnd }: {
       ) : (
         <p className="muted">
           Its recommended answer: {recommended}
-          {choices.length > 0 && <> (or: {choices.join('; ')})</>}
         </p>
       )}
       <div className="run-actions">
@@ -241,6 +282,16 @@ function QuestionForm({ question, isOpen, isPending, onAnswer, onEnd }: {
           {change === null ? 'End check' : 'Decline'}
         </Button>
       </div>
+      {change === null && choices.length > 0 && (
+        <div className="run-actions" role="group" aria-label="Other answers">
+          <span className="muted">Or:</span>
+          {choices.map((choice, index) => (
+            <Button key={index} className="btn btn-small" disabled={isPending} onClick={() => onAnswer({ kind: 'choice', choice: index })}>
+              {choice}
+            </Button>
+          ))}
+        </div>
+      )}
       <form
         className="run-own"
         onSubmit={event => {
@@ -253,7 +304,7 @@ function QuestionForm({ question, isOpen, isPending, onAnswer, onEnd }: {
       >
         <Field className="field">
           <FieldLabel className="field-label">Or answer in your own words (nothing is written until you accept a proposal)</FieldLabel>
-          <Textarea className="textarea" rows={2} maxLength={10_000} value={text} onChange={event => setText(event.target.value)} />
+          <Textarea className="textarea" rows={2} maxLength={ANSWER_LENGTH} value={text} onChange={event => setText(event.target.value)} />
         </Field>
         <Button type="submit" className="btn btn-small" disabled={isEmpty || isPending}>
           Send
@@ -266,7 +317,7 @@ function QuestionForm({ question, isOpen, isPending, onAnswer, onEnd }: {
 type Trouble = { error: string; reason?: string }
 
 export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
-  const { run, isLoaded, error, start, stop, decline, answer } = useIdeaRun(project.slug, idea.id)
+  const { run, isLoaded, error, start, stop, decline, answer, draft, reply } = useIdeaRun(project.slug, idea.id)
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
   const [isPending, setPending] = React.useState(false)
   const box = React.useRef<HTMLElement>(null)
@@ -352,15 +403,16 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
       )}
       {run !== null && turn !== undefined && (
         <>
+          <EarlierRounds key={run.id} run={run} />
           {turn.error !== null && (
             <div className="notice">
               {turn.error.message} {turn.error.source === 'harness' && <>The model and sign-in are in {settings}.</>}
             </div>
           )}
-          <Given turn={turn} />
+          <Given turn={turn} asked={run.turns.at(-2)} />
           <Reply turn={turn} />
           {question !== undefined && (
-            <div className="run-round" role="group" aria-label="Question">
+            <div className="run-round" role="group" aria-label={questions.length === 1 ? 'Question' : `Round ${roundOf(run, run.turns.length - 1)}, ${questions.length} questions`}>
               {questions.length === 1 ? (
                 <QuestionForm
                   key={`${run.id}/${run.turns.length}`}
@@ -371,21 +423,27 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
                   onEnd={() => during(() => (question.change === null ? stop(run) : decline(run)))}
                 />
               ) : (
-                <>
-                  {questions.map((one, index) => (
-                    <p key={index}>
-                      <strong>{one.text}</strong>
-                    </p>
-                  ))}
-                  <div className="run-actions">
-                    <Button className="btn btn-small" disabled={isPending} onClick={() => during(() => stop(run))}>
-                      End check
-                    </Button>
-                  </div>
-                  <p className="muted small">
-                    Several questions at once can't be answered here yet. To go on, run it in a session: <CopyCommand command={`/check-idea ${idea.id}`} />
-                  </p>
-                </>
+                <RoundForm
+                  key={`${run.id}/${run.turns.length}`}
+                  questions={questions}
+                  drafts={turn.drafts}
+                  isOpen={turn.before.isOpen}
+                  isPending={isPending}
+                  onDraft={given => draft(run, given)}
+                  onSubmit={(given, saved) =>
+                    during(async () => {
+                      await saved
+                      await answer(run, given)
+                    })
+                  }
+                  onReply={(text, given, saved) =>
+                    during(async () => {
+                      await saved
+                      await reply(run, text, given)
+                    })
+                  }
+                  onEnd={() => during(() => stop(run))}
+                />
               )}
             </div>
           )}

@@ -27,7 +27,7 @@ The first one is **Check**, on every Idea's page except one that was merged away
 - **Decline** ends the check and changes nothing.
 - **Send** gives it an answer in your own words, such as what it missed. That leads to a new proposal and never to a write, whatever you type.
 
-**Stop** ends a check that is still working. If it was making a change, the page says what was and wasn't written. The Ideas list marks an Idea whose check needs your answer. Earlier questions stay on the page, collapsed, with what you answered. You can leave the page and come back, or open it in a second tab, and find the same check.
+**Stop** ends a check that is still working. If it was making a change, the page says what was and wasn't written. The Ideas list marks an Idea whose check needs your answer. Earlier questions stay on the page, collapsed, with what you answered. You can leave the page and come back, or open it in a second tab, and find the same check. A check also outlives the server: after `/dev-skills-ui stop`, a plugin update or a crash, it is back where it was, and a turn that was cut off has a **Retry** button.
 
 The questions a Skill run asks together are a **Round**. Check asks one at a time, but the page can take a Round of many, for the skills that come later. Each question then has its recommended answer, the other choices, and **In my own words**:
 
@@ -87,11 +87,17 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 
 **Which model does a check use?** The one named in **Settings**. With none named, the one you picked in Claude: the server reads the `model` line of Claude's `settings.json`, and nothing else from that file, because a check otherwise leaves your settings out. Other settings there, such as the effort level, don't apply.
 
-**The check failed.** The page shows Claude's own error, such as a usage limit or a model you can't use, and links to **Settings**. **Check again** starts over.
+**The check failed.** The page shows Claude's own error, such as a usage limit or a model you can't use, and links to **Settings**. **Retry** tries that turn again in the same conversation; **Check again** starts over.
+
+**The server stopped while a check was working.** Stopping the server, for `/dev-skills-ui stop`, an update or the idle shutdown, ends Claude and everything it started, and keeps the check. So does a crash, or a server that is killed outright: Claude and what it started end with it. When the server is back, a check that was waiting for your answer still waits at the same question, and one that was working says it was interrupted. **Retry** goes on in the same conversation.
+
+**It was interrupted while making a change.** Before you click anything, the page reads the Idea on GitHub and says what was and wasn't written. **Retry** never makes the change again by itself. If it wasn't written, it asks you the same question again, and only a new **Accept** writes. If it was, the check finishes. If the Idea has changed since, Claude reads it again and proposes anew.
+
+**It says the last check of an Idea can't be read.** Its saved file is damaged, or comes from another version of the plugin. The rest of the project is fine. **Check** starts a new one, which replaces that file.
 
 **Does the UI see my login?** No. It asks Claude's own `claude auth status` whether you are signed in and how you are billed, and keeps nothing else from the answer: not your email, not your organization, and never a token.
 
-**When does it stop on its own?** After 30 minutes with no requests.
+**When does it stop on its own?** After 30 minutes with no requests and no check working. A check that waits for your answer doesn't keep it up: it is saved, and comes back with the server.
 
 **The port is taken.** The command says so and changes nothing. Pick another with `/dev-skills-ui port <n>`.
 
@@ -117,4 +123,5 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 - **Settings** shows Skill runs off the first time you open it, and says whether Claude is installed and signed in.
 - **Check** on an Idea ends with evidence and an answer, and nothing on GitHub changes until you press **Accept**.
 - After **Accept**, the Idea's status and track on the page change without a reload.
+- After `/dev-skills-ui stop` and `/dev-skills-ui` again, a check that was waiting for your answer is still there, at the same question.
 - Opening the address from another browser, without the token, is refused.

@@ -235,7 +235,7 @@ export const useWaitingRuns = (slug: string): ReadonlySet<number> => {
 export const useIdeaRun = (slug: string, idea: number) => {
   const base = `/_/api/projects/${encodeURIComponent(slug)}`
   const path = `${base}/ideas/${idea}/run`
-  const { data, error } = useResource<{ run: SkillRun | null }>(path)
+  const { data, error } = useResource<{ run: SkillRun | null; problem: string | null }>(path)
   const [shown, setShown] = React.useState<SkillRun | null>(null)
   // Counts what was shown, so an answer that took longer than the next one
   // is dropped.
@@ -310,9 +310,13 @@ export const useIdeaRun = (slug: string, idea: number) => {
     run: shown,
     isLoaded: data !== null,
     error,
+    // Why the Idea's saved run can't be shown.
+    problem: shown === null ? (data?.problem ?? null) : null,
     // The problem, when it didn't start.
     start: async (isBillingAccepted: boolean) => (await send(`${base}/runs`, { skill: 'check', idea, isBillingAccepted })).problem ?? null,
     stop: (run: SkillRun) => tell('stop', { id: run.id }),
+    // Tries a turn that was cut off or failed again. The problem, when nothing was started.
+    retry: async (run: SkillRun) => (await send(`${path}/retry`, { id: run.id, round: run.turns.length })).problem ?? null,
     decline: (run: SkillRun) => tell('decline', { id: run.id, round: run.turns.length }),
     // One answer per question of the Round on screen. Whether it was sent.
     answer: (run: SkillRun, answers: Answer[]) => tell('answer', { id: run.id, round: run.turns.length, answers }),

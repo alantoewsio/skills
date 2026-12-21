@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { setTimeout as wait } from 'node:timers/promises'
 
+import { IDEA_STATUSES } from '../derive.ts'
 import { issue, projectFiles } from './fixture.ts'
 import { DATA, fake, PLUGIN, when } from './harness.ts'
 import type { Answer, Fake } from './harness.ts'
@@ -15,7 +16,7 @@ export const idea = (over: Record<string, unknown> = {}) =>
   JSON.stringify(issue({ number: 42, title: 'Offline mode', labels: [{ name: 'idea' }, { name: 'idea:development' }], ...over }))
 
 // The repo has every Idea label, so a write needs none made.
-export const IDEA_LABELS = JSON.stringify(['idea', ...['new', 'planning', 'grooming', 'has-spec', 'has-tickets', 'development', 'done', 'shipped', 'rejected'].map(one => `idea:${one}`)].map(name => ({ name })))
+export const IDEA_LABELS = JSON.stringify(['idea', ...IDEA_STATUSES.map(one => `idea:${one}`)].map(name => ({ name })))
 
 export const answers = (over: Answer[] = []): Answer[] => [
   ...over,

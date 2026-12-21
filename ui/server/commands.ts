@@ -6,6 +6,9 @@
 
 export type Command = readonly string[]
 
+// What a tool the server answers itself gives back to the agent.
+export type ToolResult = { text: string; isError: boolean }
+
 const SLOTS: Record<string, string> = {
   // An Issue's or pull request's number.
   n: '[1-9][0-9]{0,8}',
@@ -32,13 +35,22 @@ export const shown = (argv: readonly unknown[]): string =>
 
 export const TOOL_NAME = 'run'
 
-// What the agent is told about the one tool that runs commands.
+// What every harness's agent is told about the one tool that runs commands.
+const TOOL_BASE =
+  'Runs one command in the project and returns what it printed. It is the only way to run a command here, and there is no shell: pass the command as `argv`, one array item per word, without quotes, pipes, redirects or variables.'
+const NO_OTHER = 'Anything else is refused, and trying other forms of it will not help.'
+
+// What the slots in a listed command take.
+export const SLOTS_SAID = 'In them <n> is a number, <fields> is a comma-separated list of field names, <branch> a branch name and <commit> a commit hash.'
+
+// The tool's description with the turn's list in it, for a harness that
+// describes the tool afresh each turn (Claude, command-tool.ts).
 export const toolDescription = (commands: readonly Command[]): string =>
-  [
-    'Runs one command in the project and returns what it printed. It is the only way to run a command here, and there is no shell: pass the command as `argv`, one array item per word, without quotes, pipes, redirects or variables.',
-    'Only these commands run, exactly as written, with the words in this order. In them <n> is a number, <fields> is a comma-separated list of field names, <branch> a branch name and <commit> a commit hash. Anything else is refused, and trying other forms of it will not help.',
-    ...commands.map(command => JSON.stringify(command)),
-  ].join('\n')
+  [TOOL_BASE, `Only these commands run, exactly as written, with the words in this order. ${SLOTS_SAID} ${NO_OTHER}`, ...commands.map(command => JSON.stringify(command))].join('\n')
+
+// For a harness whose tools are fixed when the conversation begins (Codex):
+// the list comes in each turn's message instead.
+export const toolDescriptionForMessages = `${TOOL_BASE} Only the commands the latest message lists run, exactly as written there. ${NO_OTHER}`
 
 export const TOOL_INPUT = {
   type: 'object',

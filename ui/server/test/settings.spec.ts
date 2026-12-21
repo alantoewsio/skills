@@ -181,7 +181,13 @@ const harnesses = async (server: Fake) => {
 
 const statusOf = async (server: Fake, id: string) => (await harnesses(server)).find(one => one.id === id)
 
-const CLAUDE = { id: 'claude', name: 'Claude', loginCommand: 'claude auth login' }
+const CLAUDE = {
+  id: 'claude',
+  name: 'Claude',
+  loginCommand: 'claude auth login',
+  planName: 'Claude subscription',
+  apiKeyHelp: 'If a variable such as ANTHROPIC_API_KEY holds the key, unset it and restart the UI from a new session.',
+}
 
 test('Claude signed in to a subscription, with the account details left out', async () => {
   const server = await fake({ files: files(), answers: [when(STATUS, signedIn())] })

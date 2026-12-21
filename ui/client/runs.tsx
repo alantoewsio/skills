@@ -7,12 +7,12 @@ import { Field, FieldLabel } from '@ui-sdk/react/field'
 import { Textarea } from '@ui-sdk/react/textarea'
 import { toast } from '@ui-sdk/react/toast'
 
-import { relTime, useIdeaRun } from './api.ts'
+import { relTime, useHarnesses, useIdeaRun } from './api.ts'
 import { Button, Markdown } from './components.tsx'
 import { AnsweredQuestions, Proposal, RoundForm } from './rounds.tsx'
 import { ANSWER_LENGTH } from '../server/shared.ts'
 import { go, href } from './router.ts'
-import type { Answer, Change, HarnessId, Idea, IdeaStatus, Project, Question, RunState, RunStep, RunTurn, SkillRun, Written } from '../server/types.ts'
+import type { Answer, Change, HarnessId, HarnessStatus, Idea, IdeaStatus, Project, Question, RunState, RunStep, RunTurn, SkillRun, Written } from '../server/types.ts'
 
 const BADGE: Record<RunState, { text: string; tone: string }> = {
   working: { text: 'working', tone: 'sync-ahead' },
@@ -53,17 +53,17 @@ const writtenLine = ({ idea, to }: Change, { idea: found, error, isAsAccepted }:
 const lastWrite = (run: SkillRun): (RunTurn & { change: Change; written: Written }) | undefined =>
   run.turns.findLast((turn): turn is RunTurn & { change: Change; written: Written } => turn.change !== null && turn.written !== null)
 
-// The harness a run uses, as the page names it.
-const HARNESS_NAMES: Record<HarnessId, string> = { claude: 'Claude', codex: 'Codex' }
+// A harness by the name its status gives, or by its id while that loads.
+const nameOf = (harnesses: readonly HarnessStatus[] | null, id: HarnessId): string =>
+  harnesses?.find(one => one.id === id)?.name ?? `${id.charAt(0).toUpperCase()}${id.slice(1)}`
 
 // One or two sentences on where the run stands, read out when they change.
-const statusLine = (run: SkillRun): string => {
+const statusLine = (run: SkillRun, who: string): string => {
   const wrote = lastWrite(run)
   const outcome = wrote === undefined ? 'Nothing was changed.' : writtenLine(wrote.change, wrote.written, wrote.before)
   const turn = run.turns.at(-1)
   const refused = run.turns.flatMap(turn => turn.steps).filter(step => step.isRefused).length
   const note = refused === 0 ? '' : ` ${refused} thing${refused === 1 ? '' : 's'} it tried ${refused === 1 ? 'was' : 'were'} refused.`
-  const who = HARNESS_NAMES[run.harness]
 
   switch (run.state) {
     case 'working':
@@ -331,6 +331,7 @@ type Trouble = { error: string; reason?: string; anyway?: { label: string; go: (
 
 export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
   const { run, isLoaded, error, problem: damaged, start, stop, retry, decline, answer, draft, reply } = useIdeaRun(project.slug, idea.id)
+  const { data: harnesses } = useHarnesses()
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
   const [isPending, setPending] = React.useState(false)
   const box = React.useRef<HTMLElement>(null)
@@ -405,7 +406,7 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
         )}
       </div>
       <p className={`run-status ${isUnwritten ? 'run-refused' : 'muted'}`} role="status">
-        {run === null ? (error ?? 'Has your own Claude or Codex judge whether this status is right, from what is on GitHub.') : statusLine(run)}
+        {run === null ? (error ?? `Has your own ${harnesses?.map(one => one.name).join(' or ') ?? 'agent'} judge whether this status is right, from what is on GitHub.`) : statusLine(run, nameOf(harnesses, run.harness))}
       </p>
       {run === null && damaged !== null && <div className="notice">{damaged}</div>}
       {trouble !== null && (
@@ -453,7 +454,7 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
               ) : (
                 <RoundForm
                   key={`${run.id}/${run.turns.length}`}
-                  agent={HARNESS_NAMES[run.harness]}
+                  agent={nameOf(harnesses, run.harness)}
                   questions={questions}
                   drafts={turn.drafts}
                   isOpen={turn.before.isOpen}

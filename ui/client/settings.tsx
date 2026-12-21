@@ -1,7 +1,7 @@
 // The Settings page: whether Skill runs are on, in which harness and with
 // which model, for the machine and for this project, and whether each
-// harness is ready. Every
-// choice is the app's own Filter; a model's name is a Field with an Input.
+// harness is ready. Every choice is the app's own Filter; a model's name is
+// a Field with an Input.
 import * as React from 'react'
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { Input } from '@ui-sdk/react/input'
@@ -200,7 +200,7 @@ function ModelSetting({ harness, where, value, inherited, onSave }: {
 }
 
 function HarnessState({ harness }: { harness: HarnessStatus }) {
-  const { name, state, billing, loginCommand } = harness
+  const { name, state, billing, loginCommand, planName, apiKeyHelp } = harness
 
   return (
     <div className="harness">
@@ -226,13 +226,10 @@ function HarnessState({ harness }: { harness: HarnessStatus }) {
         </div>
       )}
       {state === 'unknown' && <p className="notice">{name} didn't say whether it is signed in. Updating it may help. To sign in again, run {loginCommand} in a terminal.</p>}
-      {billing === 'subscription' && <p className="muted">Skill runs use your {harness.id === 'codex' ? 'ChatGPT plan' : 'subscription'}.</p>}
+      {billing === 'subscription' && <p className="muted">Skill runs use your {planName}.</p>}
       {billing === 'api-key' && (
         <p className="notice">
-          Skill runs would be billed to an API key, not to your subscription.{' '}
-          {harness.id === 'codex'
-            ? 'Codex was signed in with one: run codex logout, then codex login, to use your ChatGPT plan.'
-            : 'If a variable such as ANTHROPIC_API_KEY holds the key, unset it and restart the UI from a new session.'}
+          Skill runs would be billed to an API key, not to your {planName}. {apiKeyHelp}
         </p>
       )}
       {billing === 'other' && <p className="notice">{name} is signed in with a token or through a cloud provider, so Skill runs may be billed outside your subscription.</p>}

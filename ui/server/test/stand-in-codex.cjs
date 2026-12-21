@@ -5,7 +5,7 @@
 // in `<file>.seen`.
 // CommonJS, so it runs from any folder.
 const { spawn } = require('node:child_process')
-const { appendFileSync, readFileSync, writeFileSync } = require('node:fs')
+const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs')
 const { createInterface } = require('node:readline')
 
 const args = process.argv.slice(2)
@@ -72,10 +72,22 @@ const turn = async (turnId, params) => {
     const toolItem = { type: 'dynamicToolCall', id: callId, namespace: null, tool, arguments: call.arguments, status: 'inProgress', contentItems: null, success: null, durationMs: null }
 
     item('item/started', toolItem, turnId)
-    const answer = await ask('item/tool/call', { threadId: THREAD, turnId, callId, namespace: null, tool, arguments: call.arguments })
+    const asking = ask('item/tool/call', { threadId: THREAD, turnId, callId, namespace: null, tool, arguments: call.arguments })
+
+    // A call Codex doesn't wait for: the turn goes on.
+    if (call.isNotWaiting) {
+      continue
+    }
+
+    const answer = await asking
 
     item('item/completed', { ...toolItem, status: answer.result?.success ? 'completed' : 'failed', contentItems: answer.result?.contentItems ?? null, success: answer.result?.success ?? null }, turnId)
     results.push({ text: `${answer.result?.success ? 'ok' : 'error'}: ${answer.result?.contentItems?.[0]?.text}`, url: null })
+  }
+
+  // Goes on only once this file is there.
+  while (plan.waitFor !== undefined && !existsSync(plan.waitFor)) {
+    await new Promise(resolve => setTimeout(resolve, 25))
   }
 
   // Something a Skill run must never see.

@@ -192,6 +192,10 @@ const inputOf = (run: SkillRun, turn: RunTurn, target: SkillTarget, writeCommand
   }
 }
 
+// "Neither A nor B", or "None of A, B and C", of the harnesses by name.
+const noneOf = (names: readonly string[]): string =>
+  names.length === 2 ? `Neither ${names[0]} nor ${names[1]}` : `None of ${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`
+
 const isSameIdea = (one: IdeaState, other: IdeaState): boolean =>
   one.isOpen === other.isOpen && String([...one.statuses].sort()) === String([...other.statuses].sort()) && String([...one.linked].sort()) === String([...other.linked].sort())
 
@@ -512,14 +516,15 @@ export const createRuns = (deps: Deps) => {
       return harnessOf(named)
     }
 
-    const installed = (await harnessStatuses(deps)).filter(status => status.state !== 'not-installed')
+    const statuses = await harnessStatuses(deps)
+    const installed = statuses.filter(status => status.state !== 'not-installed')
 
     if (installed.length === 1 && installed[0] !== undefined) {
       return harnessOf(installed[0].id)
     }
 
     return installed.length === 0
-      ? { reason: 'not-ready', error: 'Neither Claude nor Codex is on this machine\'s PATH. Settings says what to do.' }
+      ? { reason: 'not-ready', error: `${noneOf(statuses.map(status => status.name))} is on this machine's PATH. Settings says what to do.` }
       : { reason: 'not-ready', error: `${installed.map(status => status.name).join(' and ')} are both installed. Choose the one Skill runs use in Settings.` }
   }
 

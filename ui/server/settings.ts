@@ -1,13 +1,13 @@
 // The Skill run settings: whether the UI may start skills, in which harness,
-// and with which model. The machine has defaults and each project may override them. They
-// have a file of their own, because /dev-skills-ui rewrites ui-settings.json
-// (the server's address and token).
+// and with which model. The machine has defaults and each project may
+// override them. They have a file of their own, because /dev-skills-ui
+// rewrites ui-settings.json (the server's address and token).
 
 import { join } from 'node:path'
 
 import type { Deps } from './deps.ts'
 import { isModel } from './harness.ts'
-import { HARNESS_IDS } from './harness-list.ts'
+import { HARNESS_IDS, isHarness } from './harness-list.ts'
 import { samePath } from './registry.ts'
 import type { HarnessId, SkillRunChoices, SkillRunSettings } from './types.ts'
 
@@ -20,8 +20,6 @@ const perHarness = <T>(of: (id: HarnessId) => T): Record<HarnessId, T> =>
   Object.fromEntries(HARNESS_IDS.map(id => [id, of(id)])) as Record<HarnessId, T>
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
-
-const isHarness = (value: unknown): value is HarnessId => HARNESS_IDS.some(one => one === value)
 
 const choices = (value: unknown): SkillRunChoices => {
   const { enabled, harness, models } = isObject(value) ? value : {}
@@ -89,12 +87,12 @@ export const parseChange = (input: unknown): Change | null => {
     !isEnabledValid ||
     !isHarnessValid ||
     !isObject(models) ||
-    !Object.entries(models).every(([id, model]) => HARNESS_IDS.some(one => one === id) && (model === null || isModel(model)))
+    !Object.entries(models).every(([id, model]) => isHarness(id) && (model === null || isModel(model)))
   ) {
     return null
   }
 
-  return { scope, ...(enabled === undefined ? {} : { enabled }), ...(harness === undefined ? {} : { harness: harness as HarnessId | null }), models }
+  return { scope, ...(enabled === undefined ? {} : { enabled }), ...(harness === undefined ? {} : { harness }), models }
 }
 
 const applied = (before: SkillRunChoices, change: Change): SkillRunChoices => ({

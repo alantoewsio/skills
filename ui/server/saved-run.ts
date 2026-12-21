@@ -29,6 +29,9 @@ const shaped =
   value =>
     isObject(value) && Object.entries(checks).every(([name, check]) => check(value[name]))
 
+const isAnswer: Check = value =>
+  isObject(value) && (value.kind === 'accepted' || (value.kind === 'text' && isText(value.text)) || (value.kind === 'choice' && Number.isSafeInteger(value.choice)))
+
 const isIdeaState = shaped({ statuses: listOf(isStatus), isOpen: isFlag, linked: listOf(Number.isSafeInteger) })
 
 const isTurnOf = (idea: number): Check => {
@@ -37,7 +40,9 @@ const isTurnOf = (idea: number): Check => {
   return shaped({
     startedAt: isDate,
     endedAt: orNull(isDate),
-    answers: orNull(listOf(value => isObject(value) && isText(value.kind) && (value.kind !== 'text' || isText(value.text)))),
+    answers: orNull(listOf(isAnswer)),
+    aside: orNull(shaped({ text: isText, round: value => Number.isSafeInteger(value) && (value as number) > 0 })),
+    drafts: listOf(orNull(isAnswer)),
     before: isIdeaState,
     isOutdated: isFlag,
     change: orNull(isChange),

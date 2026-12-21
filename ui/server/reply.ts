@@ -75,8 +75,9 @@ const parseQuestion = (raw: unknown, format: ChangeFormat): Question | string =>
 }
 
 // The reply, checked; or what is wrong with it. The harness was given the
-// schema, but what it hands back is still only what an agent wrote.
-export const parseReply = (raw: unknown, format: ChangeFormat): RunReply | string => {
+// schema, but what it hands back is still only what an agent wrote. With
+// `isRoundOpen`, asking nothing leaves the Round that is open as it is.
+export const parseReply = (raw: unknown, format: ChangeFormat, isRoundOpen = false): RunReply | string => {
   if (!isObject(raw) || !isText(raw.message) || typeof raw.isFinished !== 'boolean' || !Array.isArray(raw.evidence) || !Array.isArray(raw.questions)) {
     return 'it is not in the format the page can show'
   }
@@ -104,7 +105,7 @@ export const parseReply = (raw: unknown, format: ChangeFormat): RunReply | strin
     return 'it proposes more than one change at once'
   }
 
-  if (raw.isFinished === questions.length > 0) {
+  if (raw.isFinished === questions.length > 0 && !(isRoundOpen && !raw.isFinished)) {
     return raw.isFinished ? 'it says it is finished and still asks something' : 'it is neither finished nor asking anything'
   }
 

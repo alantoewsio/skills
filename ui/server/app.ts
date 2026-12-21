@@ -9,7 +9,7 @@ import type { Deps } from './deps.ts'
 import { harnessStatuses } from './harnesses.ts'
 import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
-import { createRuns, parseAnswers, parseStart } from './runs.ts'
+import { createRuns, parseAnswers, parseAside, parseDrafts, parseStart } from './runs.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
 
 export const COOKIE = 'dev_skills_ui'
@@ -230,7 +230,29 @@ export const createApp = (deps: Deps) => {
         const run = given === null ? 'incomplete' : await runs.answer(entry, idea, given)
 
         if (run === 'incomplete') {
-          return reply(400, { error: 'Answer every question of the Round, each by accepting it or in your own words (up to 10,000 characters).' })
+          return reply(400, { error: 'Answer every question of the Round, each by accepting it, by another of its choices, or in your own words (up to 10,000 characters).' })
+        }
+
+        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+      }
+
+      if (method === 'POST' && verb === 'draft') {
+        const given = parseDrafts(await readBody(request))
+        const run = given === null ? 'incomplete' : await runs.draft(entry, idea, given)
+
+        if (run === 'incomplete') {
+          return reply(400, { error: 'Those are not answers to the questions of this Round.' })
+        }
+
+        return run === null || run === 'stale' ? noLonger(run) : reply(200, { run })
+      }
+
+      if (method === 'POST' && verb === 'reply') {
+        const given = parseAside(await readBody(request))
+        const run = given === null ? 'incomplete' : await runs.reply(entry, idea, given)
+
+        if (run === 'incomplete') {
+          return reply(400, { error: 'Say something (up to 10,000 characters), with the answers given so far.' })
         }
 
         return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })

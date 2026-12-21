@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { DATA, fail, fake, when } from './harness.ts'
 import type { Answer, Fake } from './harness.ts'
 import { answers, checked, idea, result, RIGHT, runOf, server, settled, SETTINGS, start, tell, unlocked, WRONG } from './run-driver.ts'
-import type { RunRead, RunReply, RunsOverview, SkillRun } from '../types.ts'
+import type { Question, RunRead, RunReply, RunsOverview, SkillRun } from '../types.ts'
 
 // A Skill run after the server stopped, and a turn that is tried again. What
 // becomes of the processes is in restart.spec.ts.
@@ -332,4 +332,59 @@ test("a saved run that can't be read is reported, and the project and the other 
 
   // No saved run is no problem.
   assert.deepEqual(await open(await server()), { run: null, problem: null })
+})
+
+// ------------------------------------------------- a Round of many questions
+
+const ask = (text: string, change: Question['change'] = null): Question => ({ text, recommended: 'Yes', choices: ['No'], change })
+const ROUND: RunReply = {
+  message: 'Two questions.',
+  evidence: [],
+  isFinished: false,
+  questions: [ask('Offline first?'), ask('Move #42 to done?', { kind: 'idea-status', idea: 42, from: 'development', to: 'done' })],
+}
+const DRAFTS = [{ kind: 'choice', choice: 0 }, null]
+
+test('answers drafted on a Round survive a restart', async () => {
+  const { on, run } = await checked(ROUND)
+
+  assert.equal((await tell(on, 'draft', { id: run.id, round: 1, answers: DRAFTS })).status, 200)
+  const next = await restart(on)
+
+  assert.deepEqual((await shown(next)).turns[0]?.drafts, DRAFTS)
+})
+
+test('a reply without finishing that was cut off is sent again on Retry, and the Round it left open comes back with its drafts', async () => {
+  const { on, run } = await checked(ROUND)
+
+  await runOf(await tell(on, 'reply', { id: run.id, round: 1, text: 'Why offline?', answers: DRAFTS }))
+  const next = await restart(on)
+  const cut = await shown(next)
+
+  assert.equal(cut.state, 'interrupted')
+  const again = await runOf(await retry(next, cut))
+
+  assert.deepEqual(again.turns.at(-1)?.aside, { text: 'Why offline?', round: 1 })
+  assert.equal(resumed(next), 'talk-1')
+  assert.match(next.programs[0]?.input ?? '', /Why offline\?/)
+  assert.deepEqual(unlocked(next.programs[0]?.argv).commands, [])
+  // It answers, and asks nothing new: the open Round is asked again.
+  const waiting = await endTurn(next, { message: 'Because trains.', evidence: [], isFinished: false, questions: [] })
+
+  assert.equal(waiting.state, 'waiting')
+  assert.deepEqual(waiting.turns.at(-1)?.reply?.questions, ROUND.questions)
+  assert.deepEqual(waiting.turns.at(-1)?.drafts, DRAFTS)
+})
+
+test('a Round whose write was cut off is asked again with its other answers kept, and the yes to the change left out', async () => {
+  const { on, run } = await checked(ROUND)
+
+  await runOf(await tell(on, 'answer', { id: run.id, round: 1, answers: [{ kind: 'text', text: 'Yes, offline' }, { kind: 'accepted' }] }))
+  const next = await restart(on)
+  const asked = await runOf(await retry(next, await shown(next)))
+
+  assert.equal(asked.state, 'waiting')
+  assert.deepEqual(asked.turns.at(-1)?.reply, ROUND)
+  assert.deepEqual(asked.turns.at(-1)?.drafts, [{ kind: 'text', text: 'Yes, offline' }, null])
+  assert.equal(next.programs.length, 0)
 })

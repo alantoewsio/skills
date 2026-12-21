@@ -27,7 +27,13 @@ The first one is **Check**, on every Idea's page except one that was merged away
 - **Decline** ends the check and changes nothing.
 - **Send** gives it an answer in your own words, such as what it missed. That leads to a new proposal and never to a write, whatever you type.
 
-**Stop** ends a check that is still working. If it was making a change, the page says what was and wasn't written. The Ideas list marks an Idea whose check needs your answer. You can leave the page and come back, or open it in a second tab, and find the same check.
+**Stop** ends a check that is still working. If it was making a change, the page says what was and wasn't written. The Ideas list marks an Idea whose check needs your answer. Earlier questions stay on the page, collapsed, with what you answered. You can leave the page and come back, or open it in a second tab, and find the same check.
+
+The questions a Skill run asks together are a **Round**. Check asks one at a time, but the page can take a Round of many, for the skills that come later. Each question then has its recommended answer, the other choices, and **In my own words**:
+
+- **Accept all** gives the recommended answer to the questions you haven't answered and leaves the others alone.
+- **Submit** turns on once every question is answered. If you accepted a change, the page shows it again right above the button, and the button says so.
+- **Reply without finishing** asks or tells the agent something first. Your answers are kept, and nothing is written.
 
 ## When to reach for it
 
@@ -68,6 +74,10 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 **What can a check do on my machine?** Read, and nothing else until you accept a proposal. The agent has no shell. It can read files in the project and in the plugin's own folder, and it can ask for commands from a fixed list: the reads that `/check-idea` names, `git fetch origin --tags` (which updates only what your clone knows of GitHub), and the sync script's preview of that one Idea. The server compares every word of a command with that list, so extra options, pipes and other commands are refused, and the page shows what was refused. Your own Claude settings, permission rules, hooks and MCP servers are left out, and so are the project's.
 
 **What does Accept allow?** The change you were shown, on that Idea, for the agent's next turn only: swapping the status label, closing or reopening the Issue to match, and creating the new status's label if the repo lacks it. The server writes out those exact commands itself, from the proposal's data and the Idea as it is on GitHub, never from the agent's text. Any other write is refused, and the turn after it can only read again. A proposal for another Idea, from a status the Idea doesn't have, or to `rejected` fails the check, so there is nothing to accept.
+
+**Does Accept all accept a change too?** Yes, when a question you haven't answered proposes one. The page says so beside the button, and again above **Submit**. Nothing is sent or written until you submit, so you can still pick another answer.
+
+**Are my answers saved before I submit?** Yes, as you give them, so they survive a reload or a server restart. After a reply without finishing, the agent may change a question; that one needs a new answer, and the unchanged ones keep theirs.
 
 **I accepted, and got a new proposal instead.** The Idea's status, links or open state changed after the check read it. Nothing was written, and the new proposal goes by what the Idea has now.
 

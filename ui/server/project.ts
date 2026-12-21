@@ -2,7 +2,6 @@
 // Every read is a command through the runner, so tests answer them.
 
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 import { findCreateCommand, findRecordCommands } from '../../hooks/backlog.ts'
 import {
@@ -24,6 +23,7 @@ import {
 import type { NativeLink, NativeLinks } from './derive.ts'
 import type { Deps, RunResult } from './deps.ts'
 import { parseRemote } from './registry.ts'
+import { syncShippedScript } from './skills.ts'
 import type { Entry } from './registry.ts'
 import type {
   Branch,
@@ -258,7 +258,11 @@ const publishedRelease = async (deps: Deps, path: string): Promise<{ tag: string
 
 // One Idea as GitHub has it now, or null when the Issue isn't an Idea. A
 // closed one with no status was merged into another.
-export const loadIdea = async (deps: Deps, entry: Entry, id: number): Promise<(IdeaState & { isMergedAway: boolean }) | null> => {
+// An Idea as loadIdea reads it: its state, and whether it was merged into
+// another Idea (closed with no status), which leaves it nothing to check.
+export type FoundIdea = IdeaState & { isMergedAway: boolean }
+
+export const loadIdea = async (deps: Deps, entry: Entry, id: number): Promise<FoundIdea | null> => {
   const out = await ok(deps, entry.path, ['gh', 'issue', 'view', String(id), '--json', ISSUE_FIELDS])
   const [issue] = readIssues(`[${out}]`)
   const idea = issue === undefined ? null : ideaOf(issue)
@@ -395,13 +399,11 @@ export const loadProject = async (deps: Deps, entry: Entry, options: { fetch: bo
   }
 }
 
-const SYNC_SCRIPT = fileURLToPath(new URL('../../skills/engineering/sync-shipped/scripts/sync-shipped.mjs', import.meta.url))
-
 // How many changes the sync-shipped script would make, from its preview,
 // which writes nothing. Read on its own: it takes a few seconds, and the
 // project shouldn't wait for it.
 export const loadWaiting = async (deps: Deps, entry: Entry): Promise<Waiting> => {
-  const result = await deps.run([process.execPath, SYNC_SCRIPT, '--preview', '--json'], { cwd: entry.path })
+  const result = await deps.run([process.execPath, syncShippedScript(deps.pluginRoot), '--preview', '--json'], { cwd: entry.path })
 
   if (result.code !== 0) {
     return { count: null, problem: firstLine(result.stderr).replace(/^sync-shipped: /, '') || `exit code ${result.code}` }

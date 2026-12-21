@@ -350,6 +350,50 @@ test('a run billed to an API key starts only once the user agrees', async () => 
   }
 })
 
+test('every later turn asks again when the run would now be billed to an API key', async () => {
+  const signedIn = (authMethod: string) => ({ code: 0, stdout: JSON.stringify({ loggedIn: true, authMethod }), stderr: '' })
+  const billing = { status: signedIn('claude.ai') }
+  const on = await server({ answers: [when(['claude', '--setting-sources', '', 'auth', 'status'], () => billing.status)] })
+  const cut = async () => {
+    on.programs.at(-1)?.end({ code: 1, stderr: 'usage limit' })
+
+    return settled(on)
+  }
+  const asked = async (answer: Response) => {
+    assert.equal(answer.status, 409)
+    assert.equal(((await answer.json()) as StartProblem).reason, 'billing')
+  }
+
+  const { run } = await checked(WRONG, on)
+
+  // An API key appears between turns: answer, reply and retry each stop and ask.
+  billing.status = signedIn('api_key')
+  const round = { id: run.id, round: 1 }
+
+  await asked(await tell(on, 'answer', { ...round, answers: [{ kind: 'text', text: 'Not yet.' }] }))
+  await asked(await tell(on, 'reply', { ...round, text: 'Why?', answers: [null] }))
+  assert.equal(on.programs.length, 1)
+
+  // Agreed once for this run, later turns go on without asking.
+  await runOf(await tell(on, 'reply', { ...round, text: 'Why?', answers: [null], isBillingAccepted: true }))
+  const failed = await cut()
+
+  assert.equal(failed.state, 'failed')
+  await runOf(await tell(on, 'retry', { id: run.id, round: failed.turns.length }))
+  assert.equal(on.programs.length, 3)
+
+  // A run agreed to at its start goes on without asking.
+  const agreed = await server({ answers: [when(['claude'], signedIn('api_key'))] })
+
+  await runOf(await start(agreed, { skill: 'check', idea: 42, isBillingAccepted: true }))
+  agreed.programs.at(-1)?.print(result(WRONG))
+  agreed.programs.at(-1)?.end()
+  const waiting = await settled(agreed)
+
+  await runOf(await tell(agreed, 'answer', { id: waiting.id, round: 1, answers: [{ kind: 'text', text: 'Not yet.' }] }))
+  assert.equal(agreed.programs.length, 2)
+})
+
 test('a harness that is missing or signed out is named, with what to do', async () => {
   const missing = await problem(await server({ answers: [when(['claude'], notFound)] }))
   const signedOut = await problem(await server({ answers: [when(['claude'], { code: 1, stdout: '{"loggedIn":false}', stderr: '' })] }))

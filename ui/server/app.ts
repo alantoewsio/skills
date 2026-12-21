@@ -6,10 +6,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { runAction } from './actions.ts'
 import type { Deps } from './deps.ts'
-import { harnessStatuses } from './harnesses.ts'
+import { harnessStatuses } from './harness-list.ts'
 import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
-import { createRuns, parseAnswers, parseAside, parseDrafts, parseStart } from './runs.ts'
+import { createRuns, parseAnswers, parseAside, parseDrafts, parseRetry, parseStart } from './runs.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
 
 export const COOKIE = 'dev_skills_ui'
@@ -259,8 +259,13 @@ export const createApp = (deps: Deps) => {
       }
 
       if (method === 'POST' && verb === 'retry') {
-        const input = ((await readBody(request)) ?? {}) as { id?: unknown; round?: unknown }
-        const run = await runs.retry(entry, idea, String(input.id), Number(input.round))
+        const given = parseRetry(await readBody(request))
+
+        if (given === null) {
+          return reply(400, { error: 'A retry names the run and its Round, and whether you agree to a run billed to an API key.' })
+        }
+
+        const run = await runs.retry(entry, idea, given)
 
         return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
       }

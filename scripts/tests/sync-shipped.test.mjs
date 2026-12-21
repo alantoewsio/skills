@@ -3,9 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("../../skills/engineering/sync-shipped/scripts/sync-shipped.mjs", import.meta.url));
@@ -56,9 +56,22 @@ const idea = (number, status, linked, over = {}) => ({
 
 const WRITES = /^gh (issue (edit|close|reopen|comment)|label create)/;
 
+// Stand-in program files named `gh` and `git` in `dir`, for the script to
+// find: the fake answers in their place.
+const programs = (dir, names = ["gh", "git"]) => {
+  mkdirSync(dir, { recursive: true });
+  for (const name of names) {
+    const file = join(dir, process.platform === "win32" ? `${name}.exe` : name);
+    writeFileSync(file, "");
+    chmodSync(file, 0o755);
+  }
+  return dir;
+};
+
 function world(t, state, { trackerDoc } = {}) {
   const root = mkdtempSync(join(tmpdir(), "sync-shipped-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = programs(join(root, "bin"));
   const file = join(root, "state.json");
   writeFileSync(file, JSON.stringify({ ...DEFAULTS, root, ...state }));
   if (trackerDoc !== undefined) {
@@ -66,12 +79,20 @@ function world(t, state, { trackerDoc } = {}) {
     writeFileSync(join(root, "docs/agents/issue-tracker.md"), trackerDoc);
   }
   const read = () => JSON.parse(readFileSync(file, "utf8"));
-  const exec = (...args) => {
+  // `path` is the PATH the script gets, `cwd` the folder it runs in.
+  const execIn = ({ path = bin, cwd = root }, ...args) => {
     const before = read().ran.length;
-    const result = spawnSync(process.execPath, ["--import", preload, script, ...args], { encoding: "utf8", env: { ...process.env, SYNC_SHIPPED_FAKE: file } });
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PATH"));
+    const result = spawnSync(process.execPath, ["--import", preload, script, ...args], { cwd, encoding: "utf8", env: { ...env, PATH: path, SYNC_SHIPPED_FAKE: file } });
     return { ...result, writes: read().ran.slice(before).map((argv) => argv.join(" ")).filter((line) => WRITES.test(line)) };
   };
+  const exec = (...args) => execIn({}, ...args);
   return {
+    root,
+    bin,
+    execIn,
+    // Each program the script started, as it named it.
+    spawned: () => read().spawned ?? [],
     exec,
     labels: (number) => read().issues.find((issue) => issue.number === number).labels ?? [],
     // The report, with each list as short lines.
@@ -472,4 +493,27 @@ test("the template's own placeholder names no releases repo", (t) => {
   const report = world(t, pending, { trackerDoc: "- **Releases repo**: `<owner>/<repo>`. This project publishes its releases there.\n" }).sync();
 
   assert.equal(report.changes[0], "#1 development > shipped v1.0.0");
+});
+
+test("gh and git are started by their full path from PATH, never from the folder it runs in", (t) => {
+  const { root, bin, execIn, spawned } = world(t, { issues: [closed(1)], prs: [{ number: 11, commit: "merge", closes: [1] }] });
+  // The checked project carries programs of the same names, and PATH also
+  // names folders by relative paths, which would lead into it.
+  const project = programs(join(root, "project"));
+  const empty = join(root, "empty");
+  mkdirSync(empty);
+
+  assert.equal(execIn({ cwd: project, path: [".", "project", bin].join(delimiter) }, "--preview").status, 0);
+  const started = new Set(spawned());
+  assert.deepEqual(
+    [...started].sort(),
+    ["gh", "git"].map((name) => join(bin, process.platform === "win32" ? `${name}.exe` : name)),
+  );
+
+  // With none on PATH it stops, and the project's own are never tried.
+  const before = spawned().length;
+  const missing = execIn({ cwd: project, path: [".", empty].join(delimiter) }, "--preview");
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /no (gh|git) program on PATH/);
+  assert.equal(spawned().length, before);
 });

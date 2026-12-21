@@ -8,9 +8,9 @@ import { Radio, RadioGroup, RadioIndicator } from '@ui-sdk/react/radio'
 import { Textarea } from '@ui-sdk/react/textarea'
 
 import { Button } from './components.tsx'
+import { ANSWER_LENGTH, isClosingStatus } from '../server/shared.ts'
 import type { Answer, Change, Drafts, IdeaStatus, Question, RunTurn } from '../server/types.ts'
 
-export const ANSWER_LENGTH = 10_000
 const TYPING_PAUSE_MS = 500
 
 const StatusBadge = ({ status }: { status: IdeaStatus | null }) =>
@@ -19,7 +19,7 @@ const StatusBadge = ({ status }: { status: IdeaStatus | null }) =>
 // Drawn from the same data the server builds the permission from, the
 // Issue's closing or reopening included.
 export const Proposal = ({ change, isOpen, label, id }: { change: Change; isOpen: boolean; label: string; id?: string }) => {
-  const closes = change.to === 'done' || change.to === 'shipped'
+  const closes = isClosingStatus(change.to)
 
   return (
     <p className="run-change" id={id}>

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import type { Command } from './commands.ts'
 import type { ChangeFormat } from './reply.ts'
 import { IDEA_STATUSES } from './derive.ts'
+import { isClosingStatus } from './shared.ts'
 import type { Change, IdeaState, IdeaStatus, RunnableSkill } from './types.ts'
 
 export type SkillTarget = {
@@ -37,18 +38,21 @@ const statusOf = (raw: unknown): IdeaStatus | null => IDEA_STATUSES.find(one => 
 // The one status an Idea carries; null when it carries none, or several.
 export const singleStatus = ({ statuses }: IdeaState): IdeaStatus | null => (statuses.length === 1 ? (statuses[0] ?? null) : null)
 
-const isClosedStatus = (status: IdeaStatus): boolean => status === 'done' || status === 'shipped'
-
 // Whether the Idea is as a change should leave it: that status and no other,
 // and its Issue open or closed to match.
-export const isAsChanged = ({ to }: Change, idea: IdeaState): boolean => singleStatus(idea) === to && idea.isOpen !== isClosedStatus(to)
+export const isAsChanged = ({ to }: Change, idea: IdeaState): boolean => singleStatus(idea) === to && idea.isOpen !== isClosingStatus(to)
+
+// The sync-shipped script of the plugin at `pluginRoot`, with forward
+// slashes: a listed command is matched word for word, and this is the word.
+export const syncShippedScript = (pluginRoot: string): string =>
+  join(pluginRoot, 'skills', 'engineering', 'sync-shipped', 'scripts', 'sync-shipped.mjs').replaceAll('\\', '/')
 
 // The commands under "On GitHub" in /check-idea's SKILL.md; keep the two in
 // step. No `gh api`: the same command can write.
 const ideaReadCommands = ({ idea, repo, releasesRepo, pluginRoot }: SkillTarget): Command[] => {
   const issues = ['gh', 'issue', 'list', '--state', 'all', '--limit', '200', '--search']
   const releases = ['gh', 'release', 'list', '--limit', '100', '--json', '<fields>']
-  const syncScript = join(pluginRoot, 'skills', 'engineering', 'sync-shipped', 'scripts', 'sync-shipped.mjs').replaceAll('\\', '/')
+  const syncScript = syncShippedScript(pluginRoot)
 
   return [
     ['gh', 'repo', 'view', '--json', '<fields>'],
@@ -79,7 +83,7 @@ const statusCommands = ({ idea, to }: Change, { statuses, isOpen }: IdeaState, l
     ...(labels.includes(label) ? [] : [['gh', 'label', 'create', label]]),
     ['gh', 'issue', 'edit', id, ...statuses.filter(one => one !== to).flatMap(one => ['--remove-label', `idea:${one}`]), '--add-label', label],
     // Closing one that is closed does nothing, and the tracker doc says so.
-    ...(isClosedStatus(to) ? [['gh', 'issue', 'close', id, '--reason', 'completed']] : isOpen ? [] : [['gh', 'issue', 'reopen', id]]),
+    ...(isClosingStatus(to) ? [['gh', 'issue', 'close', id, '--reason', 'completed']] : isOpen ? [] : [['gh', 'issue', 'reopen', id]]),
   ]
 }
 

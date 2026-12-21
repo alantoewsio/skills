@@ -30,3 +30,4 @@ The agent gets no shell. It asks for commands through one tool of ours, which co
 - Being signed in to the Claude desktop app does not sign in the `claude` program. The UI checks first and names the login command.
 - Skill runs are saved, so a page reload or a server restart resumes at the same Round. An Idea has at most one unfinished run.
 - Check works in the project's own folder, since it changes no files. Later skills that write code each get their own worktree.
+- Check may still run `git fetch origin --tags`, because `/check-idea` stops without fresh refs and it updates only the clone's view of the code host, never the working files.

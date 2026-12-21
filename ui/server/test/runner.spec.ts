@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 
-import { realRunner } from '../deps.ts'
+import { runProgram } from '../run-program.ts'
 
 // The real runner against a stand-in program installed the way npm installs
 // one: a .cmd shim on Windows, an executable script elsewhere.
@@ -29,13 +29,13 @@ const install = async () => {
 test('a program npm installed runs, with its arguments and environment as given', async () => {
   const bin = await install()
   const env = { PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, SystemRoot: process.env.SystemRoot, MARK: 'mine' }
-  const result = await realRunner(['stand-in', '', 'a b', '"&calc%PATH%'], { cwd: tmpdir(), env })
+  const result = await runProgram(['stand-in', '', 'a b', '"&calc%PATH%'], { cwd: tmpdir(), env })
 
   assert.equal(result.code, 0, result.stderr)
   assert.deepEqual(JSON.parse(result.stdout), { args: ['', 'a b', '"&calc%PATH%'], mark: 'mine' })
 })
 
 test('a program that is not there is told apart from one that fails', async () => {
-  assert.equal((await realRunner(['no-such-program-here'], { cwd: tmpdir() })).isNotFound, true)
-  assert.equal((await realRunner(['node', '-e', 'process.exit(1)'], { cwd: tmpdir() })).isNotFound, undefined)
+  assert.equal((await runProgram(['no-such-program-here'], { cwd: tmpdir() })).isNotFound, true)
+  assert.equal((await runProgram(['node', '-e', 'process.exit(1)'], { cwd: tmpdir() })).isNotFound, undefined)
 })

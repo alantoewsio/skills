@@ -314,6 +314,9 @@ export type SkillRun = {
   harness: HarnessId
   // As the settings named it when the run started; null is the harness's own.
   model: string | null
+  // The user agreed to this run being billed to an API key, at its start or
+  // on a later turn. Asked again on no later turn of the run.
+  isBillingAccepted: boolean
   // The harness's own id for the conversation, which later turns continue.
   conversation: string | null
   state: RunState

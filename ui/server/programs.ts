@@ -74,6 +74,13 @@ export const findProgram = async (name: string, env: Env): Promise<string[] | nu
   return null
 }
 
+// A program of Windows itself, by its full path.
+export const windowsProgram = (env: Env, file: string): string => {
+  const named = Object.entries(env).find(([key]) => key.toUpperCase() === 'SYSTEMROOT')?.[1] ?? ''
+
+  return join(isAbsolute(named) ? named : 'C:\\Windows', 'System32', file)
+}
+
 // The user's own Claude settings that share the session's prefix. Everything
 // else with it is dropped, so a variable a later Claude Code adds is too.
 const USERS_OWN =

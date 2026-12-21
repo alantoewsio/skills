@@ -48,11 +48,11 @@ const readBody = async (request: IncomingMessage): Promise<unknown> => {
 }
 
 // A Skill run that was replaced (null), or a Round that was answered or ended
-// already, perhaps in another tab.
+// already, or a turn that was tried again already.
 const noLonger = (run: null | 'stale'): Reply =>
   run === null
     ? reply(404, { error: 'That Skill run is gone: the Idea has a newer one, or none.' })
-    : reply(409, { error: 'That question is no longer waiting for an answer.' })
+    : reply(409, { error: 'This check has moved on, perhaps in another tab.' })
 
 // Writes come only from the UI's own pages (or the command): JSON, and no
 // cross-site Origin.
@@ -65,7 +65,7 @@ const isSameOrigin = (request: IncomingMessage): boolean => {
 export const createApp = (deps: Deps) => {
   const saveSettings = createSettingsWriter(deps)
   const runs = createRuns(deps)
-  let lastRequest = deps.now().getTime()
+  let lastActive = deps.now().getTime()
 
   const route = async (request: IncomingMessage): Promise<Reply> => {
     const url = new URL(request.url ?? '/', 'http://localhost')
@@ -222,7 +222,7 @@ export const createApp = (deps: Deps) => {
       const idea = Number(id)
 
       if (method === 'GET' && verb === undefined) {
-        return reply(200, { run: await runs.read(entry, idea) })
+        return reply(200, await runs.read(entry, idea))
       }
 
       if (method === 'POST' && verb === 'answer') {
@@ -232,6 +232,13 @@ export const createApp = (deps: Deps) => {
         if (run === 'incomplete') {
           return reply(400, { error: 'Answer every question of the Round, each by accepting it or in your own words (up to 10,000 characters).' })
         }
+
+        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+      }
+
+      if (method === 'POST' && verb === 'retry') {
+        const input = ((await readBody(request)) ?? {}) as { id?: unknown; round?: unknown }
+        const run = await runs.retry(entry, idea, String(input.id), Number(input.round))
 
         return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
       }
@@ -271,7 +278,7 @@ export const createApp = (deps: Deps) => {
   }
 
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
-    lastRequest = deps.now().getTime()
+    lastActive = deps.now().getTime()
     let result: Reply
 
     try {
@@ -292,5 +299,17 @@ export const createApp = (deps: Deps) => {
     response.end(result.body)
   }
 
-  return { handle, idleMs: () => deps.now().getTime() - lastRequest }
+  // How long nothing has happened. A Skill run at work counts as something;
+  // one that waits for an answer doesn't, because it is saved.
+  const idleMs = (): number => {
+    const now = deps.now().getTime()
+
+    if (runs.isWorking()) {
+      lastActive = now
+    }
+
+    return now - lastActive
+  }
+
+  return { handle, idleMs, close: runs.close }
 }

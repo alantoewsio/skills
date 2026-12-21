@@ -1,11 +1,12 @@
 // Runs a program that prints lines as it works, takes its input on stdin,
 // and can be ended together with everything it started.
 
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
-import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
 
+import { endTree } from './end-tree.ts'
 import { findProgram } from './programs.ts'
 import type { Env } from './programs.ts'
 
@@ -23,34 +24,18 @@ export type Streamer = (argv: readonly string[], options: StreamOptions) => Stre
 
 const STDERR_KEPT = 8_000
 
-const endTree = (child: ChildProcess, env: Env): Promise<void> => {
-  const { pid } = child
+// A guard stands between the server and the program (guard.ts), so that a
+// server that is killed outright takes the program with it. Node says on
+// stderr that running TypeScript is experimental, where the program's own
+// errors are read.
+const GUARD = ['--disable-warning=ExperimentalWarning', fileURLToPath(new URL('./guard.ts', import.meta.url))]
 
-  if (pid === undefined || child.exitCode !== null || child.signalCode !== null) {
-    return Promise.resolve()
+const stopProgram = async (child: ChildProcess, env: Env): Promise<void> => {
+  if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+    await endTree(child.pid, env)
+    // Does nothing when the tree is gone, as it should be.
+    child.kill('SIGKILL')
   }
-
-  if (process.platform === 'win32') {
-    const root = Object.entries(env).find(([name]) => name.toUpperCase() === 'SYSTEMROOT')?.[1] ?? 'C:\\Windows'
-
-    return new Promise(resolve => {
-      execFile(join(root, 'System32', 'taskkill.exe'), ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => {
-        // Does nothing when the tree is gone, as it should be.
-        child.kill()
-        resolve()
-      })
-    })
-  }
-
-  // The program leads its own process group, so the signal reaches all of it.
-  // Nothing in it has a write to finish: it is ended at once.
-  try {
-    process.kill(-pid, 'SIGKILL')
-  } catch {
-    // Already gone.
-  }
-
-  return Promise.resolve()
 }
 
 export const realStreamer: Streamer = ([name = '', ...args], { cwd, env, input, onLine }) => {
@@ -69,13 +54,14 @@ export const realStreamer: Streamer = ([name = '', ...args], { cwd, env, input, 
       return { code: 1, stderr: '' }
     }
 
-    const [file = '', ...before] = program
-    const started = spawn(file, [...before, ...args], {
+    const started = spawn(process.execPath, [...GUARD, ...program, ...args], {
       cwd,
       env,
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
       windowsHide: true,
-      detached: process.platform !== 'win32',
+      // Its own process group. On Windows, also out of the group of children
+      // that Node ends with itself: the guard has to outlive the server.
+      detached: true,
     })
     let stderr = ''
 
@@ -85,6 +71,7 @@ export const realStreamer: Streamer = ([name = '', ...args], { cwd, env, input, 
     })
     // A program that ends without reading its input breaks the pipe.
     started.stdin.on('error', () => undefined)
+    started.stdio[3]?.on('error', () => undefined)
     started.stdin.end(input)
     const lines = createInterface({ input: started.stdout }).on('line', onLine)
     const linesEnd = new Promise<void>(resolve => lines.on('close', () => resolve()))
@@ -112,7 +99,7 @@ export const realStreamer: Streamer = ([name = '', ...args], { cwd, env, input, 
       isStopped = true
 
       if (child !== null) {
-        await endTree(child, env)
+        await stopProgram(child, env)
       }
 
       await done

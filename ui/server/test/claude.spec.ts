@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { realStreamer } from '../stream-program.ts'
 import { issue } from './fixture.ts'
 import { DATA, fake, registryWith, when } from './harness.ts'
+import { install, isRunning } from './real-programs.ts'
 import type { SkillRun } from '../types.ts'
 
 // The Claude adapter through the API, against a stand-in `claude` installed
@@ -16,15 +17,6 @@ import type { SkillRun } from '../types.ts'
 // write down each time they are started.
 
 const STAND_IN = fileURLToPath(new URL('./stand-in-claude.cjs', import.meta.url))
-
-const install = async (bin: string, name: string, script: string) => {
-  if (process.platform === 'win32') {
-    await writeFile(join(bin, `${name}.cmd`), `@ECHO off\r\nendLocal & "%_prog%"  "%dp0%\\${script}" %*\r\n`)
-  } else {
-    await writeFile(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${join(bin, script)}" "$@"\n`)
-    await chmod(join(bin, name), 0o755)
-  }
-}
 
 const setUp = async (plan: Record<string, unknown>) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'dev-skills-ui-test-')))
@@ -43,9 +35,9 @@ const setUp = async (plan: Record<string, unknown>) => {
     join(bin, 'noted.js'),
     `require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + '\\n'); console.log('ran', process.cwd(), Object.keys(process.env).filter(name => /^CLAUDE/.test(name)).length)`,
   )
-  await install(bin, 'claude', 'stand-in-claude.cjs')
-  await install(bin, 'gh', 'noted.js')
-  await install(bin, 'git', 'noted.js')
+  await install(bin, 'claude', join(bin, 'stand-in-claude.cjs'))
+  await install(bin, 'gh', join(bin, 'noted.js'))
+  await install(bin, 'git', join(bin, 'noted.js'))
 
   // Programs a repo could carry under the same names. They must never run.
   for (const name of ['claude', 'gh', 'git']) {
@@ -92,7 +84,7 @@ const setUp = async (plan: Record<string, unknown>) => {
     plan: (next: Record<string, unknown>) => writeFile(planFile, JSON.stringify(next)),
     seen: async () => JSON.parse(await readFile(`${planFile}.seen`, 'utf8')) as { args: string[]; input: string; cwd: string; env: string[] },
     started: async () => (await readFile(log, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line) as string[]),
-    childPid: async () => Number(await readFile(`${planFile}.child`, 'utf8')),
+    childPid: async () => (JSON.parse(await readFile(`${planFile}.pids`, 'utf8')) as number[])[1] ?? 0,
   }
 }
 
@@ -271,16 +263,6 @@ test("Claude's own error reaches the run", async () => {
   assert.equal(run.state, 'failed')
   assert.deepEqual(run.turns[0]?.error, { source: 'harness', message: 'Not logged in · Please run /login' })
 })
-
-const isRunning = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
-
-    return true
-  } catch {
-    return false
-  }
-}
 
 test('Stop ends Claude and what Claude started', async () => {
   const setup = await setUp({ isEndless: true })

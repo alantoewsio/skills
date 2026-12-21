@@ -39,6 +39,12 @@ export type Fake = {
   get: (path: string) => Promise<Response>
   post: (path: string, body: unknown) => Promise<Response>
   stopped: () => boolean
+  // Moves the server's clock on.
+  pass: (minutes: number) => void
+  // What main.ts asks before it stops an idle server, in minutes.
+  idleMinutes: () => number
+  // What main.ts does before the server ends.
+  close: () => Promise<void>
 }
 
 const normal = (path: string) => path.replaceAll('\\', '/')
@@ -53,6 +59,7 @@ export const fake = async (
   const programs: Program[] = []
   const answers = [...(options.answers ?? [])]
   let isStopped = false
+  let passed = 0
   let temps = 0
 
   const memory: Files = {
@@ -138,7 +145,7 @@ export const fake = async (
     dataDir: DATA,
     token: options.token ?? TOKEN,
     version: '9.9.9',
-    now: () => new Date(options.now ?? '2026-12-17T12:00:00Z'),
+    now: () => new Date(Date.parse(options.now ?? '2026-12-17T12:00:00Z') + passed),
     host: '127.0.0.1',
     port: 4747,
     stop: () => {
@@ -166,6 +173,11 @@ export const fake = async (
     post: (path, body) =>
       fetch(`${url}${path}`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) }),
     stopped: () => isStopped,
+    pass: minutes => {
+      passed += minutes * 60_000
+    },
+    idleMinutes: () => app.idleMs() / 60_000,
+    close: app.close,
   }
 }
 

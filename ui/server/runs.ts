@@ -1,6 +1,7 @@
 // Skill runs: starting one, following its turns, and ending it. Each Idea has
 // one saved run, its latest, in a file of its own in the data folder. A run is
-// saved after every change, so a reload or a second tab reads the same one.
+// saved after every change, so a reload, a second tab or the next server reads
+// the same one.
 
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -12,10 +13,11 @@ import { harnessOf } from './harnesses.ts'
 import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
 import type { Entry } from './registry.ts'
 import { INSTRUCTIONS, parseReply, replySchema } from './reply.ts'
+import { parseRun } from './saved-run.ts'
 import { readSettings } from './settings.ts'
 import { isAsChanged, isRunnable, singleStatus, SKILLS } from './skills.ts'
 import type { SkillTarget } from './skills.ts'
-import type { Answer, Change, IdeaState, RunnableSkill, RunsOverview, RunState, RunStep, RunTurn, SkillRun, StartProblem, Written } from './types.ts'
+import type { Answer, Change, IdeaState, RunnableSkill, RunRead, RunsOverview, RunState, RunStep, RunTurn, SkillRun, StartProblem, Written } from './types.ts'
 
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 const STEPS_KEPT = 500
@@ -141,6 +143,8 @@ export const createRuns = (deps: Deps) => {
   const live = new Map<string, Live>()
   const queues = new Map<string, Promise<unknown>>()
   const saves = new Map<string, Promise<unknown>>()
+  // The server is stopping, so no turn starts any more.
+  let isClosing = false
   const now = () => deps.now().toISOString()
 
   // What starts, answers or ends an Idea's run goes one at a time, so of two
@@ -168,30 +172,36 @@ export const createRuns = (deps: Deps) => {
     return mine
   }
 
-  const readSaved = async (path: string): Promise<SkillRun | null> => {
+  // A file that is there but can't be used is told apart from none at all.
+  const readSaved = async (path: string, idea: number): Promise<SkillRun | null | 'damaged'> => {
     try {
-      const saved = JSON.parse(await deps.files.read(path)) as { version?: unknown; run?: SkillRun }
-
-      return saved.version === 1 && saved.run !== undefined ? saved.run : null
+      return parseRun(JSON.parse(await deps.files.read(path)), idea) ?? 'damaged'
     } catch {
-      return null
+      return (await deps.files.exists(path)) ? 'damaged' : null
     }
   }
 
-  const read = async (entry: Entry, idea: number): Promise<SkillRun | null> => {
+  const load = async (entry: Entry, idea: number): Promise<RunRead> => {
     const path = pathOf(deps.dataDir, entry, idea)
     const working = live.get(path)
 
     if (working !== undefined) {
-      return working.run
+      return { run: working.run, problem: null }
     }
 
     await saves.get(path)
-    const run = await readSaved(path)
+    const run = await readSaved(path, idea)
+
+    if (run === 'damaged') {
+      return { run: null, problem: `The last check of #${idea} was saved in ${path}, and that file can't be read. A new check replaces it.` }
+    }
 
     // Its program ended with the server that started it.
-    return run?.state === 'working' && !live.has(path) ? { ...run, state: 'interrupted' } : run
+    return { run: run?.state === 'working' && !live.has(path) ? { ...run, state: 'interrupted' } : run, problem: null }
   }
+
+  // A damaged run counts as none: there is nothing left to go on with.
+  const read = async (entry: Entry, idea: number): Promise<SkillRun | null> => (await load(entry, idea)).run
 
   const endTurn = (run: SkillRun, turn: RunTurn, state: RunState) => {
     turn.endedAt = now()
@@ -220,6 +230,35 @@ export const createRuns = (deps: Deps) => {
   // The user is told what GitHub says, never what the agent says it did.
   const writtenOf = (change: Change, found: IdeaState | string): Written =>
     typeof found === 'string' ? { idea: null, error: found, isAsAccepted: false } : { idea: found, error: null, isAsAccepted: isAsChanged(change, found) }
+
+  // What the page reads. When the server stopped during a turn that could
+  // write, the Idea is read first, to tell what was written.
+  const open = async (entry: Entry, idea: number): Promise<RunRead> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+    const isUntold = ({ run }: RunRead) => {
+      const turn = run?.turns.at(-1)
+
+      return run?.state === 'interrupted' && turn?.change != null && (turn.written === null || turn.written.error !== null)
+    }
+    const found = await load(entry, idea)
+
+    if (!isUntold(found)) {
+      return found
+    }
+
+    return inOrder(path, async () => {
+      const again = await load(entry, idea)
+      const turn = again.run?.turns.at(-1)
+
+      if (again.run !== null && turn?.change != null && isUntold(again)) {
+        turn.written = writtenOf(turn.change, await look(entry, idea))
+        turn.endedAt = now()
+        await save(path, again.run).catch(() => undefined)
+      }
+
+      return again
+    })
+  }
 
   // Ends a turn with what its program gave back.
   const settle = async (working: Live, turn: RunTurn, end: TurnEnd, entry: Entry, target: SkillTarget): Promise<void> => {
@@ -266,6 +305,10 @@ export const createRuns = (deps: Deps) => {
 
   // Starts the run's next turn and returns once it is saved as working.
   const startTurn = async (path: string, run: SkillRun, entry: Entry, target: SkillTarget, { writeCommands, ...plan }: Plan): Promise<void> => {
+    if (isClosing) {
+      throw new Error('The dev-skills UI is stopping, so nothing was started.')
+    }
+
     const skill = SKILLS[run.skill]
     const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, error: null }
     const working: Live = { run, turn: null, isStopping: false }
@@ -286,6 +329,11 @@ export const createRuns = (deps: Deps) => {
       release()
 
       throw error
+    }
+
+    // Saved as working, so the next server offers to try it again.
+    if (isClosing) {
+      return release()
     }
 
     const onStep = (step: RunStep) => {
@@ -459,6 +507,63 @@ export const createRuns = (deps: Deps) => {
     })
   }
 
+  // Goes on with a run whose last turn was cut off or failed, in the same
+  // conversation. A turn that could only read runs again. One that could write
+  // never does: when its change isn't there, its proposal is asked again and
+  // needs a new click, or, when the Idea has changed since, a new proposal.
+  // `stale` when that turn is no longer the last, or didn't end that way.
+  const retry = (entry: Entry, idea: number, id: string, round: number): Promise<SkillRun | StartProblem | null | 'stale'> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+
+    return inOrder(path, async () => {
+      const run = await find(entry, idea, id)
+      const turn = run?.turns.at(-1)
+
+      if (run === null || turn === undefined) {
+        return null
+      }
+
+      if ((run.state !== 'interrupted' && run.state !== 'failed') || round !== run.turns.length) {
+        return 'stale'
+      }
+
+      if (!(await readSettings(deps, entry.path)).effective.enabled) {
+        return { reason: 'off', error: 'Skill runs are off. Turn them on in Settings.' }
+      }
+
+      const before = await look(entry, idea)
+
+      if (typeof before === 'string') {
+        return { reason: 'idea', error: `Nothing was started: ${before}.` }
+      }
+
+      const { answers, change } = turn
+      const isSame = isSameIdea(turn.before, before)
+
+      if (change !== null) {
+        turn.written = writtenOf(change, before)
+      }
+
+      turn.endedAt ??= now()
+
+      const isDone = turn.written?.isAsAccepted === true
+
+      if (change !== null && (isDone || isSame)) {
+        turn.error = null
+        turn.reply = isDone ? turn.reply : (run.turns.at(-2)?.reply ?? null)
+        run.state = isDone ? 'finished' : 'waiting'
+        run.endedAt = isDone ? now() : null
+        await save(path, run)
+
+        return run
+      }
+
+      await startTurn(path, run, entry, await targetOf(entry, idea), { answers, before, isOutdated: change !== null || turn.isOutdated, change: null, writeCommands: [] })
+
+      return run
+    })
+  }
+
   // Ends an unfinished run, and its program with everything it started. When
   // that turn could write, the Idea is read to tell what was written. An
   // ended run stays as it is.
@@ -528,11 +633,30 @@ export const createRuns = (deps: Deps) => {
   const overview = async (entry: Entry): Promise<RunsOverview> => {
     const files = await deps.files.list(folderOf(deps.dataDir, entry))
     const ideas = files.flatMap(file => file.match(/idea-(\d+)\.json$/)?.[1] ?? []).map(Number)
-    const runs = (await Promise.all(ideas.map(idea => read(entry, idea)))).filter(run => run !== null)
+    const found = await Promise.all(ideas.map(async idea => ({ idea, ...(await load(entry, idea)) })))
+    const runs = found.flatMap(({ run }) => run ?? [])
     const writes = runs.flatMap(run => run.turns).flatMap(turn => (turn.written === null || turn.endedAt === null ? [] : [turn.endedAt]))
 
-    return { unfinished: runs.filter(run => !isEnded(run)).map(({ idea, state }) => ({ idea, state })), lastWriteAt: writes.sort().at(-1) ?? null }
+    return {
+      unfinished: runs.filter(run => !isEnded(run)).map(({ idea, state }) => ({ idea, state })),
+      damaged: found.filter(({ problem }) => problem !== null).map(({ idea }) => idea),
+      lastWriteAt: writes.sort().at(-1) ?? null,
+    }
   }
 
-  return { read, overview, start, answer, stop, decline }
+  // Ends every program at work, for a server that is stopping. Their runs
+  // stay saved as they are, so the next server finds them interrupted.
+  const close = async (): Promise<void> => {
+    isClosing = true
+    await Promise.allSettled(
+      [...live.values()].map(working => {
+        working.isStopping = true
+
+        return working.turn?.stop()
+      }),
+    )
+    await Promise.allSettled([...queues.values(), ...saves.values()])
+  }
+
+  return { read: open, overview, start, answer, retry, stop, decline, close, isWorking: () => live.size > 0 }
 }

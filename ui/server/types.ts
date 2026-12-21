@@ -290,6 +290,8 @@ export type RunTurn = {
   // Null until a turn that may write has ended.
   written: Written | null
   steps: RunStep[]
+  // The agent's reply. When a turn was cut off before it made the accepted
+  // change, a retry puts the reply that proposed it here, to be asked again.
   reply: RunReply | null
   error: RunError | null
 }
@@ -314,9 +316,14 @@ export type SkillRun = {
 // who may start it anyway.
 export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea'; error: string }
 
-// A project's Skill runs at a glance: the ones that haven't ended, and when a
-// turn that could write last ended, which is when the project is read again.
-export type RunsOverview = { unfinished: { idea: number; state: RunState }[]; lastWriteAt: string | null }
+// An Idea's latest run, if it has one. `problem` says why a saved one can't
+// be shown.
+export type RunRead = { run: SkillRun; problem: null } | { run: null; problem: string | null }
+
+// A project's Skill runs at a glance: the ones that haven't ended, the Ideas
+// whose saved run can't be read, and when a turn that could write last ended,
+// which is when the project is read again.
+export type RunsOverview = { unfinished: { idea: number; state: RunState }[]; damaged: number[]; lastWriteAt: string | null }
 
 export type ActionResult =
   | { ok: true; message: string }

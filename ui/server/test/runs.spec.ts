@@ -263,16 +263,6 @@ test('Stop ends the harness, and what it still says changes nothing', async () =
   assert.equal((await read(on))?.state, 'working')
 })
 
-test('a run whose server is gone reads as interrupted, and can be ended', async () => {
-  const first = await server()
-  const run = await runOf(await start(first))
-  const second = await fake({ files: Object.fromEntries(first.files), answers: answers() })
-
-  assert.equal((await read(second))?.state, 'interrupted')
-  assert.equal((await runOf(await tell(second, 'stop', { id: run.id }))).state, 'stopped')
-  first.programs[0]?.end()
-})
-
 // ---------------------------------------------------------------- failures
 
 test("a harness error is shown in the harness's own words", async () => {

@@ -6,6 +6,7 @@
 //     {"ok":true} or {"error":"port-taken"} / {"error":"<why>"}.
 //   node main.ts serve --data <dir> --host <ip> --port <n>
 //     the server itself, in the foreground; it stops after 30 idle minutes.
+//     Stopping it ends every Skill run's harness; the runs stay saved.
 //   node main.ts open <url>       opens the URL in the default browser.
 //   node main.ts forget --data <dir> --path <folder>
 //     drops a project from the registry, whether or not the server runs.
@@ -77,6 +78,10 @@ const asset = async (path: string) => {
   }
 }
 
+// How long a stop waits for the harnesses to end before the server ends
+// anyway, and their guards (guard.ts) with it. /dev-skills-ui waits 3 seconds.
+const CLOSE_MS = 2_000
+
 const serve = (dataDir: string, host: string, port: number) => {
   const server = createServer()
   const app = createApp({
@@ -91,16 +96,27 @@ const serve = (dataDir: string, host: string, port: number) => {
     now: () => new Date(),
     host,
     port,
-    stop: () => server.close(() => process.exit(0)),
+    stop: () => void stop(),
     asset,
   })
+
+  // The harnesses end first: a new server can't start while this one holds
+  // the port, so it never meets a harness of the old one.
+  const stop = async () => {
+    await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, CLOSE_MS))])
+    server.close(() => process.exit(0))
+    server.closeAllConnections()
+  }
+
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    process.on(signal, () => void stop())
+  }
 
   server.on('request', (request, response) => void app.handle(request, response))
   server.listen(port, host)
   setInterval(() => {
     if (app.idleMs() > IDLE_MS) {
-      server.close(() => process.exit(0))
-      server.closeAllConnections()
+      void stop()
     }
   }, 60_000).unref()
 }

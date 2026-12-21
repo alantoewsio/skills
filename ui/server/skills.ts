@@ -73,6 +73,8 @@ const ideaReadCommands = ({ idea, repo, releasesRepo, pluginRoot }: SkillTarget)
   ]
 }
 
+const IDEA_LABELS = ['idea', ...IDEA_STATUSES.map(status => `idea:${status}`)]
+
 // The write commands of the tracker doc's "Set status", for one move.
 const statusCommands = ({ idea, to }: Change, { statuses, isOpen }: IdeaState, labels: readonly string[]): Command[] => {
   const id = String(idea)
@@ -80,7 +82,8 @@ const statusCommands = ({ idea, to }: Change, { statuses, isOpen }: IdeaState, l
 
   return [
     ['gh', 'label', 'list', '--search', 'idea'],
-    ...(labels.includes(label) ? [] : [['gh', 'label', 'create', label]]),
+    // The tracker doc has every missing Idea label made before the first write.
+    ...IDEA_LABELS.filter(name => !labels.includes(name)).map(name => ['gh', 'label', 'create', name]),
     ['gh', 'issue', 'edit', id, ...statuses.filter(one => one !== to).flatMap(one => ['--remove-label', `idea:${one}`]), '--add-label', label],
     // Closing one that is closed does nothing, and the tracker doc says so.
     ...(isClosingStatus(to) ? [['gh', 'issue', 'close', id, '--reason', 'completed']] : isOpen ? [] : [['gh', 'issue', 'reopen', id]]),

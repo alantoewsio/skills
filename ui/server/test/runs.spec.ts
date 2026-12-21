@@ -398,8 +398,12 @@ test('a harness that is missing or signed out is named, with what to do', async 
   const missing = await problem(await server({ answers: [when(['claude'], notFound)] }))
   const signedOut = await problem(await server({ answers: [when(['claude'], { code: 1, stdout: '{"loggedIn":false}', stderr: '' })] }))
 
+  const chosen = await problem(await server({ answers: [when(['claude'], notFound)], files: { [SETTINGS]: JSON.stringify({ machine: { enabled: true, harness: 'claude' } }) } }))
+
   assert.equal(missing.reason, 'not-ready')
-  assert.match(missing.error, /no Claude program/)
+  assert.match(missing.error, /Neither Claude nor Codex/)
+  assert.equal(chosen.reason, 'not-ready')
+  assert.match(chosen.error, /no Claude program/)
   assert.equal(signedOut.reason, 'not-ready')
   assert.match(signedOut.error, /claude auth login/)
 })

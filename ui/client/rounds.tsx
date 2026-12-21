@@ -140,7 +140,9 @@ function QuestionField({ question, number, isOpen, picked, onPick }: {
 
 // A Round of several questions. Every answer is saved as it is given, and
 // nothing goes to the agent before Submit or a reply without finishing.
-export function RoundForm({ questions, drafts, isOpen, isPending, onDraft, onSubmit, onReply, onEnd }: {
+export function RoundForm({ agent, questions, drafts, isOpen, isPending, onDraft, onSubmit, onReply, onEnd }: {
+  // The harness's name, as the page shows it.
+  agent: string
   questions: Question[]
   drafts: Drafts
   // Whether the Idea's Issue is open.
@@ -245,7 +247,7 @@ export function RoundForm({ questions, drafts, isOpen, isPending, onDraft, onSub
           {questions.length - missing} of {questions.length} answered.
           {missing === 0 && !willWrite && ' Submitting changes nothing on GitHub.'}
         </p>
-        {willWrite && <Proposal change={change} isOpen={isOpen} label="Submitting lets Claude change" />}
+        {willWrite && <Proposal change={change} isOpen={isOpen} label={`Submitting lets ${agent} change`} />}
       </div>
       {isUnsaved && (
         <p className="run-refused" role="alert">

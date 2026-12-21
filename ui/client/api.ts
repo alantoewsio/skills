@@ -95,6 +95,7 @@ export const useHarnesses = () => useResource<HarnessStatus[]>('/_/api/harnesses
 export type SettingsChange = {
   scope: 'machine' | 'project'
   enabled?: boolean | null
+  harness?: HarnessId | null
   models?: Partial<Record<HarnessId, string | null>>
 }
 

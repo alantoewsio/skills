@@ -1,5 +1,7 @@
 // Runs a program that prints lines as it works, takes its input on stdin,
-// and can be ended together with everything it started.
+// and can be ended together with everything it started. With `isTalking`,
+// stdin stays open after `input`, for a program that is spoken to line by
+// line while it runs.
 
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
@@ -10,7 +12,7 @@ import { endTree } from './end-tree.ts'
 import { findProgram } from './programs.ts'
 import type { Env } from './programs.ts'
 
-export type StreamOptions = { cwd: string; env: Env; input: string; onLine: (line: string) => void }
+export type StreamOptions = { cwd: string; env: Env; input: string; onLine: (line: string) => void; isTalking?: boolean }
 export type StreamEnd = { code: number; stderr: string; isNotFound?: boolean }
 
 export type Streamed = {
@@ -18,6 +20,8 @@ export type Streamed = {
   done: Promise<StreamEnd>
   // Ends the program and everything it started, and waits until it is gone.
   stop: () => Promise<void>
+  // More input, for a program started with `isTalking`. Dropped once it has ended.
+  write: (text: string) => void
 }
 
 export type Streamer = (argv: readonly string[], options: StreamOptions) => Streamed
@@ -38,9 +42,11 @@ const stopProgram = async (child: ChildProcess, env: Env): Promise<void> => {
   }
 }
 
-export const realStreamer: Streamer = ([name = '', ...args], { cwd, env, input, onLine }) => {
+export const realStreamer: Streamer = ([name = '', ...args], { cwd, env, input, onLine, isTalking = false }) => {
   let child: ChildProcess | null = null
   let isStopped = false
+  // What was written before the program had started.
+  let queued = ''
 
   const run = async (): Promise<StreamEnd> => {
     const program = await findProgram(name, env)
@@ -72,7 +78,14 @@ export const realStreamer: Streamer = ([name = '', ...args], { cwd, env, input, 
     // A program that ends without reading its input breaks the pipe.
     started.stdin.on('error', () => undefined)
     started.stdio[3]?.on('error', () => undefined)
-    started.stdin.end(input)
+
+    if (isTalking) {
+      started.stdin.write(input + queued)
+      queued = ''
+    } else {
+      started.stdin.end(input)
+    }
+
     const lines = createInterface({ input: started.stdout }).on('line', onLine)
     const linesEnd = new Promise<void>(resolve => lines.on('close', () => resolve()))
 
@@ -103,6 +116,13 @@ export const realStreamer: Streamer = ([name = '', ...args], { cwd, env, input, 
       }
 
       await done
+    },
+    write: text => {
+      if (child === null) {
+        queued += text
+      } else if (child.stdin?.writable === true) {
+        child.stdin.write(text)
+      }
     },
   }
 }

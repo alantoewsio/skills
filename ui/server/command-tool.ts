@@ -3,16 +3,16 @@
 //
 //   node command-tool.ts --cwd <project folder> --commands <JSON list>
 //
-// It holds the turn's whole list and refuses everything else. The agent is
-// given no shell, so this check is the wall.
+// It holds the turn's whole list and refuses everything else (listed.ts).
 
 import type { ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
-import { isAllowed, REFUSED, TOOL_INPUT, TOOL_NAME, toolDescription } from './commands.ts'
+import { REFUSED, TOOL_INPUT, TOOL_NAME, toolDescription } from './commands.ts'
 import type { Command } from './commands.ts'
+import { runListed } from './listed.ts'
+import type { ListedResult } from './listed.ts'
 import { harnessEnv } from './programs.ts'
-import { runProgram } from './run-program.ts'
 
 type Message = { id?: number | string; method?: string; params?: Record<string, unknown> }
 
@@ -22,24 +22,12 @@ const cwd = option('cwd')
 const commands = JSON.parse(option('commands')) as Command[]
 const running = new Set<ChildProcess>()
 
-// Nobody is there to answer a prompt, so a command that would ask fails.
-const env = { ...harnessEnv(process.env), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GH_PROMPT_DISABLED: '1' }
-
-const answer = (text: string, isError: boolean) => ({ content: [{ type: 'text', text }], isError })
+const answer = ({ text, isError }: ListedResult) => ({ content: [{ type: 'text', text }], isError })
 
 const call = async (params: Record<string, unknown> = {}) => {
   const { argv } = (params.arguments ?? {}) as { argv?: unknown }
 
-  if (params.name !== TOOL_NAME || !Array.isArray(argv) || !isAllowed(commands, argv)) {
-    return answer(REFUSED, true)
-  }
-
-  const [name = '', ...args] = argv as string[]
-  // The sync script runs in the server's own Node.
-  const result = await runProgram([name === 'node' ? process.execPath : name, ...args], { cwd, env, running })
-  const parts = [result.stdout.trimEnd(), result.stderr.trimEnd(), result.code === 0 ? '' : `(exit code ${result.code})`]
-
-  return answer(parts.filter(Boolean).join('\n') || '(no output)', result.code !== 0)
+  return answer(params.name === TOOL_NAME ? await runListed(commands, argv, { cwd, env: harnessEnv(process.env), running }) : { text: REFUSED, isError: true })
 }
 
 const handle = async ({ method, params }: Message): Promise<unknown> => {

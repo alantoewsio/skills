@@ -66,7 +66,7 @@ const setUp = async (plan: Record<string, unknown>) => {
   await install(bin, 'gh', join(bin, 'gh.js'))
   await writeFile(join(data, 'ui-settings.json'), JSON.stringify({ token: TOKEN }))
   await writeFile(join(data, 'ui-registry.json'), registryWith({ slug: 'app', path: project }))
-  await writeFile(join(data, 'skill-run-settings.json'), '{"machine":{"enabled":true}}')
+  await writeFile(join(data, 'skill-run-settings.json'), '{"machine":{"enabled":true,"harness":"claude"}}')
 
   const serve = async () => {
     const port = await freePort()

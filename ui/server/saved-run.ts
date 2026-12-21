@@ -2,7 +2,7 @@
 // another version, so everything the server and the page rely on is checked.
 
 import { IDEA_STATUSES } from './derive.ts'
-import { HARNESS_IDS } from './harnesses.ts'
+import { HARNESS_IDS } from './harness-list.ts'
 import { isRunnable } from './skills.ts'
 import type { RunState, SkillRun } from './types.ts'
 
@@ -73,6 +73,8 @@ export const parseRun = (saved: unknown, idea: number): SkillRun | null => {
     idea: value => value === idea,
     harness: value => HARNESS_IDS.some(one => one === value),
     model: orNull(isText),
+    // Not in a file saved before it was kept: the user is asked again.
+    isBillingAccepted: value => value === undefined || isFlag(value),
     conversation: orNull(isText),
     state: value => STATES.some(one => one === value),
     startedAt: isDate,
@@ -80,5 +82,5 @@ export const parseRun = (saved: unknown, idea: number): SkillRun | null => {
     turns: value => Array.isArray(value) && value.length > 0 && value.every(isTurnOf(idea)),
   })
 
-  return isRun(run) ? (run as SkillRun) : null
+  return isRun(run) ? ({ ...run, isBillingAccepted: run.isBillingAccepted === true } as SkillRun) : null
 }

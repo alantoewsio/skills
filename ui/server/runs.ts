@@ -8,12 +8,14 @@ import { join } from 'node:path'
 
 import type { Command } from './commands.ts'
 import type { Deps } from './deps.ts'
-import type { RunningTurn, TurnEnd, TurnRequest } from './harness.ts'
-import { harnessOf } from './harnesses.ts'
+import type { Harness, RunningTurn, TurnEnd, TurnRequest } from './harness.ts'
+import { harnessOf } from './harness-list.ts'
 import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
+import type { FoundIdea } from './project.ts'
 import type { Entry } from './registry.ts'
 import { INSTRUCTIONS, parseReply, replySchema } from './reply.ts'
 import { parseRun } from './saved-run.ts'
+import { ANSWER_LENGTH } from './shared.ts'
 import { readSettings } from './settings.ts'
 import { isAsChanged, isRunnable, singleStatus, SKILLS } from './skills.ts'
 import type { SkillTarget } from './skills.ts'
@@ -22,7 +24,6 @@ import type { Answer, Change, Drafts, IdeaState, RunnableSkill, RunRead, RunsOve
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 const STEPS_KEPT = 500
 const STEP_TEXT_KEPT = 1_000
-const ANSWER_LENGTH = 10_000
 
 export const isEnded = (run: SkillRun): boolean => FINAL.includes(run.state)
 
@@ -47,9 +48,25 @@ export const parseStart = (raw: unknown): StartRequest | null => {
     : null
 }
 
-export type AnswerRequest = { id: string; round: number; answers: Answer[] }
 export type DraftRequest = { id: string; round: number; answers: Drafts }
-export type AsideRequest = DraftRequest & { text: string }
+// A request that starts a turn. `isBillingAccepted` is as in StartRequest,
+// and holds for the rest of the run.
+type Billed = { isBillingAccepted: boolean }
+export type AnswerRequest = { id: string; round: number; answers: Answer[] } & Billed
+export type AsideRequest = DraftRequest & { text: string } & Billed
+export type RetryRequest = { id: string; round: number } & Billed
+
+// The user's yes to billing, and the rest of the request; null when the yes
+// isn't a yes or a no.
+const billedOf = (raw: unknown): { isBillingAccepted: boolean; rest: Record<string, unknown> } | null => {
+  if (typeof raw !== 'object' || raw === null) {
+    return null
+  }
+
+  const { isBillingAccepted = false, ...rest } = raw as Record<string, unknown>
+
+  return typeof isBillingAccepted === 'boolean' ? { isBillingAccepted, rest } : null
+}
 
 // What the user typed, trimmed; null when it is empty or too long.
 const parseText = (raw: unknown): string | null => (typeof raw === 'string' && raw.trim() !== '' && raw.length <= ANSWER_LENGTH ? raw.trim() : null)
@@ -95,22 +112,33 @@ export const parseDrafts = (raw: unknown): DraftRequest | null => {
 
 // The same, with no question left out.
 export const parseAnswers = (raw: unknown): AnswerRequest | null => {
-  const given = parseDrafts(raw)
+  const billed = billedOf(raw)
+  const given = billed === null ? null : parseDrafts(billed.rest)
 
-  return given === null || given.answers.includes(null) ? null : { ...given, answers: given.answers as Answer[] }
+  return billed === null || given === null || given.answers.includes(null) ? null : { ...given, answers: given.answers as Answer[], isBillingAccepted: billed.isBillingAccepted }
 }
 
 // The same as drafts, with what the user says instead of finishing.
 export const parseAside = (raw: unknown): AsideRequest | null => {
-  if (typeof raw !== 'object' || raw === null) {
+  const billed = billedOf(raw)
+
+  if (billed === null) {
     return null
   }
 
-  const { text: typed, ...rest } = raw as Record<string, unknown>
+  const { text: typed, ...rest } = billed.rest
   const text = parseText(typed)
   const given = parseDrafts(rest)
 
-  return text === null || given === null ? null : { ...given, text }
+  return text === null || given === null ? null : { ...given, text, isBillingAccepted: billed.isBillingAccepted }
+}
+
+// The turn to try again. Loosely read, as stop and decline are: it names a
+// run and a Round, and nothing in it reaches the agent.
+export const parseRetry = (raw: unknown): RetryRequest | null => {
+  const billed = billedOf(raw ?? {})
+
+  return billed === null ? null : { id: String(billed.rest.id), round: Number(billed.rest.round), isBillingAccepted: billed.isBillingAccepted }
 }
 
 // One per question, each something that question offers.
@@ -167,7 +195,8 @@ const inputOf = (run: SkillRun, turn: RunTurn, target: SkillTarget, writeCommand
 const isSameIdea = (one: IdeaState, other: IdeaState): boolean =>
   one.isOpen === other.isOpen && String([...one.statuses].sort()) === String([...other.statuses].sort()) && String([...one.linked].sort()) === String([...other.linked].sort())
 
-const stateOf = ({ statuses, isOpen, linked }: IdeaState): IdeaState => ({ statuses, isOpen, linked })
+// The Idea's state alone, as a turn saves it.
+const stateOf = ({ statuses, isOpen, linked }: FoundIdea): IdeaState => ({ statuses, isOpen, linked })
 
 // The answer that a question keeps from the Round a reply left open: only the
 // very same question does, so an acceptance never moves to another change.
@@ -449,20 +478,11 @@ export const createRuns = (deps: Deps) => {
       })
   }
 
-  const begin = async (path: string, entry: Entry, { skill, idea, isBillingAccepted }: StartRequest): Promise<SkillRun | StartProblem> => {
-    const known = await read(entry, idea)
-
-    if (known !== null && !isEnded(known)) {
-      return known
-    }
-
-    const { effective } = await readSettings(deps, entry.path)
-
-    if (!effective.enabled) {
-      return { reason: 'off', error: 'Skill runs are off. Turn them on in Settings.' }
-    }
-
-    const harness = harnessOf('claude')
+  // Whether the harness can take a turn now, as its status tells it. A turn
+  // that would be billed to an API key, or may be, waits for the user's yes,
+  // which holds for the rest of the run. Asked before every turn, since a
+  // key can appear between them.
+  const readiness = async (harness: Harness, isBillingAccepted: boolean): Promise<StartProblem | null> => {
     const status = await harness.status(deps)
 
     if (status.state === 'not-installed') {
@@ -481,6 +501,42 @@ export const createRuns = (deps: Deps) => {
       return { reason: 'billing', error: `${status.name} didn't say how it is signed in, so this run may be billed to an API key.` }
     }
 
+    return null
+  }
+
+  // The same for a run's next turn. Once it is ready, the user's yes is kept
+  // with the run.
+  const isReadyFor = async (run: SkillRun, isBillingAccepted: boolean): Promise<StartProblem | null> => {
+    const isAccepted = run.isBillingAccepted || isBillingAccepted
+    const problem = await readiness(harnessOf(run.harness), isAccepted)
+
+    if (problem === null) {
+      run.isBillingAccepted = isAccepted
+    }
+
+    return problem
+  }
+
+  const begin = async (path: string, entry: Entry, { skill, idea, isBillingAccepted }: StartRequest): Promise<SkillRun | StartProblem> => {
+    const known = await read(entry, idea)
+
+    if (known !== null && !isEnded(known)) {
+      return known
+    }
+
+    const { effective } = await readSettings(deps, entry.path)
+
+    if (!effective.enabled) {
+      return { reason: 'off', error: 'Skill runs are off. Turn them on in Settings.' }
+    }
+
+    const harness = harnessOf('claude')
+    const unready = await readiness(harness, isBillingAccepted)
+
+    if (unready !== null) {
+      return unready
+    }
+
     const found = await loadIdea(deps, entry, idea)
 
     if (found === null) {
@@ -497,6 +553,7 @@ export const createRuns = (deps: Deps) => {
       idea,
       harness: harness.id,
       model: effective.models[harness.id],
+      isBillingAccepted,
       conversation: null,
       state: 'working',
       startedAt: now(),
@@ -570,6 +627,11 @@ export const createRuns = (deps: Deps) => {
       const isOutdated = accepted !== null && !isSameIdea(asked.before, before)
       const change = isOutdated ? null : accepted
       const writeCommands = change === null ? [] : SKILLS[run.skill].writeCommands(change, before, await ideaLabels(deps, entry))
+      const unready = await isReadyFor(run, request.isBillingAccepted)
+
+      if (unready !== null) {
+        return unready
+      }
 
       await startTurn(path, run, entry, await targetOf(entry, idea), { answers, aside: null, before, isOutdated, change, writeCommands })
 
@@ -620,6 +682,11 @@ export const createRuns = (deps: Deps) => {
       }
 
       const target = await targetOf(entry, idea)
+      const unready = await isReadyFor(run, request.isBillingAccepted)
+
+      if (unready !== null) {
+        return unready
+      }
 
       asked.drafts = request.answers
       await startTurn(path, run, entry, target, { answers: null, aside: { text: request.text, round: request.round }, before, isOutdated: false, change: null, writeCommands: [] })
@@ -633,7 +700,7 @@ export const createRuns = (deps: Deps) => {
   // never does: when its change isn't there, its proposal is asked again and
   // needs a new click, or, when the Idea has changed since, a new proposal.
   // `stale` when that turn is no longer the last, or didn't end that way.
-  const retry = (entry: Entry, idea: number, id: string, round: number): Promise<SkillRun | StartProblem | null | 'stale'> => {
+  const retry = (entry: Entry, idea: number, { id, round, isBillingAccepted }: RetryRequest): Promise<SkillRun | StartProblem | null | 'stale'> => {
     const path = pathOf(deps.dataDir, entry, idea)
 
     return inOrder(path, async () => {
@@ -686,6 +753,12 @@ export const createRuns = (deps: Deps) => {
         await save(path, run)
 
         return run
+      }
+
+      const unready = await isReadyFor(run, isBillingAccepted)
+
+      if (unready !== null) {
+        return unready
       }
 
       await startTurn(path, run, entry, await targetOf(entry, idea), { answers, aside: change === null ? turn.aside : null, before, isOutdated: change !== null || turn.isOutdated, change: null, writeCommands: [] })

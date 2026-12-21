@@ -17,7 +17,7 @@ You invoke this by typing `/check-idea <id>`, and the [agent](https://www.aihero
 
 ## Prerequisites
 
-An issue tracker configured by [setup-dev-skills](https://aihero.dev/skills-setup-dev-skills), whose tracker doc has an `## Idea operations` section. To judge `done` and `shipped` it uses the rules of [sync-shipped](https://aihero.dev/skills-sync-shipped), so install that too. On GitHub it also needs `gh`, Node.js, and a clone with its full history.
+An issue tracker configured by [setup-dev-skills](https://aihero.dev/skills-setup-dev-skills), whose tracker doc has an `## Idea operations` section. To judge `done` and `shipped` it uses the rules of [sync-shipped](https://aihero.dev/skills-sync-shipped), so install that too. On GitHub it also needs `gh`, Node.js, and a clone with its full history. It runs `git fetch origin --tags` first, which updates only what that clone knows of GitHub and changes none of your files.
 
 ## The evidence for each status
 

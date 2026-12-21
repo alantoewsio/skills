@@ -8,8 +8,8 @@
 // Needs `gh` (signed in), `git`, and a clone with full history and tags. Exits
 // 1 when it can't read what it judges by, or when a write failed.
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 
 const USAGE = "usage: sync-shipped [<idea id>] [--preview] [--json]";
 const TRACKER_DOC = "docs/agents/issue-tracker.md";
@@ -21,8 +21,31 @@ class Stop extends Error {}
 
 // ---------------------------------------------------------------- Reading
 
+// A program's full path, from PATH alone; null when it isn't there. By its
+// bare name Windows would look in the current folder first, which is the
+// checked project's, so a `gh.exe` committed there would run instead.
+const found = new Map();
+const programOf = (name) => {
+  if (!found.has(name)) {
+    const isProgram = (file) => {
+      try {
+        if (process.platform !== "win32") accessSync(file, constants.X_OK);
+        return statSync(file).isFile();
+      } catch {
+        return false;
+      }
+    };
+    const dirs = (process.env.PATH ?? "").split(delimiter).map((dir) => dir.replace(/^"(.*)"$/, "$1")).filter(isAbsolute);
+    const file = process.platform === "win32" ? `${name}.exe` : name;
+    found.set(name, dirs.map((dir) => join(dir, file)).find(isProgram) ?? null);
+  }
+  return found.get(name);
+};
+
 const tryRun = (command, ...args) => {
-  const result = spawnSync(command, args, { encoding: "utf8", maxBuffer: 1024 * 1024 * 1024, windowsHide: true });
+  const program = programOf(command);
+  if (program === null) return { ok: false, out: "", error: `there is no ${command} program on PATH` };
+  const result = spawnSync(program, args, { encoding: "utf8", maxBuffer: 1024 * 1024 * 1024, windowsHide: true });
   const error = result.error?.message ?? result.stderr?.trim().split(/\r?\n/)[0];
   return { ok: result.status === 0, out: result.stdout ?? "", error: error || `${command} exited with ${result.status}` };
 };

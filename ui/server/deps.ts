@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import type { Env } from './programs.ts'
-import { runProgram } from './run-program.ts'
 import type { RunResult } from './run-program.ts'
 import type { Streamer } from './stream-program.ts'
 
@@ -48,8 +47,6 @@ export type Deps = {
   // A built client file by its path under the client folder, or null.
   asset: (path: string) => Promise<{ body: Buffer | string; type: string } | null>
 }
-
-export const realRunner: Runner = (argv, options) => runProgram(argv, options)
 
 const listAll = async (dir: string): Promise<string[]> => {
   const entries = await readdir(dir, { withFileTypes: true })

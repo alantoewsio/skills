@@ -83,11 +83,12 @@ Run each command on its own, exactly in this form, from the project's root, sinc
 | A spec's Tickets | `gh issue list --state all --limit 200 --search "parent-issue:<owner>/<repo>#<n>" --json number,title,state,stateReason,url` |
 | Its Tickets, when that finds none: the ones whose body names it as their parent | `gh issue list --state all --limit 200 --search "<n> in:body" --json number,title,body,state,stateReason,url` |
 | Pull requests for the Idea, a spec or a Ticket, one search each | `gh pr list --state all --limit 100 --search "<n>" --json number,title,body,state,mergedAt,headRefName,baseRefName,url` |
+| A merged pull request's merge commit | `gh pr view <n> --json mergeCommit` |
 | Branches on GitHub | `git ls-remote --heads origin` |
 | The latest merges and tags, needed by the commands below | `git fetch origin --tags` |
 | What a branch adds | `git log --oneline origin/<default branch>..origin/<branch>` |
 | Finished work | `node <sync-shipped's folder, as an absolute path>/scripts/sync-shipped.mjs <id> --preview`, with forward slashes |
-| Releases | `gh release list --limit 100 --json tagName,publishedAt,isDraft` |
+| Releases | `gh release list --limit 100 --json tagName,publishedAt,isDraft`. When the tracker doc names a **Releases repo**, `gh release list --limit 100 --json tagName,publishedAt,isDraft --repo <releases repo>` |
 | Which tags hold a commit | `git tag --contains <commit>` |
 | Branches and worktrees on this machine, when nothing on GitHub shows started work | `git branch -vv`, then `git worktree list`. If one follows a branch on GitHub that you didn't see, it was just pushed: read the branches and pull requests again |
 
@@ -100,7 +101,7 @@ The preview writes nothing, and it decides `done` and `shipped`:
 | Something is still open, or its work isn't on the default branch | Not `done`: judge by the other rows. When it adds that all the tickets are merged, it is unclear |
 | Its work is in no release | `done` |
 | The Idea's issue is open, or was closed as not planned | The status is right; mention the issue's state |
-| An early status, but its work is merged | `done`, or `shipped` when a release holds the merge commit, by the **Shipped** rule in `sync-shipped`'s `SKILL.md` (find the commit with `gh pr view <n> --json mergeCommit`) |
+| An early status, but its work is merged | `done`, or `shipped` when a release holds the merge commit, by the **Shipped** rule in `sync-shipped`'s `SKILL.md`, applied to the pull request's merge commit |
 | Couldn't trace to a commit | Unclear |
 | It carries more than one status | Judge by the other rows when something it links is still open, else unclear |
 | Nothing to change: it is some other status | It isn't known to be finished: judge by the other rows |

@@ -20,7 +20,9 @@ import { dirname, extname, join, normalize, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { createApp } from './app.ts'
-import { realFiles, realRunner } from './deps.ts'
+import { realFiles } from './deps.ts'
+import { windowsProgram } from './programs.ts'
+import { runProgram } from './run-program.ts'
 import { realStreamer } from './stream-program.ts'
 import { forget, readRegistry, writeRegistry } from './registry.ts'
 
@@ -85,7 +87,7 @@ const CLOSE_MS = 2_000
 const serve = (dataDir: string, host: string, port: number) => {
   const server = createServer()
   const app = createApp({
-    run: realRunner,
+    run: runProgram,
     stream: realStreamer,
     pluginRoot,
     files: realFiles,
@@ -174,7 +176,7 @@ const start = async (dataDir: string, host: string, port: number) => {
 const open = (url: string) => {
   const [command, ...args] =
     process.platform === 'win32'
-      ? ['rundll32', 'url.dll,FileProtocolHandler', url]
+      ? [windowsProgram(process.env, 'rundll32.exe'), 'url.dll,FileProtocolHandler', url]
       : process.platform === 'darwin'
         ? ['open', url]
         : ['xdg-open', url]

@@ -7,7 +7,7 @@ import { join } from 'node:path'
 
 import type { Deps } from './deps.ts'
 import { isModel } from './harness.ts'
-import { HARNESS_IDS } from './harnesses.ts'
+import { HARNESS_IDS } from './harness-list.ts'
 import { samePath } from './registry.ts'
 import type { HarnessId, SkillRunChoices, SkillRunSettings } from './types.ts'
 

@@ -9,7 +9,8 @@ import { toast } from '@ui-sdk/react/toast'
 
 import { relTime, useIdeaRun } from './api.ts'
 import { Button, Markdown } from './components.tsx'
-import { ANSWER_LENGTH, AnsweredQuestions, Proposal, RoundForm } from './rounds.tsx'
+import { AnsweredQuestions, Proposal, RoundForm } from './rounds.tsx'
+import { ANSWER_LENGTH } from '../server/shared.ts'
 import { go, href } from './router.ts'
 import type { Answer, Change, Idea, IdeaStatus, Project, Question, RunState, RunStep, RunTurn, SkillRun, Written } from '../server/types.ts'
 
@@ -320,7 +321,9 @@ function QuestionForm({ question, isOpen, isPending, onAnswer, onEnd }: {
   )
 }
 
-type Trouble = { error: string; reason?: string }
+// Why the last click started nothing. `anyway` sends it again with the
+// user's yes to billing, which the server asks for before any turn.
+type Trouble = { error: string; reason?: string; anyway?: { label: string; go: () => void } }
 
 export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
   const { run, isLoaded, error, problem: damaged, start, stop, retry, decline, answer, draft, reply } = useIdeaRun(project.slug, idea.id)
@@ -336,37 +339,32 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
     box.current?.focus()
   }
 
-  const check = (isBillingAccepted: boolean) =>
+  // Starts a turn. When the server first asks about billing, the user's
+  // yes (`label`) sends it again.
+  const attempt = (label: string, send: (isBillingAccepted: boolean) => Promise<Trouble | null>, isBillingAccepted = false): Promise<void> =>
     during(async () => {
       setTrouble(null)
+      const problem = await send(isBillingAccepted)
 
+      if (problem?.reason === 'off') {
+        toast(problem.error)
+        go(project.slug, 'settings')
+      } else {
+        setTrouble(problem === null ? null : { ...problem, ...(problem.reason === 'billing' ? { anyway: { label, go: () => void attempt(label, send, true) } } : {}) })
+      }
+    })
+
+  const check = () =>
+    attempt('Check anyway', async isBillingAccepted => {
       // A run that failed or was cut off is ended first: an Idea has one unfinished run.
       if (run !== null && (run.state === 'failed' || run.state === 'interrupted') && !(await stop(run))) {
-        return
+        return null
       }
 
-      const problem = await start(isBillingAccepted)
-
-      if (problem !== null && 'reason' in problem && problem.reason === 'off') {
-        toast(problem.error)
-        go(project.slug, 'settings')
-      } else {
-        setTrouble(problem)
-      }
+      return start(isBillingAccepted)
     })
 
-  const tryAgain = (current: SkillRun) =>
-    during(async () => {
-      setTrouble(null)
-      const problem = await retry(current)
-
-      if (problem !== null && 'reason' in problem && problem.reason === 'off') {
-        toast(problem.error)
-        go(project.slug, 'settings')
-      } else {
-        setTrouble(problem)
-      }
-    })
+  const tryAgain = (current: SkillRun) => attempt('Retry anyway', isBillingAccepted => retry(current, isBillingAccepted))
 
   const turn = run?.turns.at(-1)
   const canRetry = run?.state === 'interrupted' || run?.state === 'failed'
@@ -392,7 +390,7 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
           </Button>
         )}
         {canCheck && trouble?.reason !== 'billing' && (
-          <Button className="btn btn-small" data-pending={isPending ? '' : undefined} disabled={isPending} onClick={() => check(false)}>
+          <Button className="btn btn-small" data-pending={isPending ? '' : undefined} disabled={isPending} onClick={check}>
             {run === null ? 'Check' : 'Check again'}
           </Button>
         )}
@@ -409,10 +407,10 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
       {trouble !== null && (
         <div className="notice" role="alert">
           {trouble.error} {trouble.reason === 'not-ready' && <>See {settings}.</>}
-          {trouble.reason === 'billing' && (
+          {trouble.anyway !== undefined && (
             <div className="run-actions">
-              <Button className="btn btn-small" disabled={isPending} onClick={() => check(true)}>
-                Check anyway
+              <Button className="btn btn-small" disabled={isPending} onClick={trouble.anyway.go}>
+                {trouble.anyway.label}
               </Button>
               <Button
                 className="btn btn-small"
@@ -445,7 +443,7 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
                   question={question}
                   isOpen={turn.before.isOpen}
                   isPending={isPending}
-                  onAnswer={given => during(() => answer(run, [given]))}
+                  onAnswer={given => attempt('Send anyway', isBillingAccepted => answer(run, [given], isBillingAccepted))}
                   onEnd={() => during(() => (question.change === null ? stop(run) : decline(run)))}
                 />
               ) : (
@@ -457,15 +455,17 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
                   isPending={isPending}
                   onDraft={given => draft(run, given)}
                   onSubmit={(given, saved) =>
-                    during(async () => {
+                    attempt('Send anyway', async isBillingAccepted => {
                       await saved
-                      await answer(run, given)
+
+                      return answer(run, given, isBillingAccepted)
                     })
                   }
                   onReply={(text, given, saved) =>
-                    during(async () => {
+                    attempt('Send anyway', async isBillingAccepted => {
                       await saved
-                      await reply(run, text, given)
+
+                      return reply(run, text, given, isBillingAccepted)
                     })
                   }
                   onEnd={() => during(() => stop(run))}

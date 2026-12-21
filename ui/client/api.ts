@@ -294,7 +294,7 @@ export const useIdeaRun = (slug: string, idea: number) => {
     }
   }
 
-  const tell = async (verb: 'stop' | 'decline' | 'answer' | 'reply', body: Record<string, unknown>): Promise<boolean> => {
+  const tell = async (verb: 'stop' | 'decline', body: Record<string, unknown>): Promise<boolean> => {
     const { problem } = await send(`${path}/${verb}`, body)
 
     if (problem !== undefined) {
@@ -304,6 +304,23 @@ export const useIdeaRun = (slug: string, idea: number) => {
     }
 
     return problem === undefined
+  }
+
+  // Starts the run's next turn. The problem when the server asks the user
+  // about billing first; any other is shown at once, as `tell` does.
+  const next = async (verb: 'answer' | 'reply', body: Record<string, unknown>): Promise<StartProblem | null> => {
+    const { problem } = await send(`${path}/${verb}`, body)
+
+    if (problem !== undefined && 'reason' in problem && problem.reason === 'billing') {
+      return problem
+    }
+
+    if (problem !== undefined) {
+      toast.error(problem.error)
+      invalidate()
+    }
+
+    return null
   }
 
   return {
@@ -316,12 +333,13 @@ export const useIdeaRun = (slug: string, idea: number) => {
     start: async (isBillingAccepted: boolean) => (await send(`${base}/runs`, { skill: 'check', idea, isBillingAccepted })).problem ?? null,
     stop: (run: SkillRun) => tell('stop', { id: run.id }),
     // Tries a turn that was cut off or failed again. The problem, when nothing was started.
-    retry: async (run: SkillRun) => (await send(`${path}/retry`, { id: run.id, round: run.turns.length })).problem ?? null,
+    retry: async (run: SkillRun, isBillingAccepted: boolean) => (await send(`${path}/retry`, { id: run.id, round: run.turns.length, isBillingAccepted })).problem ?? null,
     decline: (run: SkillRun) => tell('decline', { id: run.id, round: run.turns.length }),
-    // One answer per question of the Round on screen. Whether it was sent.
-    answer: (run: SkillRun, answers: Answer[]) => tell('answer', { id: run.id, round: run.turns.length, answers }),
+    // One answer per question of the Round on screen. The billing question,
+    // when the server asks it first.
+    answer: (run: SkillRun, answers: Answer[], isBillingAccepted: boolean) => next('answer', { id: run.id, round: run.turns.length, answers, isBillingAccepted }),
     // What the user says instead, with the answers given so far.
-    reply: (run: SkillRun, text: string, answers: Drafts) => tell('reply', { id: run.id, round: run.turns.length, text, answers }),
+    reply: (run: SkillRun, text: string, answers: Drafts, isBillingAccepted: boolean) => next('reply', { id: run.id, round: run.turns.length, text, answers, isBillingAccepted }),
     // Keeps the answers given so far. Whether it is settled: saved, or no
     // longer wanted because the Round was answered or ended elsewhere.
     draft: async (run: SkillRun, answers: Drafts): Promise<boolean> => {

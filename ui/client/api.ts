@@ -4,7 +4,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, Answer, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunsOverview, SkillRun, SkillRunSettings, StartProblem, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Drafts, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunsOverview, SkillRun, SkillRunSettings, StartProblem, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -294,7 +294,7 @@ export const useIdeaRun = (slug: string, idea: number) => {
     }
   }
 
-  const tell = async (verb: 'stop' | 'decline' | 'answer', body: Record<string, unknown>): Promise<boolean> => {
+  const tell = async (verb: 'stop' | 'decline' | 'answer' | 'reply', body: Record<string, unknown>): Promise<boolean> => {
     const { problem } = await send(`${path}/${verb}`, body)
 
     if (problem !== undefined) {
@@ -316,6 +316,27 @@ export const useIdeaRun = (slug: string, idea: number) => {
     decline: (run: SkillRun) => tell('decline', { id: run.id, round: run.turns.length }),
     // One answer per question of the Round on screen. Whether it was sent.
     answer: (run: SkillRun, answers: Answer[]) => tell('answer', { id: run.id, round: run.turns.length, answers }),
+    // What the user says instead, with the answers given so far.
+    reply: (run: SkillRun, text: string, answers: Drafts) => tell('reply', { id: run.id, round: run.turns.length, text, answers }),
+    // Keeps the answers given so far. Whether it is settled: saved, or no
+    // longer wanted because the Round was answered or ended elsewhere.
+    draft: async (run: SkillRun, answers: Drafts): Promise<boolean> => {
+      const body = JSON.stringify({ id: run.id, round: run.turns.length, answers })
+
+      try {
+        // It outlives the page, except when it is too long for that.
+        const { ok, status } = await fetch(`${path}/draft`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: body.length < 20_000 })
+        const isGone = status === 409 || status === 404
+
+        if (isGone) {
+          invalidate()
+        }
+
+        return ok || isGone
+      } catch {
+        return false
+      }
+    },
   }
 }
 

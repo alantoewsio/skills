@@ -1,0 +1,132 @@
+// The Skill run settings: whether the UI may start skills, and with which
+// model. The machine has defaults and each project may override them. They
+// have a file of their own, because /dev-skills-ui rewrites ui-settings.json
+// (the server's address and token).
+
+import { join } from 'node:path'
+
+import type { Deps } from './deps.ts'
+import { HARNESS_IDS } from './harnesses.ts'
+import { samePath } from './registry.ts'
+import type { HarnessId, SkillRunChoices, SkillRunSettings } from './types.ts'
+
+type Saved = { machine: SkillRunChoices; projects: ({ path: string } & SkillRunChoices)[] }
+type Change = { scope: 'machine' | 'project'; enabled?: boolean | null; models: Partial<Record<HarnessId, string | null>> }
+
+const settingsPath = (dataDir: string): string => join(dataDir, 'skill-run-settings.json')
+
+const perHarness = <T>(of: (id: HarnessId) => T): Record<HarnessId, T> =>
+  Object.fromEntries(HARNESS_IDS.map(id => [id, of(id)])) as Record<HarnessId, T>
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+// A model's name goes on the harness's command line, so it can't start like
+// an option. The empty string is a choice too: the harness's own setting.
+const isModel = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= 200 && /^([a-z0-9][\w.:/@[\]-]*)?$/i.test(value)
+
+const choices = (value: unknown): SkillRunChoices => {
+  const { enabled, models } = isObject(value) ? value : {}
+
+  return {
+    enabled: typeof enabled === 'boolean' ? enabled : null,
+    models: perHarness(id => {
+      const model = isObject(models) ? models[id] : null
+
+      return isModel(model) ? model : null
+    }),
+  }
+}
+
+const readSaved = async ({ files, dataDir }: Deps): Promise<Saved> => {
+  let parsed: unknown = null
+
+  try {
+    parsed = JSON.parse(await files.read(settingsPath(dataDir)))
+  } catch {
+    // Nothing saved yet, or nothing readable: everything is unset, so off.
+  }
+
+  const { machine, projects } = isObject(parsed) ? parsed : {}
+
+  return {
+    machine: choices(machine),
+    projects: (Array.isArray(projects) ? projects : []).flatMap(one =>
+      isObject(one) && typeof one.path === 'string' ? [{ path: one.path, ...choices(one) }] : [],
+    ),
+  }
+}
+
+// Projects are kept by folder: a slug is given out again after `forget`.
+const viewOf = (saved: Saved, path: string): SkillRunSettings => {
+  const { machine } = saved
+  const project = choices(saved.projects.find(one => samePath(one.path, path)))
+
+  return {
+    machine,
+    project,
+    effective: {
+      enabled: project.enabled ?? machine.enabled ?? false,
+      models: perHarness(id => (project.models[id] ?? machine.models[id]) || null),
+    },
+  }
+}
+
+export const readSettings = async (deps: Deps, path: string): Promise<SkillRunSettings> => viewOf(await readSaved(deps), path)
+
+// A change names its scope and only what it changes; null clears a choice.
+// Null when the input isn't one.
+export const parseChange = (input: unknown): Change | null => {
+  if (!isObject(input) || (input.scope !== 'machine' && input.scope !== 'project')) {
+    return null
+  }
+
+  const { scope, enabled, models = {} } = input
+  const isEnabledValid = enabled === undefined || enabled === null || typeof enabled === 'boolean'
+
+  if (
+    !isEnabledValid ||
+    !isObject(models) ||
+    !Object.entries(models).every(([id, model]) => HARNESS_IDS.some(one => one === id) && (model === null || isModel(model)))
+  ) {
+    return null
+  }
+
+  return { scope, ...(enabled === undefined ? {} : { enabled }), models }
+}
+
+const applied = (before: SkillRunChoices, change: Change): SkillRunChoices => ({
+  enabled: change.enabled === undefined ? before.enabled : change.enabled,
+  models: { ...before.models, ...change.models },
+})
+
+// Saves run one after another, so two at once can't drop each other's change.
+export const createSettingsWriter = (deps: Deps) => {
+  let last: Promise<unknown> = Promise.resolve()
+
+  const save = async (path: string, change: Change): Promise<SkillRunSettings> => {
+    const saved = await readSaved(deps)
+    const next: Saved =
+      change.scope === 'machine'
+        ? { ...saved, machine: applied(saved.machine, change) }
+        : {
+            ...saved,
+            projects: [
+              ...saved.projects.filter(one => !samePath(one.path, path)),
+              { path, ...applied(choices(saved.projects.find(one => samePath(one.path, path))), change) },
+            ],
+          }
+
+    await deps.files.write(settingsPath(deps.dataDir), `${JSON.stringify(next, null, 2)}\n`)
+
+    return viewOf(next, path)
+  }
+
+  return (path: string, change: Change): Promise<SkillRunSettings> => {
+    const mine = last.then(() => save(path, change))
+
+    last = mine.catch(() => undefined)
+
+    return mine
+  }
+}

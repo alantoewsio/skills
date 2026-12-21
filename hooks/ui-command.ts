@@ -213,7 +213,7 @@ async function openProject(
 
   if (!isLocal) {
     lines.push(
-      `Warning: it listens on ${host === ANY_ADDRESS ? 'every address' : host} with no TLS, so the access token crosses the network in the clear.${isSame ? '' : ' It has a new token, and every browser must open the new link.'}`,
+      `Warning: it listens on ${host === ANY_ADDRESS ? 'every address' : host} with no TLS, so the access token crosses the network in the clear. Anyone who gets that token can also start an agent on this machine, through Skill runs.${isSame ? '' : ' It has a new token, and every browser must open the new link.'}`,
     )
   }
 

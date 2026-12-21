@@ -6,8 +6,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { runAction } from './actions.ts'
 import type { Deps } from './deps.ts'
+import { harnessStatuses } from './harnesses.ts'
 import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
+import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
 
 export const COOKIE = 'dev_skills_ui'
 export const APP_NAME = 'dev-skills-ui'
@@ -53,6 +55,7 @@ const isSameOrigin = (request: IncomingMessage): boolean => {
 }
 
 export const createApp = (deps: Deps) => {
+  const saveSettings = createSettingsWriter(deps)
   let lastRequest = deps.now().getTime()
 
   const route = async (request: IncomingMessage): Promise<Reply> => {
@@ -146,6 +149,10 @@ export const createApp = (deps: Deps) => {
       return reply(200, { stopping: true })
     }
 
+    if (method === 'GET' && head === 'harnesses' && slug === undefined) {
+      return reply(200, await harnessStatuses(deps))
+    }
+
     if (head !== 'projects') {
       return reply(404, { error: 'Not found.' })
     }
@@ -171,6 +178,18 @@ export const createApp = (deps: Deps) => {
 
     if (method === 'GET' && sub === 'waiting' && id === undefined) {
       return reply(200, await loadWaiting(deps, entry))
+    }
+
+    if (sub === 'settings' && id === undefined) {
+      if (method === 'GET') {
+        return reply(200, await readSettings(deps, entry.path))
+      }
+
+      if (method === 'POST') {
+        const change = parseChange(await readBody(request))
+
+        return change === null ? reply(400, { error: 'Not a setting that can be saved. A model name has no spaces and can\'t start with a dash.' }) : reply(200, await saveSettings(entry.path, change))
+      }
     }
 
     if (method === 'GET' && sub === 'prs' && id !== undefined && /^\d+$/.test(id) && more === undefined) {

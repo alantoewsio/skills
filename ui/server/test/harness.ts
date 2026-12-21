@@ -16,7 +16,8 @@ export type Answer = (argv: string[], cwd: string) => RunResult | string | undef
 
 export type Fake = {
   url: string
-  ran: { argv: string[]; cwd: string }[]
+  // `env` only when the server chose the environment itself.
+  ran: { argv: string[]; cwd: string; env?: Record<string, string | undefined> }[]
   files: Map<string, string>
   answers: Answer[]
   // Requests carrying the cookie.
@@ -30,7 +31,7 @@ const normal = (path: string) => path.replaceAll('\\', '/')
 // The fake starts with `answers` (the first that answers wins), any files,
 // and a gh/git that answers everything else with empty success.
 export const fake = async (
-  options: { answers?: Answer[]; files?: Record<string, string>; now?: string; token?: string } = {},
+  options: { answers?: Answer[]; files?: Record<string, string>; now?: string; token?: string; env?: Record<string, string> } = {},
 ): Promise<Fake> => {
   const files = new Map(Object.entries(options.files ?? {}).map(([path, text]) => [normal(path), text]))
   const ran: Fake['ran'] = []
@@ -74,8 +75,8 @@ export const fake = async (
   }
 
   const deps: Deps = {
-    run: async (argv, { cwd }) => {
-      ran.push({ argv: [...argv], cwd: normal(cwd) })
+    run: async (argv, { cwd, env }) => {
+      ran.push({ argv: [...argv], cwd: normal(cwd), ...(env === undefined ? {} : { env }) })
 
       for (const answer of answers) {
         const result = answer([...argv], normal(cwd))
@@ -88,6 +89,7 @@ export const fake = async (
       return { code: 0, stdout: '', stderr: '' }
     },
     files: memory,
+    env: options.env ?? {},
     dataDir: DATA,
     token: options.token ?? TOKEN,
     version: '9.9.9',
@@ -120,6 +122,9 @@ export const fake = async (
     stopped: () => isStopped,
   }
 }
+
+// What the runner answers for a program that isn't on the machine.
+export const notFound: RunResult = { code: 1, stdout: '', stderr: 'spawn ENOENT', isNotFound: true }
 
 export const fail = (stderr: string): RunResult => ({ code: 1, stdout: '', stderr })
 

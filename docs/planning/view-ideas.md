@@ -2,7 +2,7 @@
 
 `view-ideas` shows you the **Idea Backlog**. With no ids, it lists every `new` Idea as a table of id, name, Score and date added, highest Score first and oldest first on a tie. With ids, it shows each Idea's full record: status, Score, date added, linked spec or tickets, and the whole description.
 
-It only reads. Nothing about an Idea changes when you view it, and the list shows `new` Ideas only: Ideas being groomed (`grooming`, `has-spec`, `has-tickets`, or the legacy `planning`) and Ideas in `development`, `done` or `rejected` stay out of the way unless you name them.
+It only reads. Nothing about an Idea changes when you view it, and the plain list shows `new` Ideas only: Ideas being groomed (`grooming`, `has-spec`, `has-tickets`, or the legacy `planning`) and Ideas in `development`, `done`, `shipped` or `rejected` stay out of the way until you ask for that status or name them.
 
 ## When to reach for it
 
@@ -11,6 +11,7 @@ You invoke this by typing `/view-ideas`, and the [agent](https://www.aihero.dev/
 | You want | Type |
 | --- | --- |
 | What is waiting to be groomed, ranked | `/view-ideas` |
+| What went out in a release | `/view-ideas shipped` (any status works) |
 | Everything about one or more Ideas | `/view-ideas <id> <id>` |
 
 ## Prerequisites

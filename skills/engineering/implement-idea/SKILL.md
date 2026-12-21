@@ -1,6 +1,6 @@
 ---
 name: implement-idea
-description: "implement for an Idea: marks it development while building, and done when its linked work is built."
+description: "implement for an Idea: marks it development while building, and done once its linked work is merged."
 disable-model-invocation: true
 ---
 
@@ -9,5 +9,8 @@ disable-model-invocation: true
    - **A spec or ticket**: the Idea is the one whose `Linked:` line names it (a ticket under a spec resolves through its spec).
    - **Neither resolves**: ask once which Idea this is. If none, follow `../implement/SKILL.md` alone and stop here.
 2. Call the Skill tool with "set-idea-status" to move the Idea to `development`.
-3. Read `../implement/SKILL.md` (the `implement` skill beside this one) and follow it exactly, on that work.
-4. Once it finishes with the work built: if everything the Idea links is now built (closed on the tracker, or built in this run), call the Skill tool with "set-idea-status" to move it to `done`. Otherwise leave it in `development`, and name the linked work still to build.
+3. Read `../implement/SKILL.md` (the `implement` skill beside this one) and follow it exactly, on that work. Name each ticket the work finishes in the commit that finishes it, or in the pull request (`Closes #<n>`, where the tracker closes issues that way): that is what `/sync-shipped` later traces to a release.
+4. Once it finishes with the work built, and that work is on the default branch, close the tickets it finished only where the tracker doesn't close them from the commit itself (local files). On GitHub and GitLab the push does it, and closing one by hand first loses the trace.
+5. Check with git and the tracker whether everything the Idea links is now closed and on the default branch. For an Idea that links nothing, that means the work this run built.
+   - **Yes**: call the Skill tool with "set-idea-status" to move the Idea to `done`.
+   - **No**: leave it in `development`. Name each piece still to build, and each piece built but unmerged with its branch or pull request, or as waiting for the push that closes it. Tell the user that `/sync-shipped` moves the Idea on after that.

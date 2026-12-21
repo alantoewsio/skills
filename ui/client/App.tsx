@@ -23,6 +23,7 @@ import {
   ReleaseTickets,
   StatusBlock,
   TestSummary,
+  WaitingNote,
   byState,
   openPrs,
 } from './views.tsx'
@@ -186,6 +187,7 @@ function ProjectView({ project, section, id }: { project: Project; section: Sect
       {section === 'status' && (
         <div className="a-pad">
           <StatusBlock project={project} />
+          <WaitingNote project={project} />
           <TestSummary project={project} />
           <ReleaseTickets project={project} onOpenPr={setOpenPr} />
           <h3>Recent commits on origin/{project.local.defaultBranch.name}</h3>
@@ -298,11 +300,11 @@ function IssueSplit({ project, id, onOpenPr }: { project: Project; id: string | 
   )
 }
 
-type IdeaFilter = 'active' | 'done' | 'rejected' | 'all'
+type IdeaFilter = 'active' | 'done' | 'shipped' | 'rejected' | 'all'
 
 const matchesIdeaFilter = (status: string, filter: IdeaFilter): boolean =>
   filter === 'all' ||
-  (filter === 'active' ? ACTIVE_IDEA.has(status) : filter === 'done' ? status === 'done' : status === 'rejected' || status === 'merged')
+  (filter === 'active' ? ACTIVE_IDEA.has(status) : filter === 'rejected' ? status === 'rejected' || status === 'merged' : status === filter)
 
 function IdeaSplit({ project, id, onOpenPr }: { project: Project; id: string | null; onOpenPr: (pr: PR) => void }) {
   const [filter, setFilter] = React.useState<IdeaFilter>('active')
@@ -321,6 +323,7 @@ function IdeaSplit({ project, id, onOpenPr }: { project: Project; id: string | n
               options={[
                 { value: 'active', label: 'Active' },
                 { value: 'done', label: 'Done' },
+                { value: 'shipped', label: 'Shipped' },
                 { value: 'rejected', label: 'Rejected' },
                 { value: 'all', label: 'All' },
               ]}

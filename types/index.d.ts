@@ -10,7 +10,7 @@ export type GroomingStatus = 'planning' | 'grooming' | 'has-spec' | 'has-tickets
 export type ListedStatus = 'new' | GroomingStatus
 
 // Every Idea status.
-export type IdeaStatus = ListedStatus | 'development' | 'done' | 'rejected'
+export type IdeaStatus = ListedStatus | 'development' | 'done' | 'shipped' | 'rejected'
 
 export type IdeaRow = {
   id: number

@@ -1,6 +1,6 @@
 ## What it does
 
-`implement-idea` runs [implement](https://aihero.dev/skills-implement) exactly as written on an Idea's work, and keeps the Idea's status true while it does: `development` when the build starts, `done` once everything the Idea links has been built. Built across several runs (one ticket at a time), the Idea moves to `done` on the run that leaves nothing it links unbuilt; until then it stays in `development`, and each run names the linked work still to build. The build can start from any status before `development`: `new`, any grooming status (`grooming`, `has-spec`, `has-tickets`), or the legacy `planning`.
+`implement-idea` runs [implement](https://aihero.dev/skills-implement) exactly as written on an Idea's work, and keeps the Idea's status true while it does: `development` when the build starts, `done` once everything the Idea links is closed and merged to the default branch. Work built on a branch leaves the Idea in `development`, and the run names what is still to build or to merge. After the merge, [sync-shipped](https://aihero.dev/skills-sync-shipped) moves it on. The build can start from any status before `development`: `new`, any grooming status (`grooming`, `has-spec`, `has-tickets`), or the legacy `planning`.
 
 It finds the work from whatever you hand it, so you don't have to remember which Idea a ticket came from.
 
@@ -20,13 +20,16 @@ An issue tracker configured by [setup-dev-skills](https://aihero.dev/skills-setu
 
 ## Common questions
 
+**The work is built. Why is the Idea still in `development`?**
+Because it is on a branch. `done` means merged to the default branch, so you can trust it without checking pull requests. Merge, then run `/sync-shipped <id>`. Work you build directly on the default branch needs no merge: it becomes `done` as soon as its tickets are closed, which on GitHub and GitLab happens when you push the commit that names them.
+
 **What happens if I run plain `/implement` on an Idea's work?**
 The code gets built, and the Idea's status stays where it was. That is by design: `implement` knows nothing about Ideas, and only this variant moves the status.
 
 ## It's working if
 
 - [view-ideas](https://aihero.dev/skills-view-ideas) shows the Idea in `development` while the build runs.
-- The Idea reaches `done` only after the last of its linked tickets is built.
+- The Idea reaches `done` only after the last of its linked tickets is on the default branch.
 
 ## Where it fits
 

@@ -40,8 +40,10 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # Every push: a merge makes Ideas done, a release makes them shipped,
-      # and a push that does neither changes nothing.
+      # and a push that does neither changes nothing. It runs even when the
+      # version pull request could not be made: the merge still happened.
       - name: Mark merged and released work
+        if: ${{ !cancelled() }}
         run: |
           git fetch origin --tags --force
           node skills/engineering/sync-shipped/scripts/sync-shipped.mjs

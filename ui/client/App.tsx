@@ -8,6 +8,7 @@ import type { Project, ProjectSummary } from './api.ts'
 import { AddIdeaButton, Button, CopyCommand, FileIssueButton, FileIssueDialog, Filter, ItemList, Pager, ProjectSearch, ProjectTabs, behindText, useProjectDirectory } from './components.tsx'
 import { go, href, useRoute } from './router.ts'
 import type { Section } from './router.ts'
+import { SettingsBlock } from './settings.tsx'
 import {
   ACTIVE_IDEA,
   BranchTable,
@@ -36,6 +37,7 @@ const SECTIONS: { key: Section; label: string }[] = [
   { key: 'prs', label: 'Pull requests' },
   { key: 'issues', label: 'Issues' },
   { key: 'ideas', label: 'Ideas' },
+  { key: 'settings', label: 'Settings' },
 ]
 
 const count = (project: Project, section: Section): number | '' =>
@@ -202,6 +204,11 @@ function ProjectView({ project, section, id }: { project: Project; section: Sect
       {section === 'prs' && <PrSplit project={project} id={id} />}
       {section === 'issues' && <IssueSplit project={project} id={id} onOpenPr={setOpenPr} />}
       {section === 'ideas' && <IdeaSplit project={project} id={id} onOpenPr={setOpenPr} />}
+      {section === 'settings' && (
+        <div className="a-pad">
+          <SettingsBlock key={project.slug} project={project} />
+        </div>
+      )}
       <FileIssueDialog project={project} open={isFiling} onOpenChange={setFiling} />
       <PrDialog project={project} pr={openPr} onClose={() => setOpenPr(null)} />
     </>

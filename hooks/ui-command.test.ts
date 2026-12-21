@@ -163,7 +163,7 @@ test('with no server running it starts one on localhost:4747 and opens the proje
   expect(text).toMatch(/Opened http:\/\/localhost:4747\/app\/ in your browser/)
   // The token stays out of the transcript when the browser opened.
   expect(text).not.toMatch(/token=/)
-  expect(text).not.toMatch(/no TLS/)
+  expect(text).not.toMatch(/no TLS|start an agent/)
 })
 
 test('run again with the same options it only reopens the tab', async ($, on) => {
@@ -207,6 +207,7 @@ test('listen binds every address, with a new token and a no-TLS warning', async 
   expect(state.starts).toEqual([['start', '--data', DATA, '--host', '0.0.0.0', '--port', '4747']])
   expect(settings().token).not.toBe(token)
   expect(text).toMatch(/every address with no TLS/)
+  expect(text).toMatch(/Anyone who gets that token can also start an agent on this machine/)
 })
 
 test('listen <ip> binds that address', async ($, on) => {

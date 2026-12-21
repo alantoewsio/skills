@@ -4,7 +4,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary, Waiting } from '../server/types.ts'
+import type { ActionResult, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, SkillRunSettings, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -87,6 +87,89 @@ export const useIdeaTickets = (slug: string, id: number) =>
 // How much work is waiting to be marked done or shipped. Read apart from the
 // project, which would otherwise wait for it.
 export const useWaiting = (slug: string) => useResource<Waiting>(`/_/api/projects/${encodeURIComponent(slug)}/waiting`)
+
+// Which harnesses are installed and signed in. Read again on focus, so
+// signing in from a terminal shows up on the way back.
+export const useHarnesses = () => useResource<HarnessStatus[]>('/_/api/harnesses')
+
+export type SettingsChange = {
+  scope: 'machine' | 'project'
+  enabled?: boolean | null
+  models?: Partial<Record<HarnessId, string | null>>
+}
+
+// The Skill run settings, and a way to change them. A change shows at once
+// and goes out after the ones before it, so quick arrow keys end on the
+// choice they stopped at.
+export const useSettings = (slug: string) => {
+  const path = `/_/api/projects/${encodeURIComponent(slug)}/settings`
+  const { data, error } = useResource<SkillRunSettings>(path)
+  const [local, setLocal] = React.useState<SkillRunSettings | null>(null)
+  const pending = React.useRef(0)
+  const last = React.useRef<Promise<unknown>>(Promise.resolve())
+
+  // A fresh read replaces what was shown for a save, unless one is under way.
+  React.useEffect(() => {
+    if (pending.current === 0) {
+      setLocal(null)
+    }
+  }, [data])
+
+  const send = async (change: SettingsChange, done: string) => {
+    let saved: SkillRunSettings | null = null
+
+    try {
+      const answer = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(change) })
+      const body = (await answer.json()) as SkillRunSettings & { error?: string }
+
+      if (!answer.ok) {
+        throw new Error(body.error ?? `HTTP ${answer.status}`)
+      }
+
+      saved = body
+      toast.success(done)
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : String(failure))
+    }
+
+    pending.current -= 1
+
+    if (pending.current === 0) {
+      setLocal(saved)
+
+      if (saved === null) {
+        invalidate()
+      }
+    }
+
+    return saved !== null
+  }
+
+  // Whether it was saved; a refusal is toasted.
+  const change = (next: SettingsChange, done: string): Promise<boolean> => {
+    pending.current += 1
+    setLocal(shown => {
+      const before = shown ?? data
+
+      return before === null
+        ? null
+        : {
+            ...before,
+            [next.scope]: {
+              enabled: next.enabled === undefined ? before[next.scope].enabled : next.enabled,
+              models: { ...before[next.scope].models, ...next.models },
+            },
+          }
+    })
+    const mine = last.current.then(() => send(next, done))
+
+    last.current = mine
+
+    return mine
+  }
+
+  return { data: local ?? data, error, change }
+}
 
 // Runs a named action, toasts what happened or why it failed, and refetches.
 export const act = async (slug: string, name: string, input: unknown): Promise<ActionResult> => {

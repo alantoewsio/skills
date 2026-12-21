@@ -198,6 +198,32 @@ export type Project = ProjectSummary & {
   trackerProblem: string | null
 }
 
+// The programs a Skill run can use.
+export type HarnessId = 'claude'
+
+// What a run would be paid with. `other` is a token or a cloud provider.
+export type Billing = 'subscription' | 'api-key' | 'other'
+
+// Whether a harness can be used, as its own status command tells it.
+// `unknown`: it is installed, but its answer could not be read.
+export type HarnessStatus = {
+  id: HarnessId
+  name: string
+  // What the user types to sign in.
+  loginCommand: string
+} & ({ state: 'signed-in'; billing: Billing } | { state: 'not-installed' | 'signed-out' | 'unknown'; billing: null })
+
+// What one scope (the machine, or a project) chose. Null is unset; a model
+// of '' is the harness's own setting, chosen over the machine's model.
+export type SkillRunChoices = { enabled: boolean | null; models: Record<HarnessId, string | null> }
+
+export type SkillRunSettings = {
+  machine: SkillRunChoices
+  project: SkillRunChoices
+  // What a run in this project uses. A null model is the harness's own.
+  effective: { enabled: boolean; models: Record<HarnessId, string | null> }
+}
+
 export type ActionResult =
   | { ok: true; message: string }
   | { ok: false; error: string; stale?: { title: string; body: string; name: string; score: number } }

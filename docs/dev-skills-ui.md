@@ -6,7 +6,7 @@ The dev-skills UI is a browser page for the projects you work on with dev-skills
 
 Every project you have run `/dev-skills-ui` from is listed on the homepage (`/`), most recently used first, with its folder and whether its default branch is behind GitHub. Each project lives at its own address: `/<repo>/` first, then `/<owner>-<repo>/` when two projects share a repo name, then a `-2` suffix. Open projects sit in tabs across the top.
 
-A project page has five sections:
+A project page has six sections:
 
 | Section | What it shows |
 | --- | --- |
@@ -15,8 +15,11 @@ A project page has five sections:
 | **Pull requests** | Open, closed or all pull requests. Pick one to read its conversation and its changed files as a file tree and a diff (unified or split), then **Approve** or **Request changes**. |
 | **Issues** | Issues filtered by state and by kind (tickets or other), each with a track of where it stands (filed, branch, pull request, review, merged, closed, shipped). **File Issue** files a new one. |
 | **Ideas** | The **Idea Backlog** by Score. Pick an Idea to see its track through grooming, its tickets in the order they get built (each with its status and the pull requests that close it, which open on their diff), the pull requests that build it, vote it up or down, set its Score, edit it, and copy the next skill to run for it. The **+** button adds one. |
+| **Settings** | Whether **Skill runs** are on, and with which model, for the machine and for this project, and whether Claude is installed and signed in. |
 
-Reads come from `git` and `gh` in the project's folder, and from your tracker doc's own **Idea operations** commands. Writes go through a fixed set of actions: adding, editing and voting on Ideas (through the tracker doc's commands), filing an Issue and reviewing a pull request (through `gh`), and updating the default branch (through `git`). The UI never runs a skill and no skill knows the UI exists ([ADR 0006](../.agents/adr/0006-harness-specific-helpers-over-neutral-skills.md)); it writes to GitHub directly by design ([ADR 0008](../.agents/adr/0008-dev-skills-ui-may-write-github-directly.md)).
+Reads come from `git` and `gh` in the project's folder, and from your tracker doc's own **Idea operations** commands. Writes go through a fixed set of actions: adding, editing and voting on Ideas (through the tracker doc's commands), filing an Issue and reviewing a pull request (through `gh`), and updating the default branch (through `git`). No skill knows the UI exists ([ADR 0006](../.agents/adr/0006-harness-specific-helpers-over-neutral-skills.md)); it writes to GitHub directly by design ([ADR 0008](../.agents/adr/0008-dev-skills-ui-may-write-github-directly.md)).
+
+A **Skill run** is a skill the UI starts in your own installed Claude, on your own login ([ADR 0010](../.agents/adr/0010-the-dev-skills-ui-runs-skills-through-the-users-own-harness.md)). Skill runs are off until you turn them on in **Settings**, and turning them on starts nothing yet: no page has a button that starts one so far.
 
 ## When to reach for it
 
@@ -43,9 +46,17 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 
 **Who can open it?** Only a browser holding the access token. The page `/dev-skills-ui` opens carries the token in its address once; the server trades it for a cookie and drops it from the address. Every write must also come from the page itself.
 
-**Is it safe to `listen` on the network?** It has no TLS, so the token and everything you read cross the network in the clear: the command warns you each time. Starting or restarting it beyond localhost always makes a new token, and so does coming back to localhost afterwards.
+**Is it safe to `listen` on the network?** It has no TLS, so the token and everything you read cross the network in the clear. Anyone who gets the token can also turn on Skill runs and start an agent on your machine. The command warns you of both each time. Starting or restarting it beyond localhost always makes a new token, and so does coming back to localhost afterwards.
 
 **Why did it restart?** The server restarts when you ask for a different address or port, or when the plugin has been updated since it started. Otherwise `/dev-skills-ui` reuses the running server and only opens the page.
+
+**How do the machine and project settings fit together?** **This machine** sets the defaults, and **This project** overrides them one by one. Pick **Machine default** to drop an override. With no model named, Claude uses its own setting; a project can also pick **Claude's own setting** while the machine names a model. They are saved in the plugin's data folder, apart from the server's address and token, so changing one never touches the other.
+
+**Settings says Claude isn't signed in, but I use it every day.** Being signed in to the Claude desktop app doesn't sign in the `claude` program. Run `claude auth login` in a terminal and come back to the page, which checks again. The check also ignores the session that started the server, including its login.
+
+**Settings says Skill runs would be billed to an API key.** Claude uses an API key over your subscription whenever it has one, most often from the `ANTHROPIC_API_KEY` variable. Unset it, run `/dev-skills-ui stop`, and start the UI from a new session. A key set in Claude's own settings files doesn't count, because Skill runs leave those files out.
+
+**Does the UI see my login?** No. It asks Claude's own `claude auth status` whether you are signed in and how you are billed, and keeps nothing else from the answer: not your email, not your organization, and never a token.
 
 **When does it stop on its own?** After 30 minutes with no requests.
 
@@ -70,4 +81,5 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 - `/dev-skills-ui` opens the project's page in your browser, and the reply names the address.
 - The homepage lists every project you have started it from.
 - Voting on an Idea in the UI changes its Score on the tracker, and the change shows in the dev-skills pane after the next turn.
+- **Settings** shows Skill runs off the first time you open it, and says whether Claude is installed and signed in.
 - Opening the address from another browser, without the token, is refused.

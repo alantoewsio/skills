@@ -19,8 +19,10 @@ const LABELS = ['gh', 'label', 'list', '--search', 'idea']
 const ideaWith = (statuses: string[], over: Record<string, unknown> = {}) => idea({ labels: ['idea', ...statuses.map(one => `idea:${one}`)].map(name => ({ name })), ...over })
 
 // A server whose Idea #42 a test can change, as GitHub would have it.
-const github = async (first = ideaWith(['development'])) => {
-  const now = { idea: first, labels: ['idea', 'idea:done', 'idea:new', 'idea:development', 'idea:shipped'] }
+const ALL_LABELS = ['idea', ...['new', 'planning', 'grooming', 'has-spec', 'has-tickets', 'development', 'done', 'shipped', 'rejected'].map(one => `idea:${one}`)]
+
+const github = async (first = ideaWith(['development']), labels = ALL_LABELS) => {
+  const now = { idea: first, labels }
   const on = await server({
     answers: [when(['gh', 'issue', 'view', '42'], () => now.idea), when(['gh', 'label', 'list'], () => JSON.stringify(now.labels.map(name => ({ name }))))],
   })
@@ -75,7 +77,7 @@ test('Accept unlocks the exact words of that one change, and the turn after it o
 })
 
 test('the unlocked commands fit the Idea as it is: its labels, its open or closed state, and labels the repo lacks', async () => {
-  const cases: [string, Partial<Change>, string[][]][] = [
+  const cases: [string, Partial<Change>, string[][], string[]?][] = [
     // Reopened, when it was closed.
     [ideaWith(['done'], { state: 'CLOSED' }), { from: 'done', to: 'development' }, [['gh', 'issue', 'edit', '42', '--remove-label', 'idea:done', '--add-label', 'idea:development'], ['gh', 'issue', 'reopen', '42']]],
     [ideaWith(['rejected'], { state: 'CLOSED' }), { from: 'rejected', to: 'new' }, [['gh', 'issue', 'edit', '42', '--remove-label', 'idea:rejected', '--add-label', 'idea:new'], ['gh', 'issue', 'reopen', '42']]],
@@ -87,16 +89,21 @@ test('the unlocked commands fit the Idea as it is: its labels, its open or close
       { from: null, to: 'shipped' },
       [['gh', 'issue', 'edit', '42', '--remove-label', 'idea:new', '--remove-label', 'idea:development', '--add-label', 'idea:shipped'], CLOSE],
     ],
-    // The one label it needs, when the repo has none.
+    // The labels the repo lacks, which the tracker doc has made before any write.
     [
       ideaWith(['development']),
       { to: 'has-spec' },
-      [['gh', 'label', 'create', 'idea:has-spec'], ['gh', 'issue', 'edit', '42', '--remove-label', 'idea:development', '--add-label', 'idea:has-spec']],
+      [
+        ['gh', 'label', 'create', 'idea:planning'],
+        ['gh', 'label', 'create', 'idea:has-spec'],
+        ['gh', 'issue', 'edit', '42', '--remove-label', 'idea:development', '--add-label', 'idea:has-spec'],
+      ],
+      ALL_LABELS.filter(name => name !== 'idea:planning' && name !== 'idea:has-spec'),
     ],
   ]
 
-  for (const [state, change, commands] of cases) {
-    const { on } = await github(state)
+  for (const [state, change, commands, labels] of cases) {
+    const { on } = await github(state, labels)
     const { run } = await checked(proposing(change), on)
 
     assert.equal(run.state, 'waiting', run.turns[0]?.error?.message)

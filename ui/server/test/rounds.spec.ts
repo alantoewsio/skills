@@ -52,8 +52,8 @@ test('a Round of several questions takes an answer for each, and then the next R
   assert.equal(second.state, 'waiting')
   assert.equal((await tell(on, 'answer', { id: run.id, round: 1, answers: given })).status, 409)
   await runOf(await send(on, second, 'answer', { answers: [YES, YES] }))
-  // Accepted among others, it unlocks that one change: four commands, as this repo lacks the label.
-  assert.equal(unlocked(on.programs[2]?.argv).commands.length, 4)
+  // Accepted among others, it unlocks that one change: three commands, as this repo has every Idea label.
+  assert.equal(unlocked(on.programs[2]?.argv).commands.length, 3)
 
   const third = await endTurn(on, round(ask('Anything else?')))
 
@@ -138,7 +138,7 @@ test('a reply without finishing leaves the Round open with its answers, and unlo
 
   assert.deepEqual(last(again)?.drafts, drafts)
   await runOf(await send(on, again, 'answer', { answers: FIVE.questions.map(() => YES) }))
-  assert.equal(unlocked(on.programs[3]?.argv).commands.length, 4)
+  assert.equal(unlocked(on.programs[3]?.argv).commands.length, 3)
   on.programs[3]?.end()
 })
 

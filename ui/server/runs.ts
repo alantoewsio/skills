@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import type { Command } from './commands.ts'
 import type { Deps } from './deps.ts'
 import type { Harness, RunningTurn, TurnEnd, TurnRequest } from './harness.ts'
-import { harnessOf } from './harness-list.ts'
+import { harnessOf, harnessStatuses } from './harness-list.ts'
 import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
 import type { FoundIdea } from './project.ts'
 import type { Entry } from './registry.ts'
@@ -19,7 +19,7 @@ import { ANSWER_LENGTH } from './shared.ts'
 import { readSettings } from './settings.ts'
 import { isAsChanged, isRunnable, singleStatus, SKILLS } from './skills.ts'
 import type { SkillTarget } from './skills.ts'
-import type { Answer, Change, Drafts, IdeaState, RunnableSkill, RunRead, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Written } from './types.ts'
+import type { Answer, Change, Drafts, HarnessId, IdeaState, RunnableSkill, RunRead, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Written } from './types.ts'
 
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 const STEPS_KEPT = 500
@@ -504,6 +504,25 @@ export const createRuns = (deps: Deps) => {
     return null
   }
 
+  // The harness the settings name, or else the one installed. With both
+  // installed and none named, the user picks one in Settings. A run keeps
+  // the harness it started with, whatever the settings say later.
+  const chosenHarness = async (named: HarnessId | null): Promise<Harness | StartProblem> => {
+    if (named !== null) {
+      return harnessOf(named)
+    }
+
+    const installed = (await harnessStatuses(deps)).filter(status => status.state !== 'not-installed')
+
+    if (installed.length === 1 && installed[0] !== undefined) {
+      return harnessOf(installed[0].id)
+    }
+
+    return installed.length === 0
+      ? { reason: 'not-ready', error: 'Neither Claude nor Codex is on this machine\'s PATH. Settings says what to do.' }
+      : { reason: 'not-ready', error: `${installed.map(status => status.name).join(' and ')} are both installed. Choose the one Skill runs use in Settings.` }
+  }
+
   // The same for a run's next turn. Once it is ready, the user's yes is kept
   // with the run.
   const isReadyFor = async (run: SkillRun, isBillingAccepted: boolean): Promise<StartProblem | null> => {
@@ -530,7 +549,12 @@ export const createRuns = (deps: Deps) => {
       return { reason: 'off', error: 'Skill runs are off. Turn them on in Settings.' }
     }
 
-    const harness = harnessOf('claude')
+    const harness = await chosenHarness(effective.harness)
+
+    if ('reason' in harness) {
+      return harness
+    }
+
     const unready = await readiness(harness, isBillingAccepted)
 
     if (unready !== null) {

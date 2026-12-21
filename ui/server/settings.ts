@@ -1,5 +1,5 @@
-// The Skill run settings: whether the UI may start skills, and with which
-// model. The machine has defaults and each project may override them. They
+// The Skill run settings: whether the UI may start skills, in which harness,
+// and with which model. The machine has defaults and each project may override them. They
 // have a file of their own, because /dev-skills-ui rewrites ui-settings.json
 // (the server's address and token).
 
@@ -12,7 +12,7 @@ import { samePath } from './registry.ts'
 import type { HarnessId, SkillRunChoices, SkillRunSettings } from './types.ts'
 
 type Saved = { machine: SkillRunChoices; projects: ({ path: string } & SkillRunChoices)[] }
-type Change = { scope: 'machine' | 'project'; enabled?: boolean | null; models: Partial<Record<HarnessId, string | null>> }
+type Change = { scope: 'machine' | 'project'; enabled?: boolean | null; harness?: HarnessId | null; models: Partial<Record<HarnessId, string | null>> }
 
 const settingsPath = (dataDir: string): string => join(dataDir, 'skill-run-settings.json')
 
@@ -21,11 +21,14 @@ const perHarness = <T>(of: (id: HarnessId) => T): Record<HarnessId, T> =>
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
+const isHarness = (value: unknown): value is HarnessId => HARNESS_IDS.some(one => one === value)
+
 const choices = (value: unknown): SkillRunChoices => {
-  const { enabled, models } = isObject(value) ? value : {}
+  const { enabled, harness, models } = isObject(value) ? value : {}
 
   return {
     enabled: typeof enabled === 'boolean' ? enabled : null,
+    harness: isHarness(harness) ? harness : null,
     models: perHarness(id => {
       const model = isObject(models) ? models[id] : null
 
@@ -63,6 +66,7 @@ const viewOf = (saved: Saved, path: string): SkillRunSettings => {
     project,
     effective: {
       enabled: project.enabled ?? machine.enabled ?? false,
+      harness: project.harness ?? machine.harness,
       models: perHarness(id => (project.models[id] ?? machine.models[id]) || null),
     },
   }
@@ -77,22 +81,25 @@ export const parseChange = (input: unknown): Change | null => {
     return null
   }
 
-  const { scope, enabled, models = {} } = input
+  const { scope, enabled, harness, models = {} } = input
   const isEnabledValid = enabled === undefined || enabled === null || typeof enabled === 'boolean'
+  const isHarnessValid = harness === undefined || harness === null || isHarness(harness)
 
   if (
     !isEnabledValid ||
+    !isHarnessValid ||
     !isObject(models) ||
     !Object.entries(models).every(([id, model]) => HARNESS_IDS.some(one => one === id) && (model === null || isModel(model)))
   ) {
     return null
   }
 
-  return { scope, ...(enabled === undefined ? {} : { enabled }), models }
+  return { scope, ...(enabled === undefined ? {} : { enabled }), ...(harness === undefined ? {} : { harness: harness as HarnessId | null }), models }
 }
 
 const applied = (before: SkillRunChoices, change: Change): SkillRunChoices => ({
   enabled: change.enabled === undefined ? before.enabled : change.enabled,
+  harness: change.harness === undefined ? before.harness : change.harness,
   models: { ...before.models, ...change.models },
 })
 

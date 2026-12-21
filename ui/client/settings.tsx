@@ -1,5 +1,6 @@
-// The Settings page: whether Skill runs are on and which model they use, for
-// the machine and for this project, and whether the harness is ready. Every
+// The Settings page: whether Skill runs are on, in which harness and with
+// which model, for the machine and for this project, and whether each
+// harness is ready. Every
 // choice is the app's own Filter; a model's name is a Field with an Input.
 import * as React from 'react'
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
@@ -8,7 +9,7 @@ import { Input } from '@ui-sdk/react/input'
 import { useHarnesses, useSettings } from './api.ts'
 import type { SettingsChange } from './api.ts'
 import { Button, CopyCommand, Filter } from './components.tsx'
-import type { HarnessStatus, Project, SkillRunChoices, SkillRunSettings } from '../server/types.ts'
+import type { HarnessId, HarnessStatus, Project, SkillRunChoices, SkillRunSettings } from '../server/types.ts'
 
 type Scope = SettingsChange['scope']
 type Save = (change: SettingsChange, done: string) => Promise<boolean>
@@ -27,7 +28,7 @@ export function SettingsBlock({ project }: { project: Project }) {
     <div className="settings">
       <h2>Settings</h2>
       <p className="muted">
-        A Skill run is a skill this page starts in your own Claude, on your own login. Turning them on starts nothing by itself. In {project.name} they are{' '}
+        A Skill run is a skill this page starts in your own Claude or Codex, on your own login. Turning them on starts nothing by itself. In {project.name} they are{' '}
         <strong>{onOff(data.effective.enabled)}</strong>.
       </p>
       <ScopeSettings title="This machine" note="Every project uses these unless it has its own." scope="machine" settings={data} harnesses={harnesses.data ?? []} onSave={change} />
@@ -79,6 +80,7 @@ function ScopeSettings({ title, note, scope, settings, harnesses, onSave }: {
           ]}
         />
       </div>
+      <HarnessSetting scope={scope} where={where} settings={settings} harnesses={harnesses} onSave={onSave} />
       {harnesses.map(harness => (
         <ModelSetting
           key={harness.id}
@@ -90,6 +92,40 @@ function ScopeSettings({ title, note, scope, settings, harnesses, onSave }: {
         />
       ))}
     </section>
+  )
+}
+
+// Unset on the machine is whichever harness is installed; unset on a
+// project is the machine's choice.
+function HarnessSetting({ scope, where, settings, harnesses, onSave }: {
+  scope: Scope
+  where: string
+  settings: SkillRunSettings
+  harnesses: HarnessStatus[]
+  onSave: Save
+}) {
+  const nameOf = (id: HarnessId | null) => harnesses.find(harness => harness.id === id)?.name ?? id ?? ''
+  const isProject = scope === 'project'
+  const machine = settings.machine.harness === null ? 'the one installed' : nameOf(settings.machine.harness)
+
+  return (
+    <div className="setting">
+      <span className="field-label">Harness</span>
+      <Filter
+        label={`Harness, ${where}`}
+        value={settings[scope].harness ?? 'unset'}
+        onChange={value =>
+          onSave(
+            { scope, harness: value === 'unset' ? null : (value as HarnessId) },
+            value !== 'unset' ? `Skill runs use ${nameOf(value as HarnessId)} for ${where}.` : isProject ? 'The harness follows the machine default here.' : 'Skill runs use the harness that is installed.',
+          )
+        }
+        options={[
+          { value: 'unset', label: isProject ? `Machine default (${machine})` : 'The one installed' },
+          ...harnesses.map(harness => ({ value: harness.id, label: harness.name })),
+        ]}
+      />
+    </div>
   )
 }
 
@@ -190,9 +226,14 @@ function HarnessState({ harness }: { harness: HarnessStatus }) {
         </div>
       )}
       {state === 'unknown' && <p className="notice">{name} didn't say whether it is signed in. Updating it may help. To sign in again, run {loginCommand} in a terminal.</p>}
-      {billing === 'subscription' && <p className="muted">Skill runs use your subscription.</p>}
+      {billing === 'subscription' && <p className="muted">Skill runs use your {harness.id === 'codex' ? 'ChatGPT plan' : 'subscription'}.</p>}
       {billing === 'api-key' && (
-        <p className="notice">Skill runs would be billed to an API key, not to your subscription. If a variable such as ANTHROPIC_API_KEY holds the key, unset it and restart the UI from a new session.</p>
+        <p className="notice">
+          Skill runs would be billed to an API key, not to your subscription.{' '}
+          {harness.id === 'codex'
+            ? 'Codex was signed in with one: run codex logout, then codex login, to use your ChatGPT plan.'
+            : 'If a variable such as ANTHROPIC_API_KEY holds the key, unset it and restart the UI from a new session.'}
+        </p>
       )}
       {billing === 'other' && <p className="notice">{name} is signed in with a token or through a cloud provider, so Skill runs may be billed outside your subscription.</p>}
     </div>

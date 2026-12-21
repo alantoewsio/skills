@@ -22,6 +22,8 @@ export type Program = {
   cwd: string
   env: Record<string, string | undefined>
   input: string
+  // What the server wrote to it after `input`.
+  written: string[]
   print: (...lines: unknown[]) => void
   end: (over?: Partial<StreamEnd>) => void
   isStopped: boolean
@@ -50,9 +52,9 @@ export type Fake = {
 const normal = (path: string) => path.replaceAll('\\', '/')
 
 // The fake starts with `answers` (the first that answers wins), any files,
-// and a gh/git that answers everything else with empty success.
+// a gh/git that answers everything else with empty success, and no codex.
 export const fake = async (
-  options: { answers?: Answer[]; files?: Record<string, string>; now?: string; token?: string; env?: Record<string, string>; stream?: Streamer } = {},
+  options: { answers?: Answer[]; files?: Record<string, string>; now?: string; token?: string; env?: Record<string, string>; stream?: Streamer; pluginRoot?: string } = {},
 ): Promise<Fake> => {
   const files = new Map(Object.entries(options.files ?? {}).map(([path, text]) => [normal(path), text]))
   const ran: Fake['ran'] = []
@@ -107,6 +109,7 @@ export const fake = async (
       cwd: normal(cwd),
       env,
       input,
+      written: [],
       print: (...lines) => lines.forEach(line => onLine(typeof line === 'string' ? line : JSON.stringify(line))),
       end: over => settle({ code: 0, stderr: '', ...over }),
       isStopped: false,
@@ -121,16 +124,20 @@ export const fake = async (
         settle({ code: 1, stderr: '' })
         await done
       },
+      write: text => {
+        program.written.push(text)
+      },
     }
   }
 
   const deps: Deps = {
     stream: options.stream ?? stream,
-    pluginRoot: PLUGIN,
+    pluginRoot: options.pluginRoot ?? PLUGIN,
     run: async (argv, { cwd, env }) => {
       ran.push({ argv: [...argv], cwd: normal(cwd), ...(env === undefined ? {} : { env }) })
 
-      for (const answer of answers) {
+      // A machine without Codex, unless a test says otherwise.
+      for (const answer of [...answers, when(['codex'], notFound)]) {
         const result = answer([...argv], normal(cwd))
 
         if (result !== undefined) {

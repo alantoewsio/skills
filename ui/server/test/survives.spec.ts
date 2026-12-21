@@ -4,7 +4,7 @@ import { test } from 'node:test'
 
 import { DATA, fail, fake, when } from './harness.ts'
 import type { Answer, Fake } from './harness.ts'
-import { answers, checked, idea, result, RIGHT, runOf, server, settled, SETTINGS, start, tell, unlocked, WRONG } from './run-driver.ts'
+import { answers, checked, idea, IDEA_LABELS, result, RIGHT, runOf, server, settled, SETTINGS, start, tell, unlocked, WRONG } from './run-driver.ts'
 import type { Question, RunRead, RunReply, RunsOverview, SkillRun } from '../types.ts'
 
 // A Skill run after the server stopped, and a turn that is tried again. What
@@ -19,7 +19,7 @@ const MOVED = ideaWith('done', { state: 'CLOSED' })
 const restart = async (on: Fake, now = ideaWith('development'), over: Answer[] = []) => {
   await on.close()
 
-  return fake({ files: Object.fromEntries(on.files), answers: answers([...over, when(['gh', 'issue', 'view', '42'], now), when(['gh', 'label', 'list'], '[{"name":"idea:done"},{"name":"idea:new"}]')]) })
+  return fake({ files: Object.fromEntries(on.files), answers: answers([...over, when(['gh', 'issue', 'view', '42'], now), when(['gh', 'label', 'list'], IDEA_LABELS)]) })
 }
 
 const open = async (on: Fake, id = 42) => (await (await on.get(`/_/api/projects/app/ideas/${id}/run`)).json()) as RunRead

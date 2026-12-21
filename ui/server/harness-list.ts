@@ -2,11 +2,12 @@
 // Nothing here reads a login or a token.
 
 import { claude } from './claude.ts'
+import { codex } from './codex.ts'
 import type { Deps } from './deps.ts'
 import type { Harness } from './harness.ts'
 import type { HarnessId, HarnessStatus } from './types.ts'
 
-const HARNESSES: readonly Harness[] = [claude]
+const HARNESSES: readonly Harness[] = [claude, codex]
 
 export const HARNESS_IDS: readonly HarnessId[] = HARNESSES.map(one => one.id)
 

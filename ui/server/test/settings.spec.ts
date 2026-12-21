@@ -28,9 +28,9 @@ test('Skill runs are off, with no model chosen, until someone changes that', asy
   const server = await fake({ files: files() })
 
   assert.deepEqual(await read(server), {
-    machine: { enabled: null, models: { claude: null } },
-    project: { enabled: null, models: { claude: null } },
-    effective: { enabled: false, models: { claude: null } },
+    machine: { enabled: null, harness: null, models: { claude: null, codex: null } },
+    project: { enabled: null, harness: null, models: { claude: null, codex: null } },
+    effective: { enabled: false, harness: null, models: { claude: null, codex: null } },
   })
   assert.equal(server.files.has(SAVED), false)
 })
@@ -40,8 +40,8 @@ test('a machine default applies to every project', async () => {
 
   await save(server, { scope: 'machine', enabled: true, models: { claude: 'opus' } })
 
-  assert.deepEqual((await read(server, 'app')).effective, { enabled: true, models: { claude: 'opus' } })
-  assert.deepEqual((await read(server, 'notes')).effective, { enabled: true, models: { claude: 'opus' } })
+  assert.deepEqual((await read(server, 'app')).effective, { enabled: true, harness: null, models: { claude: 'opus', codex: null } })
+  assert.deepEqual((await read(server, 'notes')).effective, { enabled: true, harness: null, models: { claude: 'opus', codex: null } })
 })
 
 test('a project overrides the machine, setting by setting, and only for itself', async () => {
@@ -49,11 +49,11 @@ test('a project overrides the machine, setting by setting, and only for itself',
 
   await save(server, { scope: 'machine', enabled: true, models: { claude: 'opus' } })
   await save(server, { scope: 'project', enabled: false })
-  assert.deepEqual((await read(server, 'app')).effective, { enabled: false, models: { claude: 'opus' } })
+  assert.deepEqual((await read(server, 'app')).effective, { enabled: false, harness: null, models: { claude: 'opus', codex: null } })
 
   await save(server, { scope: 'project', models: { claude: 'claude-sonnet-5-5' } })
-  assert.deepEqual((await read(server, 'app')).effective, { enabled: false, models: { claude: 'claude-sonnet-5-5' } })
-  assert.deepEqual((await read(server, 'notes')).effective, { enabled: true, models: { claude: 'opus' } })
+  assert.deepEqual((await read(server, 'app')).effective, { enabled: false, harness: null, models: { claude: 'claude-sonnet-5-5', codex: null } })
+  assert.deepEqual((await read(server, 'notes')).effective, { enabled: true, harness: null, models: { claude: 'opus', codex: null } })
 })
 
 test('clearing an override brings the machine default back', async () => {
@@ -64,8 +64,8 @@ test('clearing an override brings the machine default back', async () => {
 
   const cleared = await save(server, { scope: 'project', enabled: null, models: { claude: null } })
 
-  assert.deepEqual(cleared.project, { enabled: null, models: { claude: null } })
-  assert.deepEqual(cleared.effective, { enabled: true, models: { claude: 'opus' } })
+  assert.deepEqual(cleared.project, { enabled: null, harness: null, models: { claude: null, codex: null } })
+  assert.deepEqual(cleared.effective, { enabled: true, harness: null, models: { claude: 'opus', codex: null } })
 })
 
 test("a project can go back to the harness's own model when the machine names one", async () => {
@@ -89,7 +89,7 @@ test('changes saved at the same moment all land', async () => {
     save(server, { scope: 'project', enabled: false }, 'notes'),
   ])
 
-  assert.deepEqual((await read(server)).machine, { enabled: true, models: { claude: 'opus' } })
+  assert.deepEqual((await read(server)).machine, { enabled: true, harness: null, models: { claude: 'opus', codex: null } })
   assert.equal((await read(server)).effective.enabled, false)
   assert.equal((await read(server, 'notes')).effective.enabled, false)
 })
@@ -121,7 +121,7 @@ test('an unreadable settings file means off', async () => {
   for (const text of ['{ not json', 'null', '{"machine":{"enabled":"yes","models":{"claude":"--flag"}},"projects":7}']) {
     const server = await fake({ files: files({ [SAVED]: text }) })
 
-    assert.deepEqual((await read(server)).effective, { enabled: false, models: { claude: null } })
+    assert.deepEqual((await read(server)).effective, { enabled: false, harness: null, models: { claude: null, codex: null } })
   }
 })
 
@@ -179,28 +179,30 @@ const harnesses = async (server: Fake) => {
   return (await answer.json()) as HarnessStatus[]
 }
 
+const statusOf = async (server: Fake, id: string) => (await harnesses(server)).find(one => one.id === id)
+
 const CLAUDE = { id: 'claude', name: 'Claude', loginCommand: 'claude auth login' }
 
 test('Claude signed in to a subscription, with the account details left out', async () => {
   const server = await fake({ files: files(), answers: [when(STATUS, signedIn())] })
 
   // The whole answer: no email, organization, plan or folder.
-  assert.deepEqual(await harnesses(server), [{ ...CLAUDE, state: 'signed-in', billing: 'subscription' }])
-  assert.deepEqual(server.ran.map(({ argv, cwd }) => ({ argv, cwd })), [{ argv: STATUS, cwd: DATA }])
+  assert.deepEqual(await statusOf(server, 'claude'), { ...CLAUDE, state: 'signed-in', billing: 'subscription' })
+  assert.deepEqual(server.ran.filter(({ argv }) => argv[0] === 'claude').map(({ argv, cwd }) => ({ argv, cwd })), [{ argv: STATUS, cwd: DATA }])
   assert.doesNotMatch([...server.files.values()].join('\n'), /someone@example\.com|org-0000/)
 })
 
 test('Claude not installed', async () => {
   const server = await fake({ files: files(), answers: [when(['claude'], notFound)] })
 
-  assert.deepEqual(await harnesses(server), [{ ...CLAUDE, state: 'not-installed', billing: null }])
+  assert.deepEqual(await statusOf(server, 'claude'), { ...CLAUDE, state: 'not-installed', billing: null })
 })
 
 test('Claude not signed in, which its status command reports with exit code 1', async () => {
   const stdout = JSON.stringify({ loggedIn: false, authMethod: 'none', apiProvider: 'firstParty' })
   const server = await fake({ files: files(), answers: [when(STATUS, { code: 1, stdout, stderr: '' })] })
 
-  assert.deepEqual(await harnesses(server), [{ ...CLAUDE, state: 'signed-out', billing: null }])
+  assert.deepEqual(await statusOf(server, 'claude'), { ...CLAUDE, state: 'signed-out', billing: null })
 })
 
 test('Claude billed to an API key: from the environment, a helper, or a Console login', async () => {
@@ -211,7 +213,7 @@ test('Claude billed to an API key: from the environment, a helper, or a Console 
   ]) {
     const server = await fake({ files: files(), answers: [when(STATUS, signedIn(extra))] })
 
-    assert.deepEqual(await harnesses(server), [{ ...CLAUDE, state: 'signed-in', billing: 'api-key' }])
+    assert.deepEqual(await statusOf(server, 'claude'), { ...CLAUDE, state: 'signed-in', billing: 'api-key' })
   }
 })
 
@@ -219,7 +221,7 @@ test('Claude signed in some other way does not claim the subscription', async ()
   for (const authMethod of ['oauth_token', 'third_party', 'something_new']) {
     const server = await fake({ files: files(), answers: [when(STATUS, signedIn({ authMethod }))] })
 
-    assert.deepEqual(await harnesses(server), [{ ...CLAUDE, state: 'signed-in', billing: 'other' }])
+    assert.deepEqual(await statusOf(server, 'claude'), { ...CLAUDE, state: 'signed-in', billing: 'other' })
   }
 })
 
@@ -227,7 +229,7 @@ test('a status that cannot be read is unknown, and its text is not passed on', a
   for (const answer of [{ code: 1, stdout: '', stderr: 'failed for someone@example.com' }, 'someone@example.com', 'null', '{}']) {
     const server = await fake({ files: files(), answers: [when(STATUS, answer)] })
 
-    assert.deepEqual(await harnesses(server), [{ ...CLAUDE, state: 'unknown', billing: null }])
+    assert.deepEqual(await statusOf(server, 'claude'), { ...CLAUDE, state: 'unknown', billing: null })
   }
 })
 
@@ -259,5 +261,5 @@ test("Claude is called without the environment of the session that started the s
 
   await harnesses(server)
 
-  assert.deepEqual(server.ran[0]?.env, own)
+  assert.deepEqual(server.ran.find(({ argv }) => argv[0] === 'claude')?.env, own)
 })

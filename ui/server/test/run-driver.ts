@@ -14,11 +14,15 @@ const SIGNED_IN = JSON.stringify({ loggedIn: true, authMethod: 'claude.ai' })
 export const idea = (over: Record<string, unknown> = {}) =>
   JSON.stringify(issue({ number: 42, title: 'Offline mode', labels: [{ name: 'idea' }, { name: 'idea:development' }], ...over }))
 
+// The repo has every Idea label, so a write needs none made.
+export const IDEA_LABELS = JSON.stringify(['idea', ...['new', 'planning', 'grooming', 'has-spec', 'has-tickets', 'development', 'done', 'shipped', 'rejected'].map(one => `idea:${one}`)].map(name => ({ name })))
+
 export const answers = (over: Answer[] = []): Answer[] => [
   ...over,
   when(['claude', '--setting-sources', '', 'auth', 'status'], SIGNED_IN),
   when(['gh', 'issue', 'view', '42'], idea()),
   when(['gh', 'issue', 'view', '43'], JSON.stringify(issue({ number: 43, labels: [{ name: 'idea' }, { name: 'idea:new' }] }))),
+  when(['gh', 'label', 'list'], IDEA_LABELS),
 ]
 
 export const server = (options: { answers?: Answer[]; files?: Record<string, string>; env?: Record<string, string> } = {}) =>

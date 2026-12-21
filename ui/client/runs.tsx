@@ -12,7 +12,7 @@ import { Button, Markdown } from './components.tsx'
 import { AnsweredQuestions, Proposal, RoundForm } from './rounds.tsx'
 import { ANSWER_LENGTH } from '../server/shared.ts'
 import { go, href } from './router.ts'
-import type { Answer, Change, Idea, IdeaStatus, Project, Question, RunState, RunStep, RunTurn, SkillRun, Written } from '../server/types.ts'
+import type { Answer, Change, HarnessId, Idea, IdeaStatus, Project, Question, RunState, RunStep, RunTurn, SkillRun, Written } from '../server/types.ts'
 
 const BADGE: Record<RunState, { text: string; tone: string }> = {
   working: { text: 'working', tone: 'sync-ahead' },
@@ -53,6 +53,9 @@ const writtenLine = ({ idea, to }: Change, { idea: found, error, isAsAccepted }:
 const lastWrite = (run: SkillRun): (RunTurn & { change: Change; written: Written }) | undefined =>
   run.turns.findLast((turn): turn is RunTurn & { change: Change; written: Written } => turn.change !== null && turn.written !== null)
 
+// The harness a run uses, as the page names it.
+const HARNESS_NAMES: Record<HarnessId, string> = { claude: 'Claude', codex: 'Codex' }
+
 // One or two sentences on where the run stands, read out when they change.
 const statusLine = (run: SkillRun): string => {
   const wrote = lastWrite(run)
@@ -60,14 +63,15 @@ const statusLine = (run: SkillRun): string => {
   const turn = run.turns.at(-1)
   const refused = run.turns.flatMap(turn => turn.steps).filter(step => step.isRefused).length
   const note = refused === 0 ? '' : ` ${refused} thing${refused === 1 ? '' : 's'} it tried ${refused === 1 ? 'was' : 'were'} refused.`
+  const who = HARNESS_NAMES[run.harness]
 
   switch (run.state) {
     case 'working':
       return turn?.change
-        ? `Claude is moving #${run.idea} to ${turn.change.to}. It can write that one change and nothing else.`
+        ? `${who} is moving #${run.idea} to ${turn.change.to}. It can write that one change and nothing else.`
         : turn?.aside
-          ? 'Claude is reading your reply. It can only read, and your answers are kept.'
-          : 'Claude is checking the status. It can only read, and you can leave this page meanwhile.'
+          ? `${who} is reading your reply. It can only read, and your answers are kept.`
+          : `${who} is checking the status. It can only read, and you can leave this page meanwhile.`
     case 'waiting': {
       const count = turn?.reply?.questions.length ?? 0
       const round = roundOf(run, run.turns.length - 1)
@@ -76,8 +80,8 @@ const statusLine = (run: SkillRun): string => {
         const isSame = JSON.stringify(turn.reply?.questions) === JSON.stringify(run.turns[turn.aside.round - 1]?.reply?.questions)
 
         return isSame
-          ? `Claude replied, and its ${count} questions are still open.${note}`
-          : `Claude replied, and changed what it asks: ${some(count, 'question')} for you. Your answers to unchanged questions are kept.${note}`
+          ? `${who} replied, and its ${count} questions are still open.${note}`
+          : `${who} replied, and changed what it asks: ${some(count, 'question')} for you. Your answers to unchanged questions are kept.${note}`
       }
 
       return `${turn?.isOutdated ? 'The Idea changed after the last proposal, so nothing was written. ' : wrote === undefined ? '' : `${outcome} `}The check has ${count === 1 ? 'a question' : `${count} questions`} for you${count > 1 && round > 1 ? ` (Round ${round})` : ''}.${note}`
@@ -87,11 +91,11 @@ const statusLine = (run: SkillRun): string => {
         const isDone = turn.written?.isAsAccepted === true
 
         return turn.written === null
-          ? `The server stopped while Claude was moving #${run.idea} to ${turn.change.to}, so that may or may not be written.`
-          : `The server stopped while Claude was moving #${run.idea} to ${turn.change.to}. ${outcome} ${isDone ? 'Retry ends the check.' : 'Retry asks you again, and nothing is written unless you accept.'}`
+          ? `The server stopped while ${who} was moving #${run.idea} to ${turn.change.to}, so that may or may not be written.`
+          : `The server stopped while ${who} was moving #${run.idea} to ${turn.change.to}. ${outcome} ${isDone ? 'Retry ends the check.' : 'Retry asks you again, and nothing is written unless you accept.'}`
       }
 
-      return `The server stopped while Claude was working, so this turn has no answer. Retry goes on with it. ${outcome}`
+      return `The server stopped while ${who} was working, so this turn has no answer. Retry goes on with it. ${outcome}`
     case 'failed':
       return `The check failed. ${outcome}${note}${turn?.change ? ' Retry asks you again, and nothing is written unless you accept.' : ''}`
     case 'finished':
@@ -401,7 +405,7 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
         )}
       </div>
       <p className={`run-status ${isUnwritten ? 'run-refused' : 'muted'}`} role="status">
-        {run === null ? (error ?? 'Has your own Claude judge whether this status is right, from what is on GitHub.') : statusLine(run)}
+        {run === null ? (error ?? 'Has your own Claude or Codex judge whether this status is right, from what is on GitHub.') : statusLine(run)}
       </p>
       {run === null && damaged !== null && <div className="notice">{damaged}</div>}
       {trouble !== null && (
@@ -449,6 +453,7 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
               ) : (
                 <RoundForm
                   key={`${run.id}/${run.turns.length}`}
+                  agent={HARNESS_NAMES[run.harness]}
                   questions={questions}
                   drafts={turn.drafts}
                   isOpen={turn.before.isOpen}

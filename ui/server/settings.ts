@@ -6,6 +6,7 @@
 import { join } from 'node:path'
 
 import type { Deps } from './deps.ts'
+import { isModel } from './harness.ts'
 import { HARNESS_IDS } from './harnesses.ts'
 import { samePath } from './registry.ts'
 import type { HarnessId, SkillRunChoices, SkillRunSettings } from './types.ts'
@@ -19,11 +20,6 @@ const perHarness = <T>(of: (id: HarnessId) => T): Record<HarnessId, T> =>
   Object.fromEntries(HARNESS_IDS.map(id => [id, of(id)])) as Record<HarnessId, T>
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
-
-// A model's name goes on the harness's command line, so it can't start like
-// an option. The empty string is a choice too: the harness's own setting.
-const isModel = (value: unknown): value is string =>
-  typeof value === 'string' && value.length <= 200 && /^([a-z0-9][\w.:/@[\]-]*)?$/i.test(value)
 
 const choices = (value: unknown): SkillRunChoices => {
   const { enabled, models } = isObject(value) ? value : {}

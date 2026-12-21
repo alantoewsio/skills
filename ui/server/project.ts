@@ -27,6 +27,7 @@ import type { Entry } from './registry.ts'
 import type {
   Branch,
   Commit,
+  IdeaStatus,
   IdeaTickets,
   Issue,
   Label,
@@ -225,7 +226,7 @@ const readOr = async (deps: Deps, path: string, fallback: string): Promise<strin
 
 // The separate repo a project publishes its releases to: the tracker doc's
 // **Releases repo** line, else UI_CONFIG; null when it names none.
-const releasesRepo = async (deps: Deps, path: string): Promise<string | null> => {
+export const releasesRepo = async (deps: Deps, path: string): Promise<string | null> => {
   const named = (await readOr(deps, join(path, TRACKER_DOC), '')).match(/^\W*\*\*Releases repo\*\*:\s*`?([\w.-]+\/[\w.-]+)/m)?.[1]
 
   if (named !== undefined) {
@@ -252,6 +253,16 @@ const publishedRelease = async (deps: Deps, path: string): Promise<{ tag: string
     .sort((a, b) => new Date(b.publishedAt ?? 0).getTime() - new Date(a.publishedAt ?? 0).getTime())[0]
 
   return newest === undefined ? null : { tag: newest.tagName, date: newest.publishedAt ?? '' }
+}
+
+// One Idea as GitHub has it now, or null when the Issue isn't an Idea. A
+// closed one with no status was merged into another.
+export const loadIdea = async (deps: Deps, entry: Entry, id: number): Promise<{ status: IdeaStatus; isMergedAway: boolean } | null> => {
+  const out = await ok(deps, entry.path, ['gh', 'issue', 'view', String(id), '--json', ISSUE_FIELDS])
+  const [issue] = readIssues(`[${out}]`)
+  const idea = issue === undefined ? null : ideaOf(issue)
+
+  return issue === undefined || idea === null ? null : { status: idea.status, isMergedAway: idea.status === 'merged' && issue.state === 'CLOSED' }
 }
 
 const trackerProblem = async (deps: Deps, path: string): Promise<string | null> => {

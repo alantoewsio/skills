@@ -10,8 +10,11 @@ Every reply has a fixed structure: a message, evidence, whether the skill has fi
 
 The agent can only read until the user accepts a proposal. Each turn is a separate process, so permission to write is given for that one turn. **Issue** text can be written by anyone, so permission comes from the user's click and never from text the agent read. A typed instruction produces a new proposal, not a write.
 
+The agent gets no shell. It asks for commands through one tool of ours, which compares every word with the turn's list and runs the command without a shell. File reading is limited to the project and the plugin's folder.
+
 ## Considered Options
 
+- **Hold Claude to the list with its own permission rules.** Rejected: they match the start of a command, while options such as `git log --output=<file>` turn a read into a write, and Claude Code runs some shell commands without asking.
 - **Call the model APIs with a key.** Rejected: the user wants to use the subscription they already pay for.
 - **Keep the check as a prompt inside the UI.** Rejected: it would break the ADR 0006 test, since deleting the UI would delete the capability.
 - **Let the server write the new status itself on Accept.** Rejected: status changes stay with `set-idea-status`, at the cost of one short extra turn.

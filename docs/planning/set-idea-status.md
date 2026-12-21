@@ -23,7 +23,7 @@ No move targets `planning`. It is the legacy status the three grooming statuses 
 
 ## Corrections
 
-Sometimes the recorded status is simply wrong. A **correction** can move an Idea to any status except `rejected`, whatever the table says, but only with evidence for the right status and your yes to that exact move. A move the table refuses is never treated as a correction by itself.
+Sometimes the recorded status is simply wrong. A **correction** can move an Idea to any status except `rejected`, whatever the table says, but only with evidence for the right status and your yes to that exact move. A move the table refuses is never treated as a correction by itself. [check-idea](https://aihero.dev/skills-check-idea) finds that evidence for you and asks for the correction when you accept its proposal.
 
 ## Prerequisites
 

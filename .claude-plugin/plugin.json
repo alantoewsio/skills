@@ -64,6 +64,7 @@
     "./skills/planning/add-idea",
     "./skills/planning/view-ideas",
     "./skills/planning/edit-idea",
+    "./skills/planning/check-idea",
     "./skills/planning/reject-idea",
     "./skills/planning/merge-ideas",
     "./skills/planning/groom-idea",

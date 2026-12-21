@@ -258,6 +258,7 @@ The Idea Backlog: ideas you aren't ready to groom yet, kept as Issues in your tr
 - **[add-idea](./skills/planning/add-idea/SKILL.md)**: Capture an idea in the Idea Backlog for later, without grooming it.
 - **[view-ideas](./skills/planning/view-ideas/SKILL.md)**: List the new Ideas by Score, the Ideas in a status you give, or the full record of the Ideas you name.
 - **[edit-idea](./skills/planning/edit-idea/SKILL.md)**: Change an Idea's name, description or Score, vote on it, or set a rejected Idea back to new.
+- **[check-idea](./skills/planning/check-idea/SKILL.md)**: Check whether one Idea's status is right against what is merged and released, and propose the right one with its evidence. Writes nothing until you accept.
 - **[reject-idea](./skills/planning/reject-idea/SKILL.md)**: Set one or more Ideas to rejected, leaving their contents as they are.
 - **[merge-ideas](./skills/planning/merge-ideas/SKILL.md)**: Merge two or more new Ideas into the first one listed, combining their descriptions and Scores.
 - **[groom-idea](./skills/planning/groom-idea/SKILL.md)**: Groom an Idea: the `grill-with-docs` interview, seeded with the Idea's name and description, ending with the next commands filled in.

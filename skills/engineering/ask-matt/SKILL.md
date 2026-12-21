@@ -59,6 +59,8 @@ A starting situation that generates work, then merges onto the main flow.
 
   `done` means merged to the default branch, and `shipped` means in a release. Both usually happen after the session that built the work, so **`/sync-shipped`** catches the Ideas and Issues up afterwards: it reads the merged pull requests, commits and releases, moves what the evidence supports, and lists the rest for you to decide. Run it after a merge or a release, or let your release workflow run it (`/setup-dev-skills` offers that).
 
+  When you doubt one Idea's status, whatever it is, **`/check-idea <id>`** compares it with the Idea's links, branches, pull requests and releases, and shows the evidence. If the status is wrong it proposes the right one, and writes it only when you accept.
+
   An Idea in `planning` (the legacy status), `grooming`, `has-spec` or `has-tickets` is **being groomed**, and its exact status says what comes next:
 
   | Status | Next |
@@ -121,7 +123,7 @@ Off the main flow entirely.
 - **`/wizard`** is for the steps only a **human** can take: provisioning infrastructure, setting up credentials or CI secrets, clicking through an unfamiliar third-party dashboard, running a one-off migration or cutover. It generates an interactive bash script that opens each URL, captures each value, and writes it into `.env` and GitHub secrets, so the procedure stops being something you re-explain to an agent every time. Model-invoked, so the agent reaches for it the moment it hits a wall only you can pass. If the agent could just do it itself, it should; this is for where a human is genuinely in the loop.
 - **`/wait-what`** is the corrective for a message that didn't land. Use it mid-conversation, inside any other skill, and the agent re-pitches what it just said with the context you were missing, in plain English, using the `GLOSSARY.md` vocabulary. It works after the fact; `/grill-with-docs` is the upfront cure, because a shared language agreed early is what stops the jargon arriving at all.
 - **`/get-project-status`**: a read-only snapshot of where the repo stands: open branches (merged ones marked safe to delete), open issues per triage role, open **Ideas** (`new`, being groomed, in development, with each Idea being groomed shown at its exact status), how many Ideas and Issues are waiting to be marked `done` or `shipped`, and the current release with what's waiting to ship. Each section with something to act on ends with a pointer line, naming the skill that acts on it where one does (`/triage`, `/groom-next-idea`, `/sync-shipped`, or the next `-idea` step for an Idea being groomed), so reach for it when you're picking what to do next.
-- **`/sync-shipped`**: brings every Idea and Issue up to date with what has merged and what has been released (`done`, then `shipped`), or one Idea by id. It reports what it can't trace and what contradicts its status, and leaves those to you. Safe to run again at any time.
+- **`/sync-shipped`**: brings every Idea and Issue up to date with what has merged and what has been released (`done`, then `shipped`), or one Idea by id. It reports what it can't trace and what contradicts its status, and leaves those to you. Safe to run again at any time. For one Idea whose status looks wrong in any other way, use `/check-idea` instead.
 - **`/teach`**: learn a concept over multiple sessions, using the current directory as a stateful workspace.
 - **`/writing-for-agents`** is the reference for writing documents agents consume: skills, AGENTS.md, pointed-at docs.
 

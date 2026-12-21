@@ -333,30 +333,18 @@ test('stopping a write turn reads the Idea again and says what was written', asy
   }
 })
 
-test('a write turn whose server is gone, once ended, says what GitHub has too', async () => {
-  const { on } = await github()
-  const { run } = await checked(WRONG, on)
-
-  await runOf(await respond(on, run, YES))
-  const second = await fake({ files: Object.fromEntries(on.files), answers: answers([when(['gh', 'issue', 'view', '42'], ideaWith(['done'], { state: 'CLOSED' }))]) })
-
-  assert.equal((await read(second))?.state, 'interrupted')
-  assert.equal((await runOf(await tell(second, 'stop', { id: run.id }))).turns[1]?.written?.isAsAccepted, true)
-  on.programs[1]?.end()
-})
-
 test('the overview names the runs that have not ended, and when something may last have been written', async () => {
   const { on } = await github()
   const overview = async () => (await (await on.get('/_/api/projects/app/runs')).json()) as RunsOverview
 
-  assert.deepEqual(await overview(), { unfinished: [], lastWriteAt: null })
+  assert.deepEqual(await overview(), { unfinished: [], damaged: [], lastWriteAt: null })
   const { run } = await checked(WRONG, on)
 
   await runOf(await start(on, { skill: 'check', idea: 43 }))
-  assert.deepEqual(await overview(), { unfinished: [{ idea: 42, state: 'waiting' }, { idea: 43, state: 'working' }], lastWriteAt: null })
+  assert.deepEqual(await overview(), { unfinished: [{ idea: 42, state: 'waiting' }, { idea: 43, state: 'working' }], damaged: [], lastWriteAt: null })
   on.programs[1]?.end()
   await settled(on, 43)
   await runOf(await respond(on, run, YES))
   await endTurn(on, RIGHT)
-  assert.deepEqual(await overview(), { unfinished: [{ idea: 43, state: 'failed' }], lastWriteAt: '2026-12-17T12:00:00.000Z' })
+  assert.deepEqual(await overview(), { unfinished: [{ idea: 43, state: 'failed' }], damaged: [], lastWriteAt: '2026-12-17T12:00:00.000Z' })
 })

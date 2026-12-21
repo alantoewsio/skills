@@ -82,11 +82,17 @@ const statusLine = (run: SkillRun): string => {
       return `${turn?.isOutdated ? 'The Idea changed after the last proposal, so nothing was written. ' : wrote === undefined ? '' : `${outcome} `}The check has ${count === 1 ? 'a question' : `${count} questions`} for you${count > 1 && round > 1 ? ` (Round ${round})` : ''}.${note}`
     }
     case 'interrupted':
-      return turn?.change
-        ? `The server stopped while Claude was moving #${run.idea} to ${turn.change.to}, so that may or may not be written.`
-        : `The server stopped while Claude was working, so this check has no answer. ${outcome}`
+      if (turn?.change) {
+        const isDone = turn.written?.isAsAccepted === true
+
+        return turn.written === null
+          ? `The server stopped while Claude was moving #${run.idea} to ${turn.change.to}, so that may or may not be written.`
+          : `The server stopped while Claude was moving #${run.idea} to ${turn.change.to}. ${outcome} ${isDone ? 'Retry ends the check.' : 'Retry asks you again, and nothing is written unless you accept.'}`
+      }
+
+      return `The server stopped while Claude was working, so this turn has no answer. Retry goes on with it. ${outcome}`
     case 'failed':
-      return `The check failed. ${outcome}${note}`
+      return `The check failed. ${outcome}${note}${turn?.change ? ' Retry asks you again, and nothing is written unless you accept.' : ''}`
     case 'finished':
       return `The check is finished.${wrote === undefined ? '' : ` ${outcome}`}${note}`
     case 'declined':
@@ -317,7 +323,7 @@ function QuestionForm({ question, isOpen, isPending, onAnswer, onEnd }: {
 type Trouble = { error: string; reason?: string }
 
 export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
-  const { run, isLoaded, error, start, stop, decline, answer, draft, reply } = useIdeaRun(project.slug, idea.id)
+  const { run, isLoaded, error, problem: damaged, start, stop, retry, decline, answer, draft, reply } = useIdeaRun(project.slug, idea.id)
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
   const [isPending, setPending] = React.useState(false)
   const box = React.useRef<HTMLElement>(null)
@@ -349,7 +355,21 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
       }
     })
 
+  const tryAgain = (current: SkillRun) =>
+    during(async () => {
+      setTrouble(null)
+      const problem = await retry(current)
+
+      if (problem !== null && 'reason' in problem && problem.reason === 'off') {
+        toast(problem.error)
+        go(project.slug, 'settings')
+      } else {
+        setTrouble(problem)
+      }
+    })
+
   const turn = run?.turns.at(-1)
+  const canRetry = run?.state === 'interrupted' || run?.state === 'failed'
   const canCheck = isLoaded && run?.state !== 'working' && run?.state !== 'waiting'
   const settings = <a href={href(project.slug, 'settings')}>Settings</a>
   const questions = run?.state === 'waiting' ? (turn?.reply?.questions ?? []) : []
@@ -366,6 +386,11 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
             <span className="muted small">{relTime(run.startedAt)}</span>
           </>
         )}
+        {canRetry && (
+          <Button className="btn btn-small btn-primary" data-pending={isPending ? '' : undefined} disabled={isPending} onClick={() => tryAgain(run)}>
+            Retry
+          </Button>
+        )}
         {canCheck && trouble?.reason !== 'billing' && (
           <Button className="btn btn-small" data-pending={isPending ? '' : undefined} disabled={isPending} onClick={() => check(false)}>
             {run === null ? 'Check' : 'Check again'}
@@ -380,6 +405,7 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
       <p className={`run-status ${isUnwritten ? 'run-refused' : 'muted'}`} role="status">
         {run === null ? (error ?? 'Has your own Claude judge whether this status is right, from what is on GitHub.') : statusLine(run)}
       </p>
+      {run === null && damaged !== null && <div className="notice">{damaged}</div>}
       {trouble !== null && (
         <div className="notice" role="alert">
           {trouble.error} {trouble.reason === 'not-ready' && <>See {settings}.</>}

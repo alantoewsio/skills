@@ -52,6 +52,10 @@ const useTool = async calls => {
 }
 
 const main = async () => {
+  if (args.includes('auth')) {
+    return print({ loggedIn: true, authMethod: 'claude.ai' })
+  }
+
   let input = ''
 
   for await (const chunk of process.stdin) {
@@ -66,10 +70,11 @@ const main = async () => {
   print({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id, tools: ['Glob', 'Grep', 'Read', 'StructuredOutput', 'mcp__dev-skills__run'], mcp_servers: [{ name: 'dev-skills', status: 'connected', source: 'dynamic' }], model: 'claude-haiku-5-5', permissionMode: 'dontAsk' })
 
   if (plan.isEndless) {
-    // A program it started, which would outlive it.
-    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+    // A program it started, which would outlive it. Node ends its children
+    // with itself on Windows, unless they are detached; Claude Code isn't Node.
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: process.platform === 'win32', windowsHide: true })
 
-    writeFileSync(`${process.env.STAND_IN}.child`, String(child.pid))
+    writeFileSync(`${process.env.STAND_IN}.pids`, JSON.stringify([process.pid, child.pid]))
     setInterval(() => undefined, 1000)
 
     return

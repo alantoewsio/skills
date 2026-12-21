@@ -1,7 +1,7 @@
 // What the server reaches outside itself: commands (`gh`, `git`, the tracker
 // doc's own) and files. Tests hand in fakes; main.ts hands in the real ones.
 
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -18,6 +18,7 @@ export type Runner = (argv: readonly string[], options: { cwd: string; env?: Env
 
 export type Files = {
   read: (path: string) => Promise<string>
+  // All or nothing: a server killed meanwhile leaves the old file.
   write: (path: string, text: string) => Promise<void>
   exists: (path: string) => Promise<boolean>
   // Every file under a folder, as full paths.
@@ -59,11 +60,37 @@ const listAll = async (dir: string): Promise<string[]> => {
   return nested.flat()
 }
 
+// Windows refuses to replace a file while another program, such as a virus
+// scanner, has it open. That is over in a moment.
+const replace = async (from: string, to: string, tries = 10): Promise<void> => {
+  try {
+    await rename(from, to)
+  } catch (error) {
+    if (tries === 0 || !['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '')) {
+      throw error
+    }
+
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    return replace(from, to, tries - 1)
+  }
+}
+
+let writes = 0
+
 export const realFiles: Files = {
   read: path => readFile(path, 'utf8'),
   write: async (path, text) => {
     await mkdir(dirname(path), { recursive: true })
-    await writeFile(path, text, 'utf8')
+    writes += 1
+    const next = `${path}.${process.pid}-${writes}.tmp`
+
+    try {
+      await writeFile(next, text, 'utf8')
+      await replace(next, path)
+    } finally {
+      await rm(next, { force: true })
+    }
   },
   exists: async path => {
     try {

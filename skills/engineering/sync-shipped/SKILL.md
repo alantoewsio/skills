@@ -20,18 +20,18 @@ Read the issue tracker doc first. If it has no **Idea operations** section, tell
 
 ## On any other tracker
 
-Apply the rules below yourself, reading and writing through the tracker doc. Work out every change first, and show the list when previewing. If one write fails, report it and carry on with the rest.
+Apply the rules below yourself, reading through the tracker doc. Move each Idea by calling the Skill tool with "set-idea-status", `done` first and then `shipped`, and mark Issues as the tracker doc says. Work out every change first, and show the list when previewing. If one write fails, report it and carry on with the rest.
 
 - **GitLab**: `glab api projects/:id/issues/<n>/closed_by` lists the merge requests that close an issue. A merged one's commit is its `squash_commit_sha` or `merge_commit_sha`, whichever is on the default branch, else its `sha`. Releases are `glab api projects/:id/releases`, leaving out any with `upcoming_release` true. Create the `idea:shipped` and `shipped` labels when they are missing.
 - **Local files**: an issue's commit is the one that names its file or number as closed, else the one that set its `Status:` to resolved. Releases are the version tags. A local issue has no `shipped` mark, so only Ideas change.
 
 ## The rules
 
-**Evidence.** An Issue's evidence is the commit that landed when the merged pull request closing it was merged (a closing reference, or a Closes, Fixes or Resolves line), else the commit that closed it. It counts only when `git merge-base --is-ancestor <commit> <default branch>` says it is on the default branch.
+**Evidence.** An Issue's evidence is the commit that landed when the merged pull request closing it was merged (a closing reference, or a Closes, Fixes or Resolves line), else the commit that closed it. When there are several, the newest decides, and nothing from before the Issue was last reopened counts. It counts only when `git merge-base --is-ancestor <commit> <default branch>` says it is on the default branch.
 
 **Shipped.** The work is in a release when a release's tag contains that commit (`git tag --contains <commit>`). Releases are the code host's published ones, pre-releases included and drafts not; with none published, the repo's version tags. When the tracker doc names a **Releases repo**, go by date instead: the work is in the earliest release published there after it merged. Name the earliest release that holds it.
 
-**Issues.** Mark a closed Issue `shipped` when its work is in a release. A spec counts once all its **Tickets** do. An Issue closed as not planned never gets the mark and never holds an Idea back. Never close or reopen an Issue that isn't an Idea.
+**Issues.** Mark a closed Issue `shipped` when its work is in a release. A spec counts once all its **Tickets** do. Report a closed Issue whose work isn't on the default branch. An Issue closed as not planned never gets the mark and never holds an Idea back. Never close or reopen an Issue that isn't an Idea.
 
 **Ideas.** Judge an Idea by everything it links, a linked spec standing for its Tickets, or by what closed the Idea itself when it links nothing.
 

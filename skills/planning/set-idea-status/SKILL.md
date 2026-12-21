@@ -5,7 +5,7 @@ description: Write an Idea's status or its linked spec and tickets to the Idea B
 
 # Set Idea Status
 
-Write one change to one **Idea**: a new **Idea status**, new links, or both. Every write an Idea skill makes to an Idea's status or links goes through here.
+Write one change to one **Idea**: a new **Idea status**, new links, or both. Every write an Idea skill makes to an Idea's status or links goes through here, except the script `/sync-shipped` runs on GitHub, which follows the same table.
 
 Use the **Idea operations** section of the issue tracker doc for every read and write. If the tracker doc has no such section, tell the user to re-run `/setup-dev-skills`, and stop.
 

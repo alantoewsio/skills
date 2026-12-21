@@ -107,7 +107,8 @@ test("an Issue is shipped in the earliest release that holds what landed, howeve
   const report = sync();
 
   assert.deepEqual(report.changes, ["#1 closed > shipped v1.0.0", "#2 closed > shipped v1.0.0", "#3 closed > shipped v1.1.0-rc.1", "#4 closed > shipped v1.1.0"]);
-  assert.deepEqual([report.untraced, report.contradictions, report.failed], [[], [], []]);
+  assert.deepEqual([report.untraced, report.failed], [[], []]);
+  assert.deepEqual(report.contradictions, ["#6 it is closed, but the work of #6 isn't on the default branch"]);
   assert.deepEqual(report.writes, [1, 2, 3, 4].map((n) => `gh issue edit ${n} --add-label shipped`));
   assert.deepEqual([labels(4), labels(5)], [["shipped"], []]);
   assert.equal(report.status, 0);
@@ -260,10 +261,74 @@ test("a status the evidence contradicts is reported and left alone", (t) => {
     "#3 it is done, but the work of #12 isn't on the default branch",
     "#4 it is shipped, but its work is in no release",
     "#5 it carries more than one status: has-tickets, development",
+    "#12 it is closed, but the work of #12 isn't on the default branch",
     "#14 it is open, but labelled shipped",
     "#15 it is labelled shipped, but its work is in no release",
   ]);
   assert.deepEqual([report.changes, report.untraced, report.writes], [[], [], []]);
+});
+
+test("the newest work decides, so an Issue reopened after a released fix doesn't ship on it", (t) => {
+  const old = { commit: "squash", mergedAt: day(3) };
+  const { sync } = world(t, {
+    issues: [
+      closed(1, { reopenedAt: day(8), closer: { commit: "tip", at: day(9) } }),
+      closed(2),
+      closed(3, { reopenedAt: day(8) }),
+      closed(4, { reopenedAt: day(1) }),
+    ],
+    prs: [
+      { number: 11, ...old, closes: [1, 2, 3, 4] },
+      { number: 12, commit: "stray", mergedAt: day(9), closes: [2] },
+    ],
+  });
+  const report = sync();
+
+  assert.deepEqual(report.changes, ["#4 closed > shipped v1.0.0"]);
+  assert.deepEqual(report.contradictions, ["#2 it is closed, but the work of #2 isn't on the default branch"]);
+  assert.deepEqual(report.untraced, ["#3 no merged pull request or commit closes #3"]);
+});
+
+test("GitHub's own record of the closing pull request counts, when it is this repo's", (t) => {
+  const { sync } = world(t, {
+    issues: [closed(1, { closer: { pr: 11 } }), closed(2, { closer: { pr: 11, repo: "acme/other" } })],
+    prs: [{ number: 11, commit: "merge" }],
+  });
+  const report = sync();
+
+  assert.deepEqual(report.changes, ["#1 closed > shipped v1.0.0"]);
+  assert.deepEqual(report.untraced, ["#2 no merged pull request or commit closes #2"]);
+});
+
+test("another repo's Issue, and text in an HTML comment, are never taken for this repo's", (t) => {
+  const { sync } = world(t, {
+    issues: [idea(1, "development", "acme/other#2"), closed(2), closed(3), idea(4, "development", "acme/app#2")],
+    prs: [{ number: 11, commit: "merge", closes: [2], body: "<!-- for example\nCloses #3 -->" }],
+  });
+  const report = sync();
+
+  assert.deepEqual(report.changes, ["#2 closed > shipped v1.0.0", "#4 development > shipped v1.0.0"]);
+  assert.deepEqual(report.untraced, ["#1 acme/other#2 is not an Issue in this repo", "#3 no merged pull request or commit closes #3"]);
+});
+
+test("an Issue with sub-issues and work of its own needs both released", (t) => {
+  const { sync } = world(t, {
+    issues: [closed(1, { children: [2] }), closed(2)],
+    prs: [{ number: 11, commit: "tip", closes: [1] }, { number: 12, commit: "merge", closes: [2] }],
+  });
+
+  assert.deepEqual(sync().changes, ["#2 closed > shipped v1.0.0"]);
+});
+
+test("an Idea whose issue was closed as not planned is reported, though its work merged", (t) => {
+  const { sync } = world(t, {
+    issues: [idea(1, "development", "#2", { state: "CLOSED", stateReason: "NOT_PLANNED" }), closed(2, { labels: ["shipped"] })],
+    prs: [{ number: 11, commit: "merge", closes: [2] }],
+  });
+  const report = sync();
+
+  assert.deepEqual(report.contradictions, ["#1 it is development, but its issue was closed as not planned"]);
+  assert.deepEqual(report.writes, []);
 });
 
 test("one Idea by id touches only that Idea, and says what it waits for", (t) => {

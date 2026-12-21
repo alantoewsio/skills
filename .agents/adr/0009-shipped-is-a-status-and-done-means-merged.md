@@ -16,6 +16,6 @@ Work counts as shipped when the commit that merged it is contained in a release 
 ## Consequences
 
 - A closed Issue gets a plain `shipped` label, which is not a **Triage role**. A spec is shipped once all its **Tickets** are. Issues closed as not planned never get the label and never hold an Idea back.
-- The releases repo moves from `.dev-skills-ui.json` to the issue tracker doc, because no skill may depend on a UI file. The UI still reads the old file as a fallback.
+- The releases repo moves from `.dev-skills-ui.json` to the issue tracker doc, because no skill may depend on a UI file. The UI still reads the old file as a fallback, and `/setup-dev-skills` reads it once, to carry its value over.
 - `set-idea-status` gains `done` to `shipped`, and a **correction**: with evidence and the user's confirmation, an Idea may move to any status except `rejected`, which stays with `/reject-idea`.
 - The script takes one Idea as well as all of them, so a later flow that opens, merges and releases a pull request can set the status itself.

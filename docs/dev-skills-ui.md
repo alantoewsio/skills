@@ -59,7 +59,7 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 
 **A track ends at Closed or Done, with Shipped still empty.** The work is finished but not marked as released. In a project that makes no releases it stays that way.
 
-**My releases are published to a separate repo.** Name it on a **Releases repo** line in `docs/agents/issue-tracker.md`; `/setup-dev-skills` writes it for you. An older `.dev-skills-ui.json` at the project's root (`{"releases": "<owner>/<repo>"}`) still works when the tracker doc names none. The last release is then that repo's newest published release, pre-releases included, read with `gh release list`. Without either, or when that repo can't be read, it is the newest tag on the default branch.
+**My releases are published to a separate repo.** Name it on a **Releases repo** line in `docs/agents/issue-tracker.md`; `/setup-dev-skills` writes it for you. An older `.dev-skills-ui.json` at the project's root (`{"releases": "<owner>/<repo>"}`) still works here when the tracker doc names none, but `/sync-shipped` and the waiting count read only the tracker doc. The last release is then that repo's newest published release, pre-releases included, read with `gh release list`. Without either, or when that repo can't be read, it is the newest tag on the default branch.
 
 **Someone else edited the Idea while I had the form open.** Saving refuses and keeps your text, so you can compare and save again.
 

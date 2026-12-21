@@ -34,7 +34,12 @@ const run = (command, ...args) => {
 };
 
 const lines = (text) => text.split(/\r?\n/).filter(Boolean);
-const numbersIn = (text) => [...text.matchAll(/#(\d+)/g)].map((match) => Number(match[1]));
+const withoutComments = (text) => (text ?? "").replace(/\r\n/g, "\n").replace(/<!--[\s\S]*?-->/g, "");
+
+// The Issues a text names: a number for one in this repo, and the text as it
+// stands (`owner/name#n`) for one in another.
+const refsIn = (text, repo) =>
+  [...text.matchAll(/([\w.-]+\/[\w.-]+)?#(\d+)/g)].map(([whole, owner, number]) => (owner === undefined || owner === repo ? Number(number) : whole));
 
 // Every node of a repository connection, page by page.
 function readAll(repo, connection, fields) {
@@ -65,14 +70,14 @@ const readPrs = (repo) =>
     at: Date.parse(pr.mergedAt),
     closes: new Set([
       ...pr.closingIssuesReferences.nodes.filter((one) => one.repository.nameWithOwner === repo).map((one) => one.number),
-      ...[...`${pr.title}\n${pr.body}`.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)/gi)].map((match) => Number(match[1])),
+      ...[...`${pr.title}\n${withoutComments(pr.body)}`.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)/gi)].map((match) => Number(match[1])),
     ]),
   }));
 
 // The parents a body names: `Part of #n`, or a `## Parent` section.
-const parentsIn = (body) => [
+const parentsIn = (body, repo) => [
   ...[...body.matchAll(/^Part of #(\d+)/gm)].map((match) => Number(match[1])),
-  ...numbersIn(body.match(/^##\s+Parent[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/im)?.[1] ?? ""),
+  ...refsIn(body.match(/^##\s+Parent[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/im)?.[1] ?? "", repo),
 ];
 
 const readIssues = (repo) =>
@@ -80,11 +85,12 @@ const readIssues = (repo) =>
     readAll(
       repo,
       "issues(orderBy: {field: CREATED_AT, direction: ASC})",
-      "number title body state stateReason labels(first: 100) { nodes { name } } subIssues(first: 100) { nodes { number repository { nameWithOwner } } } timelineItems(itemTypes: [CLOSED_EVENT], last: 1) { nodes { ... on ClosedEvent { createdAt closer { __typename ... on Commit { oid repository { nameWithOwner } } ... on PullRequest { number repository { nameWithOwner } } } } } }",
+      "number title body state stateReason labels(first: 100) { nodes { name } } subIssues(first: 100) { nodes { number repository { nameWithOwner } } } timelineItems(itemTypes: [CLOSED_EVENT, REOPENED_EVENT], last: 2) { nodes { __typename ... on ReopenedEvent { createdAt } ... on ClosedEvent { createdAt closer { __typename ... on Commit { oid repository { nameWithOwner } } ... on PullRequest { number repository { nameWithOwner } } } } } }",
     ).map((raw) => {
-      const body = (raw.body ?? "").replace(/\r\n/g, "\n");
+      const body = withoutComments(raw.body);
       const labels = raw.labels.nodes.map((label) => label.name);
-      const closed = raw.timelineItems.nodes[0];
+      const closed = raw.timelineItems.nodes.findLast((event) => event.__typename === "ClosedEvent");
+      const reopened = raw.timelineItems.nodes.findLast((event) => event.__typename === "ReopenedEvent");
       const issue = {
         number: raw.number,
         title: raw.title,
@@ -93,9 +99,10 @@ const readIssues = (repo) =>
         isDropped: raw.state !== "OPEN" && DROPPED.includes(raw.stateReason),
         isLabelled: labels.includes("shipped"),
         statuses: STATUSES.filter((status) => labels.includes(`idea:${status}`)),
-        linked: [...new Set(numbersIn(body.match(/^Linked:(.*)$/m)?.[1] ?? ""))],
+        linked: [...new Set(refsIn(body.match(/^Linked:(.*)$/m)?.[1] ?? "", repo))],
         children: raw.subIssues.nodes.filter((one) => one.repository.nameWithOwner === repo).map((one) => one.number),
-        parents: parentsIn(body),
+        parents: parentsIn(body, repo),
+        reopenedAt: reopened === undefined ? 0 : Date.parse(reopened.createdAt),
         closer: closed?.closer?.repository?.nameWithOwner === repo ? { ...closed.closer, at: Date.parse(closed.createdAt) } : null,
       };
       return [issue.number, issue];
@@ -197,7 +204,7 @@ function readReleases(root, history) {
 const HOLDING = ["open", "unmerged", "untraced", "unknown"];
 
 const explain = ({ state, numbers, isReady }) => {
-  const names = numbers?.map((number) => `#${number}`).join(", ");
+  const names = numbers?.map((ref) => (typeof ref === "number" ? `#${ref}` : ref)).join(", ");
   const be = numbers?.length === 1 ? "is" : "are";
   if (state === "open") return `${names} ${be} still open${isReady ? ", though all its tickets are merged" : ""}`;
   if (state === "unmerged") return `the work of ${names} isn't on the default branch`;
@@ -222,19 +229,19 @@ function judgeWith({ issues, prs, history, releaseOf }) {
   const ownEvidence = (issue) => {
     const { closer } = issue;
     const pulls = closing.get(issue.number) ?? prs.filter((pr) => closer?.__typename === "PullRequest" && pr.number === closer.number);
-    const work = [
-      ...pulls.filter((pr) => pr.commit !== null).sort((a, b) => b.at - a.at),
-      ...(closer?.__typename === "Commit" ? [{ commit: closer.oid, at: closer.at }] : []),
-    ];
-    const merged = work.find((one) => history.landed.has(one.commit));
-    if (merged !== undefined) return { state: "merged", release: releaseOf(merged) };
-    return { state: work.length > 0 ? "unmerged" : "untraced", numbers: [issue.number] };
+    // The newest work decides: an Issue reopened since an older fix isn't
+    // finished by that fix.
+    const [latest] = [...pulls.filter((pr) => pr.commit !== null), ...(closer?.__typename === "Commit" ? [{ commit: closer.oid, at: closer.at }] : [])]
+      .filter((work) => work.at >= issue.reopenedAt)
+      .sort((a, b) => b.at - a.at);
+    if (latest === undefined) return { state: "untraced", numbers: [issue.number] };
+    return history.landed.has(latest.commit) ? { state: "merged", release: releaseOf(latest) } : { state: "unmerged", numbers: [issue.number] };
   };
 
-  // All of `numbers` together, the furthest from finished deciding. Work
-  // that was dropped counts for nothing.
-  const judgeAll = (numbers, seen) => {
-    const parts = numbers.map((number) => judge(number, seen)).filter((part) => part.state !== "dropped");
+  // All the verdicts together, the furthest from finished deciding. Work that
+  // was dropped counts for nothing.
+  const combine = (verdicts) => {
+    const parts = verdicts.filter((part) => part.state !== "dropped");
     if (parts.length === 0) return { state: "dropped" };
     for (const state of HOLDING) {
       const held = parts.filter((part) => part.state === state);
@@ -243,18 +250,21 @@ function judgeWith({ issues, prs, history, releaseOf }) {
     return { state: "merged", release: parts.some((part) => part.release === -1) ? -1 : Math.max(...parts.map((part) => part.release)) };
   };
 
-  // A spec stands for its Tickets, as long as one of them was built.
+  // A spec stands for its Tickets, as long as one of them was built, with any
+  // work that closed the spec itself.
   const judge = (number, seen = new Set()) => {
     const issue = issues.get(number);
     if (issue === undefined) return { state: "unknown", numbers: [number] };
     if (issue.isDropped) return { state: "dropped" };
     const tickets = [...(childrenOf.get(number) ?? [])].filter((child) => !seen.has(child) && child !== number);
-    const all = issue.isIdea ? { state: "dropped" } : judgeAll(tickets, new Set([...seen, number]));
+    const all = issue.isIdea ? { state: "dropped" } : combine(tickets.map((ticket) => judge(ticket, new Set([...seen, number]))));
     if (issue.isOpen) return { state: "open", numbers: [number], isReady: all.state === "merged" };
-    return all.state === "dropped" ? ownEvidence(issue) : all;
+    const own = ownEvidence(issue);
+    if (all.state === "dropped") return own;
+    return own.state === "untraced" ? all : combine([all, own]);
   };
 
-  return { judge, judgeAll };
+  return { judge, judgeAll: (refs) => combine(refs.map((ref) => judge(ref))) };
 }
 
 // What to do about one Idea or Issue: a `change` to a status (`to`), or a
@@ -275,6 +285,7 @@ function decideIdea(idea, { judge, judgeAll, isComplete }) {
   if (isUntraced(found)) return status === "shipped" ? { kind: "waiting", why: "it is shipped" } : { kind: "untraced", why: explain(found) };
   if (!isMerged && status === "development") return { kind: found.isReady ? "contradiction" : "waiting", why: explain(found) };
   if (!isMerged) return { kind: "contradiction", why: `it is ${status}, but ${explain(found)}` };
+  if (idea.isDropped) return { kind: "contradiction", why: `it is ${status}, but its issue was closed as not planned` };
   if (status !== "shipped" && isShipped) return { kind: "change", to: "shipped", release: found.release };
   if (status === "development") return { kind: "change", to: "done", release: -1 };
   if (status === "shipped" && !isShipped && isComplete) return { kind: "contradiction", why: `it is shipped, but ${explain(found)}` };
@@ -293,7 +304,8 @@ function decideIssue(issue, { judge, isComplete }) {
     if (isUntraced(found) || (found.state === "merged" && !isComplete)) return { kind: "waiting", why: "it is shipped" };
     return { kind: "contradiction", why: `it is labelled shipped, but ${explain(found)}` };
   }
-  return { kind: isUntraced(found) ? "untraced" : "waiting", why: explain(found) };
+  if (isUntraced(found)) return { kind: "untraced", why: explain(found) };
+  return found.state === "merged" ? { kind: "waiting", why: explain(found) } : { kind: "contradiction", why: `it is closed, but ${explain(found)}` };
 }
 
 // ---------------------------------------------------------------- Writing

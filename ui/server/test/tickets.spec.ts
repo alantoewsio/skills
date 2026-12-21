@@ -154,7 +154,7 @@ test('what a cycle blocks comes in the wave after the cycle', async () => {
 test('a PR closes the tickets in its closing references and the ones its text says it closes', async () => {
   const tickets = await ticketsOf(1, {
     issues: [idea(1, '#2, #3'), issue({ number: 2 }), issue({ number: 3 })],
-    prs: [pr({ number: 20, state: 'OPEN', closingIssuesReferences: [{ number: 2 }], body: 'Also fixes #3' })],
+    prs: [pr({ number: 20, state: 'OPEN', closingIssuesReferences: [{ number: 2 }], body: 'Also fixes: #3' })],
   })
 
   assert.deepEqual(tickets.rows.map(row => row.prs), [[20], [20]])

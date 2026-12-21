@@ -29,7 +29,7 @@ An issue tracker configured by [setup-dev-skills](https://aihero.dev/skills-setu
 | Publishes releases to a separate repo | The work merged before a release there was published. Name that repo on the **Releases repo** line of your tracker doc |
 | Has no releases | Nothing ships, and Ideas stay `done` |
 
-Merges, squashes, rebases and direct commits all work, because it looks at the commit that landed. A spec counts once all its tickets do, and an Issue closed as not planned counts for nothing.
+Merges, squashes, rebases and direct commits all work, because it looks at the commit that landed. A [spec](https://www.aihero.dev/ai-coding-dictionary/spec) counts once all its [tickets](https://www.aihero.dev/ai-coding-dictionary/ticket) do, and an Issue closed as not planned counts for nothing.
 
 ## Run it with every release
 
@@ -40,6 +40,10 @@ On GitHub, `/setup-dev-skills` offers to add the same script to your release wor
 **Why is so much of my old work listed as untraced?**
 
 Nothing connects it to a commit: the Issue was closed by hand, with no pull request or commit saying `Closes #n`. From now on, name the Issue in the pull request or commit that builds it. Preview the first run over an old backlog, so you can see the list before anything is written.
+
+**An Issue was reopened and fixed again. Which fix counts?**
+
+The newest one. An older fix that is already in a release doesn't ship an Issue that was reopened after it.
 
 **Is it safe to run twice?**
 

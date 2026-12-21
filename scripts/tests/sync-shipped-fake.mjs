@@ -13,6 +13,12 @@ const answer = (status, stdout = "", stderr = "") => ({ status, stdout, stderr }
 const after = (argv, flag) => argv[argv.indexOf(flag) + 1];
 const page = (nodes, first) => ({ nodes: nodes.slice(0, first), pageInfo: { hasNextPage: false, endCursor: null } });
 
+const closerOf = (closer) => {
+  if (closer === undefined) return null;
+  const repository = { nameWithOwner: closer.repo ?? "acme/app" };
+  return closer.pr === undefined ? { __typename: "Commit", oid: closer.commit, repository } : { __typename: "PullRequest", number: closer.pr, repository };
+};
+
 function graphql(argv) {
   const query = argv.find((arg) => arg.startsWith("query="));
   const cursor = Number(argv.find((arg) => arg.startsWith("cursor="))?.slice("cursor=".length) ?? 0);
@@ -50,10 +56,10 @@ function graphql(argv) {
             labels: { nodes: (issue.labels ?? []).map((name) => ({ name })) },
             subIssues: { nodes: (issue.children ?? []).map((number) => ({ number, repository: { nameWithOwner: "acme/app" } })) },
             timelineItems: {
-              nodes:
-                issue.closer === undefined
-                  ? []
-                  : [{ createdAt: issue.closer.at ?? "2026-01-01T00:00:00Z", closer: { __typename: "Commit", oid: issue.closer.commit, repository: { nameWithOwner: "acme/app" } } }],
+              nodes: [
+                ...(issue.reopenedAt === undefined ? [] : [{ __typename: "ReopenedEvent", createdAt: issue.reopenedAt }]),
+                ...(issue.state === "CLOSED" ? [{ __typename: "ClosedEvent", createdAt: issue.closer?.at ?? "2026-01-01T00:00:00Z", closer: closerOf(issue.closer) }] : []),
+              ],
             },
           })),
         ),

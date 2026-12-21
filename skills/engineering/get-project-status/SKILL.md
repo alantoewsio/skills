@@ -1,6 +1,6 @@
 ---
 name: get-project-status
-description: "Report where the project stands: open branches, open issues, open Ideas, and the current release."
+description: "Report where the project stands: open branches, open issues, open Ideas, the current release, and work waiting to be marked done or shipped."
 disable-model-invocation: true
 ---
 
@@ -29,7 +29,6 @@ When a source can't be read, only the parts that need it say **unavailable** and
    - `has-spec`: `/to-tickets-idea <id>`.
    - `has-tickets`: `/implement-spec-idea <id>` when its `Linked:` line links a spec, else `/implement-idea <id>`.
 4. **Release**: the latest release on the code host, or else the latest git tag; the version in the main manifest (`package.json`, `pyproject.toml`, `Cargo.toml` or similar) when it differs; the number of commits on the default branch since that release; and the count of pending changesets when the repo uses them. With no release and no tag, say "no release yet" and give the manifest version alone.
-
 5. **Waiting to be marked** (GitHub only): how many Ideas and Issues have been merged or released without their status saying so. From the project's root, run `node <path to ../sync-shipped/scripts/sync-shipped.mjs, beside this skill> --preview --json`, which writes nothing, and count its `changes`. Print the section only when the count is above zero. On another tracker, or when that script isn't installed, leave the section out.
 
 ## Pointers

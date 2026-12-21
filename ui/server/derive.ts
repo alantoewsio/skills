@@ -89,7 +89,7 @@ export const issueKind = (issue: Issue, linkedFromIdeas: ReadonlySet<number>): I
 export const closedBy = (pr: { closes: number[]; title: string; body: string }): number[] => [
   ...new Set([
     ...pr.closes,
-    ...[...`${pr.title}\n${pr.body}`.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi)].map(match =>
+    ...[...`${pr.title}\n${pr.body}`.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)/gi)].map(match =>
       Number(match[1]),
     ),
   ]),

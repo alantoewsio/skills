@@ -7,7 +7,7 @@ It has to be a step inside the workflow that makes the release. A tag or release
 ## What to change
 
 1. **The script**: copy `../sync-shipped/scripts/sync-shipped.mjs` (the `sync-shipped` skill beside this one) to `.github/scripts/sync-shipped.mjs`, unchanged. It has no dependencies.
-2. **The step**, after the one that makes the release, in the same job:
+2. **The step**, last in the job that makes the release, so that a failed status write can't stop anything else:
 
    ```yaml
    - name: Mark merged and released work

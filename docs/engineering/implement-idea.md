@@ -21,7 +21,7 @@ An issue tracker configured by [setup-dev-skills](https://aihero.dev/skills-setu
 ## Common questions
 
 **The work is built. Why is the Idea still in `development`?**
-Because it is on a branch. `done` means merged to the default branch, so you can trust it without checking pull requests. Merge, then run `/sync-shipped <id>`. Work you build directly on the default branch becomes `done` at once.
+Because it is on a branch. `done` means merged to the default branch, so you can trust it without checking pull requests. Merge, then run `/sync-shipped <id>`. Work you build directly on the default branch needs no merge: it becomes `done` as soon as its tickets are closed, which on GitHub and GitLab happens when you push the commit that names them.
 
 **What happens if I run plain `/implement` on an Idea's work?**
 The code gets built, and the Idea's status stays where it was. That is by design: `implement` knows nothing about Ideas, and only this variant moves the status.

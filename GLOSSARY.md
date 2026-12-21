@@ -28,8 +28,8 @@ Every **Idea** in the **Issue tracker**, taken together. Always written as both 
 _Avoid_: backlog (on its own)
 
 **Idea status**:
-Where an **Idea** sits in its life: `new`, `grooming`, `has-spec`, `has-tickets`, `development`, `done`, or `rejected`. `grooming`, `has-spec` and `has-tickets` say how far grooming has got: being groomed, spec written, tickets written. `planning` is the legacy status those three replace: it still works, and an Idea that carries it counts as being groomed, but nothing writes it any more. Separate from any **Triage role**.
-_Avoid_: writing `planning` on an Idea (use `grooming`)
+Where an **Idea** sits in its life: `new`, `grooming`, `has-spec`, `has-tickets`, `development`, `done`, `shipped`, or `rejected`. `grooming`, `has-spec` and `has-tickets` say how far grooming has got: being groomed, spec written, tickets written. `done` means everything the Idea links is closed and merged to the default branch; `shipped` means that merged work is also in a release. `planning` is the legacy status those three replace: it still works, and an Idea that carries it counts as being groomed, but nothing writes it any more. Separate from any **Triage role**.
+_Avoid_: writing `planning` on an Idea (use `grooming`); released, as a status (use `shipped`)
 
 **Score**:
 A non-negative whole number ranking an **Idea** against the others. A vote raises or lowers it by a whole number of points (one unless another is given), never below 0; the Score can also be set outright.
@@ -49,6 +49,16 @@ One skill run inside a **Flow**.
 
 **Transition**:
 A way out of a **Step** that the user chooses: on to a later **Step**, or back to revise the same one (a loop), or approve and move on (a gate).
+
+### Skill runs
+
+**Skill run**:
+One skill started from the dev-skills UI, with every turn of the exchange that follows, until the skill finishes or the user stops it. It works in the project through the user's own Claude or Codex.
+_Avoid_: action (a write the UI makes itself), run (on its own, which means a CI run), session
+
+**Round**:
+The questions a **Skill run** asks together. Each question is answered on its own, by accepting its recommended answer or by giving another; the next Round comes only after this one is answered. A Skill run may take many Rounds, or none.
+_Avoid_: form, batch
 
 ### Architecture visuals
 
@@ -108,11 +118,13 @@ _Avoid_: variant (a **Visual variant** is a skill)
 - An **Issue tracker** holds many **Issues**
 - An **Issue** carries one **Triage role** at a time
 - An **Idea** is an **Issue**; it carries one **Idea status** and no **Triage role**
+- A closed **Issue** may be marked `shipped`, meaning its merged work is in a release; that mark is not a **Triage role**
 - An **Idea** links to the spec, or to the **Issues**, that grooming it produced
 - A **Decision ticket** is an **Issue** (a child of a `wayfinder:map`)
 - A **UI component** is built from one or more **UI behaviors**
 - An **Interaction spec** describes one **UI component**
 - A UI prototype shows many **UI variations**, all composed from the same **UI components**
+- A **Skill run** runs exactly one skill and holds any number of **Rounds**; a **Round** holds one or more questions
 - A **Flow** holds many **Steps**; each **Step** has one or more **Transitions**, each leading to a **Step** in the same **Flow** (possibly itself, to revise)
 
 ## Flagged ambiguities

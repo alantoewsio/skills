@@ -1,6 +1,6 @@
 ---
 name: implement-spec-idea
-description: "implement-spec for an Idea: marks it development while building, and done when the spec is built."
+description: "implement-spec for an Idea: marks it development while building, and done once the spec is merged."
 disable-model-invocation: true
 ---
 
@@ -10,4 +10,6 @@ disable-model-invocation: true
    - **Neither resolves**: ask once which Idea this is. If none, follow `../implement-spec/SKILL.md` alone and stop here.
 2. Call the Skill tool with "set-idea-status" to move the Idea to `development`.
 3. Read `../implement-spec/SKILL.md` (the `implement-spec` skill beside this one) and follow it exactly, on that spec.
-4. Once it finishes with the spec built, call the Skill tool with "set-idea-status" to move the Idea to `done`.
+4. Once it finishes with the spec built, check with git and the tracker whether everything the Idea links is closed and on the default branch. An integration branch or an open pull request is not.
+   - **Yes**: call the Skill tool with "set-idea-status" to move the Idea to `done`.
+   - **No**: leave it in `development`. Name each piece still to build, and each piece built but unmerged with its branch or pull request. Tell the user that `/sync-shipped` moves the Idea on after the merge.

@@ -229,8 +229,8 @@ Daily code work.
 - **[to-tickets-visual](./skills/engineering/to-tickets-visual/SKILL.md)**: `to-tickets`, plus an Issue board linking each draft Issue to the Layer Stack blocks it touches, so you can judge how vertical the plan is.
 - **[to-spec-idea](./skills/engineering/to-spec-idea/SKILL.md)**: `to-spec` for a groomed Idea: writes the spec and links it to the Idea.
 - **[to-tickets-idea](./skills/engineering/to-tickets-idea/SKILL.md)**: `to-tickets` for a groomed Idea: publishes the tickets and links them to the Idea.
-- **[implement-idea](./skills/engineering/implement-idea/SKILL.md)**: `implement` for an Idea: marks it development while building, and done when its linked work is built.
-- **[implement-spec-idea](./skills/engineering/implement-spec-idea/SKILL.md)**: `implement-spec` for an Idea: marks it development while building, and done when the spec is built.
+- **[implement-idea](./skills/engineering/implement-idea/SKILL.md)**: `implement` for an Idea: marks it development while building, and done once its linked work is merged.
+- **[implement-spec-idea](./skills/engineering/implement-spec-idea/SKILL.md)**: `implement-spec` for an Idea: marks it development while building, and done once the spec is merged.
 - **[to-spec-idea-visual](./skills/engineering/to-spec-idea-visual/SKILL.md)**: `to-spec-idea`, plus the `to-spec-visual` change overlay.
 - **[to-tickets-idea-visual](./skills/engineering/to-tickets-idea-visual/SKILL.md)**: `to-tickets-idea`, plus the `to-tickets-visual` Issue board.
 
@@ -255,7 +255,7 @@ The Idea Backlog: ideas you aren't ready to groom yet, kept as Issues in your tr
 **User-invoked**
 
 - **[add-idea](./skills/planning/add-idea/SKILL.md)**: Capture an idea in the Idea Backlog for later, without grooming it.
-- **[view-ideas](./skills/planning/view-ideas/SKILL.md)**: List the new Ideas by Score, or show the full record of the Ideas you name.
+- **[view-ideas](./skills/planning/view-ideas/SKILL.md)**: List the new Ideas by Score, the Ideas in a status you give, or the full record of the Ideas you name.
 - **[edit-idea](./skills/planning/edit-idea/SKILL.md)**: Change an Idea's name, description or Score, vote on it, or set a rejected Idea back to new.
 - **[reject-idea](./skills/planning/reject-idea/SKILL.md)**: Set one or more Ideas to rejected, leaving their contents as they are.
 - **[merge-ideas](./skills/planning/merge-ideas/SKILL.md)**: Merge two or more new Ideas into the first one listed, combining their descriptions and Scores.

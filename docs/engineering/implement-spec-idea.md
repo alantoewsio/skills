@@ -1,6 +1,6 @@
 ## What it does
 
-`implement-spec-idea` runs [implement-spec](https://aihero.dev/skills-implement-spec) exactly as written on the spec an Idea links: every ticket built by its own [subagent](https://www.aihero.dev/ai-coding-dictionary/subagent), merged onto one integration branch. Around that it moves the Idea to `development` when the build starts and to `done` when the spec is built.
+`implement-spec-idea` runs [implement-spec](https://aihero.dev/skills-implement-spec) exactly as written on the spec an Idea links: every ticket built by its own [subagent](https://www.aihero.dev/ai-coding-dictionary/subagent), merged onto one integration branch. Around that it moves the Idea to `development` when the build starts and to `done` once the spec is merged to the default branch. An integration branch that is still waiting for its merge leaves the Idea in `development`; [sync-shipped](https://aihero.dev/skills-sync-shipped) moves it on afterwards.
 
 You can start from either end. Pass the Idea's id and it builds the spec the Idea links; pass the spec and it finds the Idea whose links name it. When neither resolves to an Idea, it asks once, and with none it runs plain `implement-spec`.
 
@@ -19,7 +19,7 @@ The spec gets built, and the Idea's status stays put. That is by design: `implem
 
 ## It's working if
 
-- [view-ideas](https://aihero.dev/skills-view-ideas) shows the Idea in `development` while the build runs, and `done` once it finishes.
+- [view-ideas](https://aihero.dev/skills-view-ideas) shows the Idea in `development` while the build runs and until its branch is merged.
 
 ## Where it fits
 

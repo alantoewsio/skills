@@ -13,7 +13,7 @@ You invoke this by typing `/groom-idea <id>`, and the agent won't reach for it o
 | `new` or `planning` | Moves it to `grooming`, and grooms it |
 | `grooming`, `has-spec` or `has-tickets` | Grooms it, and leaves the status as it is |
 | `rejected` | Asks whether to groom it anyway, and sets it back to `new` on a yes |
-| `development` or `done` | Reports the status, and stops |
+| `development`, `done` or `shipped` | Reports the status, and stops |
 
 ## Prerequisites
 

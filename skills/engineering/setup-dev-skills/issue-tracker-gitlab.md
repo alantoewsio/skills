@@ -10,6 +10,8 @@ Issues and specs for this repo live as GitLab issues. Use the [`glab`](https://g
 - **Comment on an issue**: `glab issue note <number> --message "..."`. GitLab calls comments "notes".
 - **Apply / remove labels**: `glab issue update <number> --label "..."` / `--unlabel "..."`. Multiple labels can be comma-separated or by repeating the flag.
 - **Close**: `glab issue close <number>`. `glab issue close` does not accept a closing comment, so post the explanation first with `glab issue note <number> --message "..."`, then close.
+- **Mark as shipped**: a closed issue whose merged work is in a release carries the plain `shipped` label (`glab label create --name shipped` when the project lacks it). It is not a triage role, and an issue closed without being built never gets it. `/sync-shipped` applies it.
+- **Releases repo**: `<group>/<project>`. This project publishes its releases there, not in this project.
 - **Merge requests**: GitLab calls PRs "merge requests". Use `glab mr create`, `glab mr view`, `glab mr note`, etc., the same shape as `gh pr ...` with `mr` in place of `pr` and `note`/`--message` in place of `comment`/`--body`.
 
 Infer the repo from `git remote -v`; `glab` does this automatically when run inside a clone.
@@ -49,7 +51,7 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 
 Used by the Idea skills (`/add-idea`, `/view-ideas`, `/groom-idea` and the rest, plus `set-idea-status`). An **Idea** is an issue labelled `idea`; its id is the issue number.
 
-- **Labels**: an Idea carries `idea` plus exactly one status label: `idea:new`, `idea:planning`, `idea:grooming`, `idea:has-spec`, `idea:has-tickets`, `idea:development`, `idea:done`, `idea:rejected`. Before the first Idea write of a session, list the project's labels (`glab label list`) and create any of the nine that are missing with `glab label create --name <name>`.
+- **Labels**: an Idea carries `idea` plus exactly one status label: `idea:new`, `idea:planning`, `idea:grooming`, `idea:has-spec`, `idea:has-tickets`, `idea:development`, `idea:done`, `idea:shipped`, `idea:rejected`. Before the first Idea write of a session, list the project's labels (`glab label list`) and create any of the ten that are missing with `glab label create --name <name>`.
 - **Record**: the title is the Idea's name. The description opens with two lines, then a blank line, then the Idea's own description:
 
   ```
@@ -64,5 +66,5 @@ Used by the Idea skills (`/add-idea`, `/view-ideas`, `/groom-idea` and the rest,
 - **Read**: `glab issue view <n> -F json`.
 - **List by status**: `glab issue list --label idea,idea:<status> --all -O json`.
 - **Edit name, description, score or links**: write the title and the whole description back in one command, every line you are not changing kept as it was: `glab issue update <n> --title "<name>" --description "<body>"`.
-- **Set status**: `glab issue update <n> --unlabel idea:<old> --label idea:<new>`. Then match the issue's state to the status: `done` or `rejected` → `glab issue close <n>` (the label tells the two apart); any other status on a closed issue → `glab issue reopen <n>`.
+- **Set status**: `glab issue update <n> --unlabel idea:<old> --label idea:<new>`. Then match the issue's state to the status: `done`, `shipped` or `rejected` → `glab issue close <n>` (the label tells them apart); any other status on a closed issue → `glab issue reopen <n>`.
 - **Merge away**: `glab issue note <n> --message "Merged into #<survivor>."`, then `glab issue update <n> --unlabel idea:new`, then `glab issue close <n>`. A closed Idea with no status label was merged away; its last note names the survivor.

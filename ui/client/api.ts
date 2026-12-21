@@ -1,10 +1,10 @@
 // The client's one way to the server: reads, and writes through the action
 // registry. Pages refetch when the tab regains focus, after any write and on
-// Refresh; nothing polls.
+// Refresh; only a Skill run that is working is read again and again.
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, SkillRunSettings, Waiting } from '../server/types.ts'
+import type { ActionResult, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, SkillRun, SkillRunSettings, StartProblem, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -169,6 +169,88 @@ export const useSettings = (slug: string) => {
   }
 
   return { data: local ?? data, error, change }
+}
+
+const POLL_MS = 1000
+
+// An Idea's latest Skill run, read every second while it is working, and the
+// ways to start and end one.
+export const useIdeaRun = (slug: string, idea: number) => {
+  const base = `/_/api/projects/${encodeURIComponent(slug)}`
+  const path = `${base}/ideas/${idea}/run`
+  const { data, error } = useResource<{ run: SkillRun | null }>(path)
+  const [shown, setShown] = React.useState<SkillRun | null>(null)
+  // Counts what was shown, so an answer that took longer than the next one
+  // is dropped.
+  const version = React.useRef(0)
+
+  const show = (run: SkillRun | null) => {
+    version.current += 1
+    setShown(run)
+  }
+
+  React.useEffect(() => {
+    if (data !== null) {
+      show(data.run)
+    }
+  }, [data])
+
+  React.useEffect(() => {
+    if (shown?.state !== 'working') {
+      return
+    }
+
+    const timer = setInterval(() => {
+      const asked = version.current
+
+      read<{ run: SkillRun | null }>(path).then(
+        ({ run }) => version.current === asked && show(run),
+        // The server may be restarting: the next read tells.
+        () => undefined,
+      )
+    }, POLL_MS)
+
+    return () => clearInterval(timer)
+  }, [path, shown?.id, shown?.state])
+
+  const send = async (to: string, body: unknown): Promise<{ run?: SkillRun; problem?: StartProblem | { error: string } }> => {
+    try {
+      const answer = await fetch(to, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      const result = (await answer.json()) as { run: SkillRun } & StartProblem
+
+      if (!answer.ok) {
+        return { problem: result }
+      }
+
+      show(result.run)
+
+      return { run: result.run }
+    } catch (failure) {
+      return { problem: { error: failure instanceof Error ? failure.message : String(failure) } }
+    }
+  }
+
+  const end = async (verb: 'stop' | 'decline', body: Record<string, unknown>): Promise<boolean> => {
+    const { problem } = await send(`${path}/${verb}`, body)
+
+    if (problem !== undefined) {
+      // Another tab was quicker, or the server is gone: show what is so now.
+      toast.error(problem.error)
+      invalidate()
+    }
+
+    return problem === undefined
+  }
+
+  return {
+    run: shown,
+    isLoaded: data !== null,
+    error,
+    // The problem, when it didn't start.
+    start: async (isBillingAccepted: boolean) => (await send(`${base}/runs`, { skill: 'check', idea, isBillingAccepted })).problem ?? null,
+    stop: (run: SkillRun) => end('stop', { id: run.id }),
+    decline: (run: SkillRun) => end('decline', { id: run.id, round: run.turns.length }),
+  }
 }
 
 // Runs a named action, toasts what happened or why it failed, and refetches.

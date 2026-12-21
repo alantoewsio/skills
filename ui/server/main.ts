@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url'
 
 import { createApp } from './app.ts'
 import { realFiles, realRunner } from './deps.ts'
+import { realStreamer } from './stream-program.ts'
 import { forget, readRegistry, writeRegistry } from './registry.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -80,6 +81,8 @@ const serve = (dataDir: string, host: string, port: number) => {
   const server = createServer()
   const app = createApp({
     run: realRunner,
+    stream: realStreamer,
+    pluginRoot,
     files: realFiles,
     env: process.env,
     dataDir,

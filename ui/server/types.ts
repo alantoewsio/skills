@@ -224,6 +224,69 @@ export type SkillRunSettings = {
   effective: { enabled: boolean; models: Record<HarnessId, string | null> }
 }
 
+// Where a Skill run stands. `finished`, `declined` and `stopped` are final:
+// the Idea can then have a new run.
+export type RunState = 'working' | 'waiting' | 'interrupted' | 'failed' | 'finished' | 'declined' | 'stopped'
+
+// The skills the UI can run, by the name the browser gives them.
+export type RunnableSkill = 'check'
+
+// What accepting a question's recommended answer would write, as data. The
+// page draws the proposal from this, never from the agent's text.
+export type Change = {
+  kind: 'idea-status'
+  idea: number
+  // Null when the Idea carries no status, or several.
+  from: IdeaStatus | null
+  to: IdeaStatus
+}
+
+export type Question = { text: string; recommended: string; choices: string[]; change: Change | null }
+
+// Every reply of an agent, whatever the skill. Its questions are one Round.
+export type RunReply = {
+  message: string
+  evidence: { text: string; url: string | null }[]
+  isFinished: boolean
+  questions: Question[]
+}
+
+// One thing the agent did: a command, a file it read, or a line it wrote.
+export type RunStep = { id: string; kind: 'command' | 'tool' | 'note'; text: string; isRefused: boolean }
+
+// `harness`: the program failed, in its own words. `reply`: it answered, but
+// not in the reply format.
+export type RunError = { source: 'harness' | 'reply'; message: string }
+
+// One harness process. A Round is named by its turn's number, from 1.
+export type RunTurn = {
+  startedAt: string
+  endedAt: string | null
+  steps: RunStep[]
+  reply: RunReply | null
+  error: RunError | null
+}
+
+// A Skill run as it is saved and as the page reads it.
+export type SkillRun = {
+  id: string
+  skill: RunnableSkill
+  idea: number
+  harness: HarnessId
+  // As the settings named it when the run started; null is the harness's own.
+  model: string | null
+  // The harness's own id for the conversation, which later turns continue.
+  conversation: string | null
+  state: RunState
+  startedAt: string
+  endedAt: string | null
+  turns: RunTurn[]
+}
+
+// Why a run didn't start. `off` leads to Settings; `billing` asks the user,
+// who may start it anyway.
+export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea'; error: string }
+
 export type ActionResult =
   | { ok: true; message: string }
   | { ok: false; error: string; stale?: { title: string; body: string; name: string; score: number } }

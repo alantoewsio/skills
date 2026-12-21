@@ -26,6 +26,7 @@ import {
   VoteControl,
 } from './components.tsx'
 import { href } from './router.ts'
+import { CheckRun } from './runs.tsx'
 import type { Idea, IssueView, PR, Project, TicketStatus } from '../server/types.ts'
 
 export const ACTIVE_IDEA = new Set(['new', 'grooming', 'has-spec', 'has-tickets', 'planning', 'development'])
@@ -649,6 +650,8 @@ function IdeaTicketTable({ project, idea, onOpenPr }: { project: Project; idea: 
 
 export function IdeaDetail({ project, idea, onOpenPr }: { project: Project; idea: Idea; onOpenPr: (pr: PR) => void }) {
   const [isEditing, setEditing] = React.useState(false)
+  // An open Idea without a status is not merged away: its status is missing.
+  const isMergedAway = idea.status === 'merged' && project.issues.find(one => one.number === idea.id)?.state !== 'OPEN'
 
   return (
     <article className="detail">
@@ -676,6 +679,7 @@ export function IdeaDetail({ project, idea, onOpenPr }: { project: Project; idea
         </div>
       </header>
       <StatusTrack label={`Progress of Idea #${idea.id}`} track={idea.track} />
+      {!isMergedAway && <CheckRun key={`${project.slug}/${idea.id}`} project={project} idea={idea} />}
       <IdeaTicketTable project={project} idea={idea} onOpenPr={onOpenPr} />
       <IdeaPrList project={project} idea={idea} onOpenPr={onOpenPr} />
       {project.trackerProblem === null ? <VoteControl slug={project.slug} idea={idea} /> : <p className="notice">{project.trackerProblem}</p>}

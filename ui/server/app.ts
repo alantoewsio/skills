@@ -9,6 +9,7 @@ import type { Deps } from './deps.ts'
 import { harnessStatuses } from './harnesses.ts'
 import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
+import { createRuns, parseStart } from './runs.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
 
 export const COOKIE = 'dev_skills_ui'
@@ -56,6 +57,7 @@ const isSameOrigin = (request: IncomingMessage): boolean => {
 
 export const createApp = (deps: Deps) => {
   const saveSettings = createSettingsWriter(deps)
+  const runs = createRuns(deps)
   let lastRequest = deps.now().getTime()
 
   const route = async (request: IncomingMessage): Promise<Reply> => {
@@ -116,7 +118,7 @@ export const createApp = (deps: Deps) => {
   const entryFor = async (slug: string) => (await readRegistry(deps.files, deps.dataDir)).projects.find(one => one.slug === slug)
 
   const api = async (request: IncomingMessage, method: string, parts: string[], url: URL): Promise<Reply> => {
-    const [head, slug, sub, id, more] = parts
+    const [head, slug, sub, id, more, verb] = parts
     const now = deps.now().toISOString()
 
     if (method === 'POST' && head === 'register') {
@@ -189,6 +191,39 @@ export const createApp = (deps: Deps) => {
         const change = parseChange(await readBody(request))
 
         return change === null ? reply(400, { error: 'Not a setting that can be saved. A model name has no spaces and can\'t start with a dash.' }) : reply(200, await saveSettings(entry.path, change))
+      }
+    }
+
+    // Skill runs. The browser names a skill and an Idea, and nothing else.
+    if (method === 'POST' && sub === 'runs' && id === undefined) {
+      const wanted = parseStart(await readBody(request))
+
+      if (wanted === null) {
+        return reply(400, { error: 'A Skill run is started by the name of its skill and an Idea, and nothing else.' })
+      }
+
+      const started = await runs.start(entry, wanted)
+
+      return 'reason' in started ? reply(409, started) : reply(200, { run: started })
+    }
+
+    if (sub === 'ideas' && id !== undefined && /^\d+$/.test(id) && more === 'run') {
+      const idea = Number(id)
+
+      if (method === 'GET' && verb === undefined) {
+        return reply(200, { run: await runs.read(entry, idea) })
+      }
+
+      if (method === 'POST' && (verb === 'stop' || verb === 'decline')) {
+        const input = ((await readBody(request)) ?? {}) as { id?: unknown; round?: unknown }
+        const run =
+          verb === 'stop' ? await runs.stop(entry, idea, String(input.id)) : await runs.decline(entry, idea, String(input.id), Number(input.round))
+
+        if (run === null) {
+          return reply(404, { error: 'That Skill run is gone: the Idea has a newer one, or none.' })
+        }
+
+        return run === 'stale' ? reply(409, { error: 'That question is no longer waiting for an answer.' }) : reply(200, { run })
       }
     }
 

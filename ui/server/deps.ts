@@ -1,17 +1,20 @@
 // What the server reaches outside itself: commands (`gh`, `git`, the tracker
 // doc's own) and files. Tests hand in fakes; main.ts hands in the real ones.
 
-import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { delimiter, dirname, isAbsolute, join } from 'node:path'
+import { dirname, join } from 'node:path'
 
-// `isNotFound`: there is no such program on this machine.
-export type RunResult = { code: number; stdout: string; stderr: string; isNotFound?: boolean }
+import type { Env } from './programs.ts'
+import { runProgram } from './run-program.ts'
+import type { RunResult } from './run-program.ts'
+import type { Streamer } from './stream-program.ts'
+
+export type { RunResult }
 
 // Runs a command by its argument vector, never through a shell. `env`
 // replaces the server's own environment.
-export type Runner = (argv: readonly string[], options: { cwd: string; env?: Deps['env'] }) => Promise<RunResult>
+export type Runner = (argv: readonly string[], options: { cwd: string; env?: Env }) => Promise<RunResult>
 
 export type Files = {
   read: (path: string) => Promise<string>
@@ -25,11 +28,15 @@ export type Files = {
 
 export type Deps = {
   run: Runner
+  // Runs a program that prints as it works and can be stopped.
+  stream: Streamer
   files: Files
   // The environment the server was started with.
-  env: Record<string, string | undefined>
+  env: Env
   // Where the registry and settings live: the plugin's data folder.
   dataDir: string
+  // The plugin this server belongs to, whose skills it runs.
+  pluginRoot: string
   token: string
   version: string
   now: () => Date
@@ -41,55 +48,7 @@ export type Deps = {
   asset: (path: string) => Promise<{ body: Buffer | string; type: string } | null>
 }
 
-const runOnce: Runner = ([command = '', ...args], { cwd, env }) =>
-  new Promise(resolve => {
-    execFile(
-      command,
-      args,
-      { cwd, env: env ?? process.env, maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout: 120_000, encoding: 'utf8' },
-      (error, stdout, stderr) => {
-        const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1
-
-        resolve({
-          code,
-          stdout,
-          stderr: stderr || (error !== null && code !== 0 ? error.message : ''),
-          ...(error?.code === 'ENOENT' ? { isNotFound: true } : {}),
-        })
-      },
-    )
-  })
-
-// What an npm-installed program starts on Windows. There npm puts a .cmd
-// shim on the PATH, which only a shell can run, so this reads the shim for
-// the program or script behind it. Null when there is no such shim.
-const behindShim = async (command: string, env: Deps['env']): Promise<string[] | null> => {
-  const path = Object.entries(env).find(([name]) => name.toUpperCase() === 'PATH')?.[1] ?? ''
-
-  for (const dir of path.split(delimiter).filter(isAbsolute)) {
-    const shim = await readFile(join(dir, `${command}.cmd`), 'utf8').catch(() => '')
-    const target = shim.match(/"%(?:~dp0|dp0%)\\([^"%]+)"\s+%\*/)?.[1]
-
-    if (target !== undefined) {
-      return /\.[cm]?js$/i.test(target) ? [process.execPath, join(dir, target)] : [join(dir, target)]
-    }
-  }
-
-  return null
-}
-
-export const realRunner: Runner = async (argv, options) => {
-  const [command = '', ...args] = argv
-  const result = await runOnce(argv, options)
-
-  if (!result.isNotFound || process.platform !== 'win32' || !/^[\w-]+$/.test(command)) {
-    return result
-  }
-
-  const program = await behindShim(command, options.env ?? process.env)
-
-  return program === null ? result : runOnce([...program, ...args], options)
-}
+export const realRunner: Runner = (argv, options) => runProgram(argv, options)
 
 const listAll = async (dir: string): Promise<string[]> => {
   const entries = await readdir(dir, { withFileTypes: true })

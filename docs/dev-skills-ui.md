@@ -14,18 +14,21 @@ A project page has six sections:
 | **Branches** | Local branches with their last commit and how far each is ahead of or behind its upstream. |
 | **Pull requests** | Open, closed or all pull requests. Pick one to read its conversation and its changed files as a file tree and a diff (unified or split), then **Approve** or **Request changes**. |
 | **Issues** | Issues filtered by state and by kind (tickets or other), each with a track of where it stands (filed, branch, pull request, review, merged, closed, shipped). **File Issue** files a new one. |
-| **Ideas** | The **Idea Backlog** by Score. Pick an Idea to see its track through grooming, its tickets in the order they get built (each with its status and the pull requests that close it, which open on their diff), the pull requests that build it, vote it up or down, set its Score, edit it, and copy the next skill to run for it. The **+** button adds one. |
+| **Ideas** | The **Idea Backlog** by Score. Pick an Idea to see its track through grooming, its tickets in the order they get built (each with its status and the pull requests that close it, which open on their diff), the pull requests that build it, vote it up or down, set its Score, edit it, and copy the next skill to run for it. **Check** has your own Claude judge whether its status is right. The **+** button adds one. |
 | **Settings** | Whether **Skill runs** are on, and with which model, for the machine and for this project, and whether Claude is installed and signed in. |
 
 Reads come from `git` and `gh` in the project's folder, and from your tracker doc's own **Idea operations** commands. Writes go through a fixed set of actions: adding, editing and voting on Ideas (through the tracker doc's commands), filing an Issue and reviewing a pull request (through `gh`), and updating the default branch (through `git`). No skill knows the UI exists ([ADR 0006](../.agents/adr/0006-harness-specific-helpers-over-neutral-skills.md)); it writes to GitHub directly by design ([ADR 0008](../.agents/adr/0008-dev-skills-ui-may-write-github-directly.md)).
 
-A **Skill run** is a skill the UI starts in your own installed Claude, on your own login ([ADR 0010](../.agents/adr/0010-the-dev-skills-ui-runs-skills-through-the-users-own-harness.md)). Skill runs are off until you turn them on in **Settings**, and turning them on starts nothing yet: no page has a button that starts one so far.
+A **Skill run** is a skill the UI starts in your own installed Claude, on your own login ([ADR 0010](../.agents/adr/0010-the-dev-skills-ui-runs-skills-through-the-users-own-harness.md)). Skill runs are off until you turn them on in **Settings**.
+
+The first one is **Check**, on every Idea's page except one that was merged away. It runs `/check-idea` on that Idea and shows what the agent does, then its answer: the evidence, and whether the status is right. When it is wrong, the page shows the status it proposes. **Decline** ends the check and changes nothing; to make the change, run `/check-idea <id>` in a session. **Stop** ends a check that is still working. You can leave the page and come back, or open it in a second tab, and find the same check.
 
 ## When to reach for it
 
 - You want to look over a project's state without spending a chat turn on it: what is open, what CI said, what shipped since the last release.
 - You review pull requests and want a diff with a file tree, outside the terminal.
 - You keep several projects on one machine and want them in one place.
+- You doubt that an Idea's status is right and want the evidence, without starting a session.
 - You want to vote on or tidy Ideas while a long session is busy.
 
 For grooming, building or shipping, run the skills in Claude Code as usual: the Ideas section copies the right command for you.
@@ -56,6 +59,12 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 
 **Settings says Skill runs would be billed to an API key.** Claude uses an API key over your subscription whenever it has one, most often from the `ANTHROPIC_API_KEY` variable. Unset it, run `/dev-skills-ui stop`, and start the UI from a new session. A key set in Claude's own settings files doesn't count, because Skill runs leave those files out.
 
+**What can a check do on my machine?** Read, and nothing else. The agent has no shell. It can read files in the project and in the plugin's own folder, and it can ask for commands from a fixed list: the reads that `/check-idea` names, `git fetch origin --tags` (which updates only what your clone knows of GitHub), and the sync script's preview of that one Idea. The server compares every word of a command with that list, so extra options, pipes and other commands are refused, and the page shows what was refused. Your own Claude settings, permission rules, hooks and MCP servers are left out, and so are the project's.
+
+**Which model does a check use?** The one named in **Settings**. With none named, the one you picked in Claude: the server reads the `model` line of Claude's `settings.json`, and nothing else from that file, because a check otherwise leaves your settings out. Other settings there, such as the effort level, don't apply.
+
+**The check failed.** The page shows Claude's own error, such as a usage limit or a model you can't use, and links to **Settings**. **Check again** starts over.
+
 **Does the UI see my login?** No. It asks Claude's own `claude auth status` whether you are signed in and how you are billed, and keeps nothing else from the answer: not your email, not your organization, and never a token.
 
 **When does it stop on its own?** After 30 minutes with no requests.
@@ -82,4 +91,5 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 - The homepage lists every project you have started it from.
 - Voting on an Idea in the UI changes its Score on the tracker, and the change shows in the dev-skills pane after the next turn.
 - **Settings** shows Skill runs off the first time you open it, and says whether Claude is installed and signed in.
+- **Check** on an Idea ends with evidence and an answer, and nothing on GitHub changes.
 - Opening the address from another browser, without the token, is refused.

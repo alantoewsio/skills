@@ -8,13 +8,28 @@ import { after } from 'node:test'
 
 import { createApp } from '../app.ts'
 import type { Deps, Files, RunResult } from '../deps.ts'
+import type { StreamEnd, Streamer } from '../stream-program.ts'
 
 export const TOKEN = 'test-token-0123456789abcdef'
 export const DATA = '/data'
+export const PLUGIN = '/plugin'
 
 export type Answer = (argv: string[], cwd: string) => RunResult | string | undefined
 
+// A harness program a test drives: it prints lines and ends when told to.
+export type Program = {
+  argv: string[]
+  cwd: string
+  env: Record<string, string | undefined>
+  input: string
+  print: (...lines: unknown[]) => void
+  end: (over?: Partial<StreamEnd>) => void
+  isStopped: boolean
+}
+
 export type Fake = {
+  // The harness programs started, in order.
+  programs: Program[]
   url: string
   // `env` only when the server chose the environment itself.
   ran: { argv: string[]; cwd: string; env?: Record<string, string | undefined> }[]
@@ -31,10 +46,11 @@ const normal = (path: string) => path.replaceAll('\\', '/')
 // The fake starts with `answers` (the first that answers wins), any files,
 // and a gh/git that answers everything else with empty success.
 export const fake = async (
-  options: { answers?: Answer[]; files?: Record<string, string>; now?: string; token?: string; env?: Record<string, string> } = {},
+  options: { answers?: Answer[]; files?: Record<string, string>; now?: string; token?: string; env?: Record<string, string>; stream?: Streamer } = {},
 ): Promise<Fake> => {
   const files = new Map(Object.entries(options.files ?? {}).map(([path, text]) => [normal(path), text]))
   const ran: Fake['ran'] = []
+  const programs: Program[] = []
   const answers = [...(options.answers ?? [])]
   let isStopped = false
   let temps = 0
@@ -74,7 +90,36 @@ export const fake = async (
     },
   }
 
+  const stream: Streamer = (argv, { cwd, env, input, onLine }) => {
+    let settle: (end: StreamEnd) => void = () => undefined
+    const done = new Promise<StreamEnd>(resolve => {
+      settle = resolve
+    })
+    const program: Program = {
+      argv: [...argv],
+      cwd: normal(cwd),
+      env,
+      input,
+      print: (...lines) => lines.forEach(line => onLine(typeof line === 'string' ? line : JSON.stringify(line))),
+      end: over => settle({ code: 0, stderr: '', ...over }),
+      isStopped: false,
+    }
+
+    programs.push(program)
+
+    return {
+      done,
+      stop: async () => {
+        program.isStopped = true
+        settle({ code: 1, stderr: '' })
+        await done
+      },
+    }
+  }
+
   const deps: Deps = {
+    stream: options.stream ?? stream,
+    pluginRoot: PLUGIN,
     run: async (argv, { cwd, env }) => {
       ran.push({ argv: [...argv], cwd: normal(cwd), ...(env === undefined ? {} : { env }) })
 
@@ -114,6 +159,7 @@ export const fake = async (
   return {
     url,
     ran,
+    programs,
     files,
     answers,
     get: path => fetch(`${url}${path}`, { headers: { cookie } }),

@@ -5,20 +5,22 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
+import type { Command } from './commands.ts'
 import type { Deps } from './deps.ts'
 import type { RunningTurn, TurnEnd, TurnRequest } from './harness.ts'
 import { harnessOf } from './harnesses.ts'
-import { loadIdea, releasesRepo } from './project.ts'
+import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
 import type { Entry } from './registry.ts'
 import { INSTRUCTIONS, parseReply, replySchema } from './reply.ts'
 import { readSettings } from './settings.ts'
-import { isRunnable, SKILLS } from './skills.ts'
+import { isAsChanged, isRunnable, singleStatus, SKILLS } from './skills.ts'
 import type { SkillTarget } from './skills.ts'
-import type { RunnableSkill, RunState, RunStep, RunTurn, SkillRun, StartProblem } from './types.ts'
+import type { Answer, Change, IdeaState, RunnableSkill, RunsOverview, RunState, RunStep, RunTurn, SkillRun, StartProblem, Written } from './types.ts'
 
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 const STEPS_KEPT = 500
 const STEP_TEXT_KEPT = 1_000
+const ANSWER_LENGTH = 10_000
 
 export const isEnded = (run: SkillRun): boolean => FINAL.includes(run.state)
 
@@ -43,22 +45,115 @@ export const parseStart = (raw: unknown): StartRequest | null => {
     : null
 }
 
-// Projects are kept by folder, as in settings.ts: a slug is given out again.
-const pathOf = (dataDir: string, entry: Entry, idea: number): string => {
-  const folder = entry.path.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
+export type AnswerRequest = { id: string; round: number; answers: Answer[] }
 
-  return join(dataDir, 'skill-runs', createHash('sha256').update(folder).digest('hex').slice(0, 16), `idea-${idea}.json`)
+const parseAnswer = (raw: unknown): Answer | null => {
+  if (typeof raw !== 'object' || raw === null) {
+    return null
+  }
+
+  const { kind, text, ...rest } = raw as Record<string, unknown>
+
+  if (Object.keys(rest).length > 0) {
+    return null
+  }
+
+  if (kind === 'accepted') {
+    return text === undefined ? { kind } : null
+  }
+
+  return kind === 'text' && typeof text === 'string' && text.trim() !== '' && text.length <= ANSWER_LENGTH ? { kind, text: text.trim() } : null
 }
 
+// The Round it answers, and one answer per question. What an acceptance
+// means is read from the saved question, never from the request.
+export const parseAnswers = (raw: unknown): AnswerRequest | null => {
+  if (typeof raw !== 'object' || raw === null) {
+    return null
+  }
+
+  const { id, round, answers, ...rest } = raw as Record<string, unknown>
+
+  if (Object.keys(rest).length > 0 || typeof id !== 'string' || !Number.isSafeInteger(round) || !Array.isArray(answers)) {
+    return null
+  }
+
+  const parsed = answers.map(parseAnswer)
+
+  return parsed.includes(null) ? null : { id, round: round as number, answers: parsed as Answer[] }
+}
+
+const inWords = ({ statuses, isOpen, linked }: IdeaState): string =>
+  `status ${statuses.join(' and ') || 'none'}, ${isOpen ? 'open' : 'closed'}, linking ${linked.map(n => `#${n}`).join(', ') || 'nothing'}`
+
+// What a turn is given: the skill's command, or the user's answers. It is
+// made from what is saved with the turn, and the commands it unlocks. Those
+// are named here as well as in the run tool, because Claude, continuing a
+// conversation, was seen to go by the list it knew from an earlier turn. The
+// agent's own questions are named by number, not quoted: they may hold an
+// Issue's text, and Claude Code reads a file that a message names with an @.
+const inputOf = (run: SkillRun, turn: RunTurn, target: SkillTarget, writeCommands: readonly Command[]): TurnRequest['input'] => {
+  const { answers, change, isOutdated, before } = turn
+
+  if (answers === null) {
+    return { skill: SKILLS[run.skill].skill, args: SKILLS[run.skill].args(target) }
+  }
+
+  return {
+    text: [
+      "The user's answers:",
+      ...answers.map((answer, index) => {
+        const which = answers.length === 1 ? 'your question' : `question ${index + 1}`
+
+        return answer.kind === 'accepted' ? `- To ${which}: yes, to the answer you recommended.` : `- To ${which}, in their own words:\n\n${answer.text}\n`
+      }),
+      change !== null
+        ? `That is a yes to moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to}, and this turn may make that one change. For it, the run tool also runs these commands now, exactly as written, and no other that writes:\n\n${writeCommands.map(command => JSON.stringify(command)).join('\n')}\n\nYou may also call the Skill tool with "set-idea-status". Go on as the skill says, reading the Idea again first.`
+        : isOutdated
+          ? `Nothing may be written in this turn. The Idea is no longer as it was when you proposed the change. It now has: ${inWords(before)}. Judge it again, and end with a new proposal, or finish when its status is right now.`
+          : 'Nothing may be written in this turn. An answer in their own words is never a yes to a change: if one is right, propose it, even if you proposed it before.',
+    ].join('\n'),
+  }
+}
+
+const isSameIdea = (one: IdeaState, other: IdeaState): boolean =>
+  one.isOpen === other.isOpen && String([...one.statuses].sort()) === String([...other.statuses].sort()) && String([...one.linked].sort()) === String([...other.linked].sort())
+
+const stateOf = ({ statuses, isOpen, linked }: IdeaState): IdeaState => ({ statuses, isOpen, linked })
+
+// Projects are kept by folder, as in settings.ts: a slug is given out again.
+const folderOf = (dataDir: string, entry: Entry): string => {
+  const folder = entry.path.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
+
+  return join(dataDir, 'skill-runs', createHash('sha256').update(folder).digest('hex').slice(0, 16))
+}
+
+const pathOf = (dataDir: string, entry: Entry, idea: number): string => join(folderOf(dataDir, entry), `idea-${idea}.json`)
+
 // `turn` is null for the moment between saving the turn and starting it.
-type Live = { run: SkillRun; turn: RunningTurn | null }
+type Live = { run: SkillRun; turn: RunningTurn | null; isStopping: boolean }
+
+// What the next turn answers and may do.
+type Plan = Pick<RunTurn, 'answers' | 'before' | 'isOutdated' | 'change'> & { writeCommands: Command[] }
 
 export const createRuns = (deps: Deps) => {
   // The turns this server has a program working on, by the run's file.
   const live = new Map<string, Live>()
-  const starting = new Map<string, Promise<SkillRun | StartProblem>>()
+  const queues = new Map<string, Promise<unknown>>()
   const saves = new Map<string, Promise<unknown>>()
   const now = () => deps.now().toISOString()
+
+  // What starts, answers or ends an Idea's run goes one at a time, so of two
+  // clicks at once the second finds what the first did.
+  const inOrder = <T>(path: string, work: () => Promise<T>): Promise<T> => {
+    const mine = (queues.get(path) ?? Promise.resolve()).then(work)
+    const settled = mine.catch(() => undefined)
+
+    queues.set(path, settled)
+    void settled.then(() => queues.get(path) === settled && queues.delete(path))
+
+    return mine
+  }
 
   // Saves of one run go out in order, so the newest is what stays.
   const save = (path: string, run: SkillRun): Promise<void> => {
@@ -104,17 +199,63 @@ export const createRuns = (deps: Deps) => {
     run.endedAt = FINAL.includes(state) ? turn.endedAt : null
   }
 
-  const settle = (run: SkillRun, turn: RunTurn, end: TurnEnd, target: SkillTarget) => {
+  const targetOf = async (entry: Entry, idea: number): Promise<SkillTarget> => ({
+    idea,
+    repo: `${entry.owner}/${entry.repo}`,
+    releasesRepo: await releasesRepo(deps, entry.path),
+    pluginRoot: deps.pluginRoot,
+  })
+
+  // The Idea as it is now, or why it can't be told.
+  const look = async (entry: Entry, idea: number): Promise<IdeaState | string> => {
+    try {
+      const found = await loadIdea(deps, entry, idea)
+
+      return found === null ? `#${idea} isn't an Idea any more` : found.isMergedAway ? `#${idea} was merged into another Idea` : stateOf(found)
+    } catch (error) {
+      return `#${idea} couldn't be read (${error instanceof Error ? error.message : String(error)})`
+    }
+  }
+
+  // The user is told what GitHub says, never what the agent says it did.
+  const writtenOf = (change: Change, found: IdeaState | string): Written =>
+    typeof found === 'string' ? { idea: null, error: found, isAsAccepted: false } : { idea: found, error: null, isAsAccepted: isAsChanged(change, found) }
+
+  // Ends a turn with what its program gave back.
+  const settle = async (working: Live, turn: RunTurn, end: TurnEnd, entry: Entry, target: SkillTarget): Promise<void> => {
+    const { run } = working
+    const reply = 'error' in end ? null : parseReply(end.reply, SKILLS[run.skill].change(target))
+    const proposed = reply === null || typeof reply === 'string' ? null : (reply.questions.find(question => question.change !== null)?.change ?? null)
+    const found = turn.change !== null || proposed !== null ? await look(entry, run.idea) : null
+
+    // Stopped meanwhile: `stop` says how the run ended.
+    if (working.isStopping) {
+      return
+    }
+
+    if (turn.change !== null && found !== null) {
+      turn.written = writtenOf(turn.change, found)
+    }
+
     if ('error' in end) {
       turn.error = { source: 'harness', message: end.error }
 
       return endTurn(run, turn, 'failed')
     }
 
-    const reply = parseReply(end.reply, SKILLS[run.skill].change(target))
+    const problem =
+      typeof reply === 'string'
+        ? reply
+        : proposed === null || found === null
+          ? null
+          : typeof found === 'string'
+            ? `it proposes a change, and ${found}`
+            : singleStatus(found) === proposed.from
+              ? null
+              : `it proposes a move from ${proposed.from ?? 'no single status'}, and #${run.idea} has ${found.statuses.join(' and ') || 'no status'}`
 
-    if (typeof reply === 'string') {
-      turn.error = { source: 'reply', message: `The agent's reply can't be used: ${reply}.` }
+    if (problem !== null || reply === null || typeof reply === 'string') {
+      turn.error = { source: 'reply', message: `The agent's reply can't be used: ${problem}.` }
 
       return endTurn(run, turn, 'failed')
     }
@@ -124,11 +265,10 @@ export const createRuns = (deps: Deps) => {
   }
 
   // Starts the run's next turn and returns once it is saved as working.
-  const startTurn = async (path: string, run: SkillRun, entry: Entry, target: SkillTarget, input: TurnRequest['input']): Promise<void> => {
+  const startTurn = async (path: string, run: SkillRun, entry: Entry, target: SkillTarget, { writeCommands, ...plan }: Plan): Promise<void> => {
     const skill = SKILLS[run.skill]
-    const turn: RunTurn = { startedAt: now(), endedAt: null, steps: [], reply: null, error: null }
-
-    const working: Live = { run, turn: null }
+    const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, error: null }
+    const working: Live = { run, turn: null, isStopping: false }
 
     run.turns.push(turn)
     run.state = 'working'
@@ -146,11 +286,6 @@ export const createRuns = (deps: Deps) => {
       release()
 
       throw error
-    }
-
-    // Stopped while it was being saved.
-    if (run.state !== 'working') {
-      return release()
     }
 
     const onStep = (step: RunStep) => {
@@ -172,10 +307,11 @@ export const createRuns = (deps: Deps) => {
         cwd: entry.path,
         model: run.model,
         conversation: run.conversation,
-        input,
+        input: inputOf(run, turn, target, writeCommands),
         instructions: INSTRUCTIONS,
         schema: replySchema(skill.change(target)),
-        commands: skill.readCommands(target),
+        commands: [...skill.readCommands(target), ...writeCommands],
+        skills: turn.change === null ? [] : skill.writeSkills,
       },
       {
         onConversation: id => {
@@ -189,9 +325,12 @@ export const createRuns = (deps: Deps) => {
     void working.turn.done
       .catch((error: unknown): TurnEnd => ({ error: error instanceof Error ? error.message : String(error) }))
       .then(async end => {
-        // When it was stopped meanwhile, `stop` has saved it as that.
-        if (run.state === 'working') {
-          settle(run, turn, end, target)
+        // When it was stopped, `stop` settles and saves it.
+        if (!working.isStopping) {
+          await settle(working, turn, end, entry, target)
+        }
+
+        if (!working.isStopping) {
           await save(path, run).catch(() => undefined)
         }
 
@@ -253,14 +392,8 @@ export const createRuns = (deps: Deps) => {
       endedAt: null,
       turns: [],
     }
-    const target: SkillTarget = {
-      idea,
-      repo: `${entry.owner}/${entry.repo}`,
-      releasesRepo: await releasesRepo(deps, entry.path),
-      pluginRoot: deps.pluginRoot,
-    }
 
-    await startTurn(path, run, entry, target, { skill: SKILLS[skill].skill, args: SKILLS[skill].args(target) })
+    await startTurn(path, run, entry, await targetOf(entry, idea), { answers: null, before: stateOf(found), isOutdated: false, change: null, writeCommands: [] })
 
     return run
   }
@@ -268,17 +401,8 @@ export const createRuns = (deps: Deps) => {
   // The Idea's unfinished run, or a new one. Two starts at once get the same.
   const start = (entry: Entry, request: StartRequest): Promise<SkillRun | StartProblem> => {
     const path = pathOf(deps.dataDir, entry, request.idea)
-    const already = starting.get(path)
 
-    if (already !== undefined) {
-      return already
-    }
-
-    const mine = begin(path, entry, request).finally(() => starting.delete(path))
-
-    starting.set(path, mine)
-
-    return mine
+    return inOrder(path, () => begin(path, entry, request))
   }
 
   // The run, when `id` is still the Idea's latest.
@@ -288,51 +412,127 @@ export const createRuns = (deps: Deps) => {
     return run?.id === id ? run : null
   }
 
-  // Ends an unfinished run, and its program with everything it started. An
-  // ended run stays as it is.
-  const stop = async (entry: Entry, idea: number, id: string): Promise<SkillRun | null> => {
+  // Starts the next turn with the user's answers. An accepted change is
+  // unlocked for that turn alone, and only when the Idea is still as it was
+  // when the change was proposed; otherwise the turn reads and proposes anew.
+  // `stale` when that Round is no longer the one waiting, and `incomplete`
+  // when a question has no answer.
+  const answer = (entry: Entry, idea: number, { id, round, answers }: AnswerRequest): Promise<SkillRun | StartProblem | null | 'stale' | 'incomplete'> => {
     const path = pathOf(deps.dataDir, entry, idea)
-    const run = await find(entry, idea, id)
 
-    if (run === null || isEnded(run)) {
+    return inOrder(path, async () => {
+      const run = await find(entry, idea, id)
+      const asked = run?.turns.at(-1)
+
+      if (run === null || asked === undefined) {
+        return null
+      }
+
+      if (run.state !== 'waiting' || round !== run.turns.length) {
+        return 'stale'
+      }
+
+      const questions = asked.reply?.questions ?? []
+
+      if (answers.length !== questions.length) {
+        return 'incomplete'
+      }
+
+      if (!(await readSettings(deps, entry.path)).effective.enabled) {
+        return { reason: 'off', error: 'Skill runs are off. Turn them on in Settings.' }
+      }
+
+      const before = await look(entry, idea)
+
+      if (typeof before === 'string') {
+        return { reason: 'idea', error: `Nothing was sent: ${before}.` }
+      }
+
+      const accepted = questions.find((question, index) => question.change !== null && answers[index]?.kind === 'accepted')?.change ?? null
+      const isOutdated = accepted !== null && !isSameIdea(asked.before, before)
+      const change = isOutdated ? null : accepted
+      const writeCommands = change === null ? [] : SKILLS[run.skill].writeCommands(change, before, await ideaLabels(deps, entry))
+
+      await startTurn(path, run, entry, await targetOf(entry, idea), { answers, before, isOutdated, change, writeCommands })
+
       return run
-    }
+    })
+  }
 
-    const working = live.get(path)
-    const turn = run.turns.at(-1)
+  // Ends an unfinished run, and its program with everything it started. When
+  // that turn could write, the Idea is read to tell what was written. An
+  // ended run stays as it is.
+  const stop = (entry: Entry, idea: number, id: string): Promise<SkillRun | null> => {
+    const path = pathOf(deps.dataDir, entry, idea)
 
-    run.state = 'stopped'
-    run.endedAt = now()
+    return inOrder(path, async () => {
+      const run = await find(entry, idea, id)
 
-    if (turn !== undefined) {
-      turn.endedAt ??= run.endedAt
-    }
+      if (run === null || isEnded(run)) {
+        return run
+      }
 
-    await working?.turn?.stop()
-    await save(path, run)
+      const working = live.get(path)
+      const turn = run.turns.at(-1)
 
-    return run
+      if (working !== undefined) {
+        working.isStopping = true
+        await working.turn?.stop()
+      }
+
+      if (turn !== undefined && turn.change !== null && turn.written === null) {
+        turn.written = writtenOf(turn.change, await look(entry, idea))
+      }
+
+      run.state = 'stopped'
+      run.endedAt = now()
+
+      if (turn !== undefined) {
+        turn.endedAt ??= run.endedAt
+      }
+
+      await save(path, run)
+
+      if (live.get(path) === working) {
+        live.delete(path)
+      }
+
+      return run
+    })
   }
 
   // Ends a run at the Round the user is looking at, with no further turn.
   // `stale` when that Round is no longer the one waiting.
-  const decline = async (entry: Entry, idea: number, id: string, round: number): Promise<SkillRun | null | 'stale'> => {
-    const run = await find(entry, idea, id)
+  const decline = (entry: Entry, idea: number, id: string, round: number): Promise<SkillRun | null | 'stale'> => {
+    const path = pathOf(deps.dataDir, entry, idea)
 
-    if (run === null) {
-      return null
-    }
+    return inOrder(path, async () => {
+      const run = await find(entry, idea, id)
 
-    if (run.state !== 'waiting' || round !== run.turns.length) {
-      return 'stale'
-    }
+      if (run === null) {
+        return null
+      }
 
-    run.state = 'declined'
-    run.endedAt = now()
-    await save(pathOf(deps.dataDir, entry, idea), run)
+      if (run.state !== 'waiting' || round !== run.turns.length) {
+        return 'stale'
+      }
 
-    return run
+      run.state = 'declined'
+      run.endedAt = now()
+      await save(path, run)
+
+      return run
+    })
   }
 
-  return { read, start, stop, decline }
+  const overview = async (entry: Entry): Promise<RunsOverview> => {
+    const files = await deps.files.list(folderOf(deps.dataDir, entry))
+    const ideas = files.flatMap(file => file.match(/idea-(\d+)\.json$/)?.[1] ?? []).map(Number)
+    const runs = (await Promise.all(ideas.map(idea => read(entry, idea)))).filter(run => run !== null)
+    const writes = runs.flatMap(run => run.turns).flatMap(turn => (turn.written === null || turn.endedAt === null ? [] : [turn.endedAt]))
+
+    return { unfinished: runs.filter(run => !isEnded(run)).map(({ idea, state }) => ({ idea, state })), lastWriteAt: writes.sort().at(-1) ?? null }
+  }
+
+  return { read, overview, start, answer, stop, decline }
 }

@@ -4,7 +4,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, SkillRun, SkillRunSettings, StartProblem, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunsOverview, SkillRun, SkillRunSettings, StartProblem, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -172,9 +172,66 @@ export const useSettings = (slug: string) => {
 }
 
 const POLL_MS = 1000
+const OVERVIEW_POLL_MS = 3000
+
+// Called whenever a run on this page starts, answers or ends.
+const runListeners = new Set<() => void>()
+const runChanged = () => runListeners.forEach(listener => listener())
+
+// The Ideas with a run that waits for an answer. It is read again while any
+// run works, wherever in the project the user is, and once a turn that could
+// write has ended, the project is read again as well.
+export const useWaitingRuns = (slug: string): ReadonlySet<number> => {
+  const path = `/_/api/projects/${encodeURIComponent(slug)}/runs`
+  const { data } = useResource<RunsOverview>(path)
+  const [shown, setShown] = React.useState<RunsOverview | null>(null)
+  const lastWrite = React.useRef<string | null | undefined>(undefined)
+
+  React.useEffect(() => {
+    if (data !== null) {
+      setShown(data)
+    }
+  }, [data])
+
+  React.useEffect(() => {
+    const reread = () => void read<RunsOverview>(path).then(setShown, () => undefined)
+
+    runListeners.add(reread)
+
+    return () => void runListeners.delete(reread)
+  }, [path])
+
+  const isWorking = shown?.unfinished.some(run => run.state === 'working') ?? false
+
+  React.useEffect(() => {
+    if (!isWorking) {
+      return
+    }
+
+    const timer = setInterval(runChanged, OVERVIEW_POLL_MS)
+
+    return () => clearInterval(timer)
+  }, [isWorking])
+
+  React.useEffect(() => {
+    if (shown === null) {
+      return
+    }
+
+    const before = lastWrite.current
+
+    lastWrite.current = shown.lastWriteAt
+
+    if (before !== undefined && shown.lastWriteAt !== null && shown.lastWriteAt > (before ?? '')) {
+      invalidate()
+    }
+  }, [shown])
+
+  return React.useMemo(() => new Set(shown?.unfinished.filter(run => run.state === 'waiting').map(run => run.idea)), [shown])
+}
 
 // An Idea's latest Skill run, read every second while it is working, and the
-// ways to start and end one.
+// ways to start, answer and end one.
 export const useIdeaRun = (slug: string, idea: number) => {
   const base = `/_/api/projects/${encodeURIComponent(slug)}`
   const path = `${base}/ideas/${idea}/run`
@@ -194,6 +251,13 @@ export const useIdeaRun = (slug: string, idea: number) => {
       show(data.run)
     }
   }, [data])
+
+  // The project's overview of its runs follows what this one does.
+  React.useEffect(() => {
+    if (shown !== null) {
+      runChanged()
+    }
+  }, [shown?.id, shown?.state])
 
   React.useEffect(() => {
     if (shown?.state !== 'working') {
@@ -230,7 +294,7 @@ export const useIdeaRun = (slug: string, idea: number) => {
     }
   }
 
-  const end = async (verb: 'stop' | 'decline', body: Record<string, unknown>): Promise<boolean> => {
+  const tell = async (verb: 'stop' | 'decline' | 'answer', body: Record<string, unknown>): Promise<boolean> => {
     const { problem } = await send(`${path}/${verb}`, body)
 
     if (problem !== undefined) {
@@ -248,8 +312,10 @@ export const useIdeaRun = (slug: string, idea: number) => {
     error,
     // The problem, when it didn't start.
     start: async (isBillingAccepted: boolean) => (await send(`${base}/runs`, { skill: 'check', idea, isBillingAccepted })).problem ?? null,
-    stop: (run: SkillRun) => end('stop', { id: run.id }),
-    decline: (run: SkillRun) => end('decline', { id: run.id, round: run.turns.length }),
+    stop: (run: SkillRun) => tell('stop', { id: run.id }),
+    decline: (run: SkillRun) => tell('decline', { id: run.id, round: run.turns.length }),
+    // One answer per question of the Round on screen. Whether it was sent.
+    answer: (run: SkillRun, answers: Answer[]) => tell('answer', { id: run.id, round: run.turns.length, answers }),
   }
 }
 

@@ -381,7 +381,7 @@ export const IssueRow = ({ issue }: { issue: IssueView }) => (
   </div>
 )
 
-export const IdeaRow = ({ idea }: { idea: Idea }) => (
+export const IdeaRow = ({ idea, isRunWaiting = false }: { idea: Idea; isRunWaiting?: boolean }) => (
   <div className="row row-idea">
     <span className="score" title="Score">
       {idea.score}
@@ -394,6 +394,7 @@ export const IdeaRow = ({ idea }: { idea: Idea }) => (
         <span className={`badge status-${idea.status}`}>{idea.status === 'merged' ? 'merged away' : idea.status}</span>
         <span className="muted">added {idea.added}</span>
         {idea.linked.length > 0 && <span className="muted">→ {idea.linked.map(n => `#${n}`).join(', ')}</span>}
+        {isRunWaiting && <span className="badge sync-behind">needs your answer</span>}
       </div>
     </div>
   </div>

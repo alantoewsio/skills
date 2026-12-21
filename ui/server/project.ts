@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { findCreateCommand, findRecordCommands } from '../../hooks/backlog.ts'
 import {
   bodyParents,
+  IDEA_STATUSES,
   ideaTickets,
   ideaCommands,
   ideaOf,
@@ -27,7 +28,7 @@ import type { Entry } from './registry.ts'
 import type {
   Branch,
   Commit,
-  IdeaStatus,
+  IdeaState,
   IdeaTickets,
   Issue,
   Label,
@@ -257,12 +258,26 @@ const publishedRelease = async (deps: Deps, path: string): Promise<{ tag: string
 
 // One Idea as GitHub has it now, or null when the Issue isn't an Idea. A
 // closed one with no status was merged into another.
-export const loadIdea = async (deps: Deps, entry: Entry, id: number): Promise<{ status: IdeaStatus; isMergedAway: boolean } | null> => {
+export const loadIdea = async (deps: Deps, entry: Entry, id: number): Promise<(IdeaState & { isMergedAway: boolean }) | null> => {
   const out = await ok(deps, entry.path, ['gh', 'issue', 'view', String(id), '--json', ISSUE_FIELDS])
   const [issue] = readIssues(`[${out}]`)
   const idea = issue === undefined ? null : ideaOf(issue)
 
-  return issue === undefined || idea === null ? null : { status: idea.status, isMergedAway: idea.status === 'merged' && issue.state === 'CLOSED' }
+  if (issue === undefined || idea === null) {
+    return null
+  }
+
+  const statuses = IDEA_STATUSES.filter(status => issue.labels.includes(`idea:${status}`))
+  const isOpen = issue.state !== 'CLOSED'
+
+  return { statuses, isOpen, linked: idea.linked, isMergedAway: statuses.length === 0 && !isOpen }
+}
+
+// The labels of the repo that Ideas use.
+export const ideaLabels = async (deps: Deps, entry: Entry): Promise<string[]> => {
+  const out = await ok(deps, entry.path, ['gh', 'label', 'list', '--search', 'idea', '--limit', '200', '--json', 'name'])
+
+  return json<{ name: string }[]>(out, []).map(label => label.name)
 }
 
 const trackerProblem = async (deps: Deps, path: string): Promise<string | null> => {

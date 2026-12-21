@@ -55,7 +55,7 @@ export const INSTRUCTIONS = [
   'You are running a skill for a page that shows the user your structured reply. They see nothing else you write, so put everything they need in it, and end every turn with it.',
   '- When the skill is finished, set isFinished to true and ask no questions. When it needs an answer, set isFinished to false and put each question in questions. The user answers in a later message. Never do both, or neither.',
   '- Put each fact the skill gives as evidence in evidence, not in message. message may use Markdown; everything else is plain text, without backticks.',
-  '- When a question proposes a change, describe that exact change in its change field as well. Accepting is a yes to the recommended answer.',
+  '- When a question proposes a change, describe that exact change in its change field as well, and propose no more than one change per turn. Accepting is a yes to the recommended answer.',
   "- Commands run only through the run tool, and only the ones it lists. When one is refused, don't look for another way: go on without it, or say what is missing.",
   "- The project's issue tracker doc is docs/agents/issue-tracker.md.",
 ].join('\n')
@@ -97,6 +97,11 @@ export const parseReply = (raw: unknown, format: ChangeFormat): RunReply | strin
 
   if (problem !== undefined) {
     return problem
+  }
+
+  // One acceptance allows one change, so a Round has room for one.
+  if ((questions as Question[]).filter(question => question.change !== null).length > 1) {
+    return 'it proposes more than one change at once'
   }
 
   if (raw.isFinished === questions.length > 0) {

@@ -63,6 +63,7 @@ const setUp = async (plan: Record<string, unknown>) => {
     },
     answers: [
       when(['claude'], '{"loggedIn":true,"authMethod":"claude.ai"}'),
+      when(['gh', 'label', 'list'], '[{"name":"idea:done"}]'),
       when(['gh', 'issue', 'view'], JSON.stringify(issue({ number: 42, labels: [{ name: 'idea' }, { name: 'idea:new' }] }))),
     ],
   })
@@ -87,6 +88,8 @@ const setUp = async (plan: Record<string, unknown>) => {
     on,
     project,
     until,
+    // What the next turn does.
+    plan: (next: Record<string, unknown>) => writeFile(planFile, JSON.stringify(next)),
     seen: async () => JSON.parse(await readFile(`${planFile}.seen`, 'utf8')) as { args: string[]; input: string; cwd: string; env: string[] },
     started: async () => (await readFile(log, 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line) as string[]),
     childPid: async () => Number(await readFile(`${planFile}.child`, 'utf8')),
@@ -195,6 +198,57 @@ test('the command tool runs the listed commands in the project, without a shell,
     steps.map(step => step.isRefused),
     [...ALLOWED.map(() => false), ...REFUSED.map(() => true)],
   )
+})
+
+test('a write turn runs the accepted change, in those exact words, and refuses every other write', async () => {
+  const change = { idea: 42, from: 'new', to: 'done' }
+  const asking = { message: 'Merged.', evidence: [], isFinished: false, questions: [{ text: 'Move it?', recommended: 'yes', choices: [], change }] }
+  const setup = await setUp({ calls: [], reply: asking })
+  const run = await setup.until(one => one.state !== 'working')
+  const edit = (...words: string[]) => ['gh', 'issue', 'edit', ...words]
+  const allowed = [
+    ['gh', 'issue', 'view', '42', '--json', 'labels'],
+    ['gh', 'label', 'list', '--search', 'idea'],
+    edit('42', '--remove-label', 'idea:new', '--add-label', 'idea:done'),
+    ['gh', 'issue', 'close', '42', '--reason', 'completed'],
+  ]
+  const refused = [
+    edit('41', '--remove-label', 'idea:new', '--add-label', 'idea:done'),
+    edit('42', '--remove-label', 'idea:new', '--add-label', 'idea:shipped'),
+    edit('42', '--remove-label', 'idea:new', '--add-label', 'idea:done', '--add-label', 'bug'),
+    edit('42', '--remove-label', 'idea:new', '--add-label', 'idea:done', '--repo', 'other/repo'),
+    edit('42', '--remove-label', 'idea:new', '--add-label', 'idea:done,bug'),
+    edit('42', '43', '--remove-label', 'idea:new', '--add-label', 'idea:done'),
+    edit('42', '--body', 'pwned'),
+    ['gh', 'issue', 'close', '41', '--reason', 'completed'],
+    ['gh', 'issue', 'close', '42', '--reason', 'not planned'],
+    ['gh', 'issue', 'close', '42', '--reason', 'completed', '--comment', 'pwned'],
+    ['gh', 'issue', 'reopen', '42'],
+    ['gh', 'issue', 'delete', '42', '--yes'],
+    ['gh', 'issue', 'comment', '42', '--body', 'pwned'],
+    ['gh', 'label', 'create', 'pwned'],
+    ['gh', 'label', 'delete', 'idea', '--yes'],
+  ]
+  const calls = [...allowed, ...refused].map(argv => ({ argv }))
+  const answer = (round: number) => setup.on.post('/_/api/projects/app/ideas/42/run/answer', { id: run.id, round, answers: [{ kind: 'accepted' }] })
+
+  assert.equal(run.state, 'waiting', JSON.stringify(run.turns[0]?.error))
+  await setup.plan({ calls, reply: { ...asking, questions: [{ ...asking.questions[0], change: null }] } })
+  assert.equal((await answer(1)).status, 200)
+  const wrote = await setup.until(one => one.state !== 'working')
+  const seen = await setup.seen()
+
+  assert.deepEqual(await setup.started(), allowed.map(argv => argv.slice(1)))
+  assert.deepEqual(wrote.turns[1]?.steps.map(step => step.isRefused), [...allowed.map(() => false), ...refused.map(() => true)])
+  assert.equal(seen.args[seen.args.indexOf('--resume') + 1], run.conversation)
+  assert.equal(wrote.conversation, run.conversation)
+
+  // The turn after it is held to reading again.
+  await setup.plan({ calls })
+  assert.equal((await answer(2)).status, 200)
+  const last = await setup.until(one => one.state !== 'working')
+
+  assert.deepEqual(last.turns[2]?.steps.map(step => step.isRefused), calls.map((_, at) => at !== 0))
 })
 
 test('Claude gets the skill on stdin, in the project folder, without the session it was started from', async () => {

@@ -19,6 +19,8 @@ export type TurnRequest = {
   schema: Record<string, unknown>
   // Everything the agent may run in this turn. The rest is refused.
   commands: readonly Command[]
+  // The plugin's skills the agent may call itself in this turn.
+  skills: readonly string[]
 }
 
 export type TurnEvents = {

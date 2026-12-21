@@ -9,7 +9,7 @@ import type { Deps } from './deps.ts'
 import { harnessStatuses } from './harnesses.ts'
 import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
-import { createRuns, parseStart } from './runs.ts'
+import { createRuns, parseAnswers, parseStart } from './runs.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
 
 export const COOKIE = 'dev_skills_ui'
@@ -46,6 +46,13 @@ const readBody = async (request: IncomingMessage): Promise<unknown> => {
 
   return text === '' ? {} : JSON.parse(text)
 }
+
+// A Skill run that was replaced (null), or a Round that was answered or ended
+// already, perhaps in another tab.
+const noLonger = (run: null | 'stale'): Reply =>
+  run === null
+    ? reply(404, { error: 'That Skill run is gone: the Idea has a newer one, or none.' })
+    : reply(409, { error: 'That question is no longer waiting for an answer.' })
 
 // Writes come only from the UI's own pages (or the command): JSON, and no
 // cross-site Origin.
@@ -194,6 +201,10 @@ export const createApp = (deps: Deps) => {
       }
     }
 
+    if (method === 'GET' && sub === 'runs' && id === undefined) {
+      return reply(200, await runs.overview(entry))
+    }
+
     // Skill runs. The browser names a skill and an Idea, and nothing else.
     if (method === 'POST' && sub === 'runs' && id === undefined) {
       const wanted = parseStart(await readBody(request))
@@ -214,16 +225,23 @@ export const createApp = (deps: Deps) => {
         return reply(200, { run: await runs.read(entry, idea) })
       }
 
+      if (method === 'POST' && verb === 'answer') {
+        const given = parseAnswers(await readBody(request))
+        const run = given === null ? 'incomplete' : await runs.answer(entry, idea, given)
+
+        if (run === 'incomplete') {
+          return reply(400, { error: 'Answer every question of the Round, each by accepting it or in your own words (up to 10,000 characters).' })
+        }
+
+        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+      }
+
       if (method === 'POST' && (verb === 'stop' || verb === 'decline')) {
         const input = ((await readBody(request)) ?? {}) as { id?: unknown; round?: unknown }
         const run =
           verb === 'stop' ? await runs.stop(entry, idea, String(input.id)) : await runs.decline(entry, idea, String(input.id), Number(input.round))
 
-        if (run === null) {
-          return reply(404, { error: 'That Skill run is gone: the Idea has a newer one, or none.' })
-        }
-
-        return run === 'stale' ? reply(409, { error: 'That question is no longer waiting for an answer.' }) : reply(200, { run })
+        return run === null || run === 'stale' ? noLonger(run) : reply(200, { run })
       }
     }
 

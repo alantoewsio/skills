@@ -78,9 +78,9 @@ const argvOf = (deps: Deps, request: TurnRequest, model: string | null): string[
   '--add-dir',
   deps.pluginRoot,
   '--tools',
-  FILE_TOOLS.join(','),
+  [...FILE_TOOLS, ...(request.skills.length === 0 ? [] : ['Skill'])].join(','),
   '--allowedTools',
-  RUN_TOOL,
+  [RUN_TOOL, ...request.skills.map(skill => `Skill(dev-skills:${skill})`)].join(','),
   // What isn't allowed is refused, never asked.
   '--permission-mode',
   'dontAsk',
@@ -128,7 +128,7 @@ const stepOf = (block: Block, commands: readonly Command[]): RunStep | null => {
     return { id, kind: 'command', text: shown(argv), isRefused: !isAllowed(commands, argv) }
   }
 
-  const what = [input.file_path, input.pattern, input.path].filter(one => typeof one === 'string').join(' in ')
+  const what = [input.file_path, input.pattern, input.path, input.skill].filter(one => typeof one === 'string').join(' in ')
 
   return { id, kind: 'tool', text: `${block.name} ${what}`.trim(), isRefused: false }
 }

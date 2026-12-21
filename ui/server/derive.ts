@@ -17,7 +17,7 @@ import type {
   Track,
 } from './types.ts'
 
-const IDEA_STATUSES: readonly IdeaStatus[] = [
+export const IDEA_STATUSES: readonly IdeaStatus[] = [
   'new',
   'planning',
   'grooming',

@@ -272,7 +272,7 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .harness p { margin: 6px 0; }
 
 /* Skill runs */
-.run { margin: 12px 0 16px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.run { position: relative; margin: 12px 0 16px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .run:focus { outline: none; } .run:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .run-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .run-head h3 { margin: 0; } .run-head .btn { margin-left: auto; }
 .run-status { margin: 6px 0; } .run-message { overflow-wrap: anywhere; }
@@ -282,3 +282,4 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .run-round { margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; } .run-round p { margin: 6px 0; }
 .run-change { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .run-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.run-given { white-space: pre-wrap; overflow-wrap: anywhere; } .run-own { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 12px; } .run-own .field { width: 100%; }

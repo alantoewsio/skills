@@ -258,10 +258,37 @@ export type RunStep = { id: string; kind: 'command' | 'tool' | 'note'; text: str
 // not in the reply format.
 export type RunError = { source: 'harness' | 'reply'; message: string }
 
+// An Idea as the server read it from GitHub.
+export type IdeaState = {
+  // Every status label it carries: one, unless something is wrong with it.
+  statuses: IdeaStatus[]
+  isOpen: boolean
+  linked: number[]
+}
+
+// The user's answer to one question. Only `accepted`, on a question with a
+// change, lets anything be written; `text` never does.
+export type Answer = { kind: 'accepted' } | { kind: 'text'; text: string }
+
+// What the server found once a turn that could write had ended. No `idea`:
+// it couldn't be read, and `error` says why.
+export type Written = { idea: IdeaState; error: null; isAsAccepted: boolean } | { idea: null; error: string; isAsAccepted: false }
+
 // One harness process. A Round is named by its turn's number, from 1.
 export type RunTurn = {
   startedAt: string
   endedAt: string | null
+  // The answers to the turn before, one per question; null on a first turn.
+  answers: Answer[] | null
+  // The Idea as it was just before the turn. An answer is held against it.
+  before: IdeaState
+  // The user accepted a change, but the Idea was no longer as it was when it
+  // was proposed, so this turn only reads.
+  isOutdated: boolean
+  // The accepted change this turn may write; null when it can only read.
+  change: Change | null
+  // Null until a turn that may write has ended.
+  written: Written | null
   steps: RunStep[]
   reply: RunReply | null
   error: RunError | null
@@ -286,6 +313,10 @@ export type SkillRun = {
 // Why a run didn't start. `off` leads to Settings; `billing` asks the user,
 // who may start it anyway.
 export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea'; error: string }
+
+// A project's Skill runs at a glance: the ones that haven't ended, and when a
+// turn that could write last ended, which is when the project is read again.
+export type RunsOverview = { unfinished: { idea: number; state: RunState }[]; lastWriteAt: string | null }
 
 export type ActionResult =
   | { ok: true; message: string }

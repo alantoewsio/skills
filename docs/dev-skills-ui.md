@@ -21,7 +21,13 @@ Reads come from `git` and `gh` in the project's folder, and from your tracker do
 
 A **Skill run** is a skill the UI starts in your own installed Claude, on your own login ([ADR 0010](../.agents/adr/0010-the-dev-skills-ui-runs-skills-through-the-users-own-harness.md)). Skill runs are off until you turn them on in **Settings**.
 
-The first one is **Check**, on every Idea's page except one that was merged away. It runs `/check-idea` on that Idea and shows what the agent does, then its answer: the evidence, and whether the status is right. When it is wrong, the page shows the status it proposes. **Decline** ends the check and changes nothing; to make the change, run `/check-idea <id>` in a session. **Stop** ends a check that is still working. You can leave the page and come back, or open it in a second tab, and find the same check.
+The first one is **Check**, on every Idea's page except one that was merged away. It runs `/check-idea` on that Idea and shows what the agent does, then its answer: the evidence, and whether the status is right. When it is wrong, the page shows the status it proposes:
+
+- **Accept** lets the agent make that one change to that one Idea, through `set-idea-status`. Then the server reads the Idea itself and shows the status it really has.
+- **Decline** ends the check and changes nothing.
+- **Send** gives it an answer in your own words, such as what it missed. That leads to a new proposal and never to a write, whatever you type.
+
+**Stop** ends a check that is still working. If it was making a change, the page says what was and wasn't written. The Ideas list marks an Idea whose check needs your answer. You can leave the page and come back, or open it in a second tab, and find the same check.
 
 ## When to reach for it
 
@@ -59,7 +65,15 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 
 **Settings says Skill runs would be billed to an API key.** Claude uses an API key over your subscription whenever it has one, most often from the `ANTHROPIC_API_KEY` variable. Unset it, run `/dev-skills-ui stop`, and start the UI from a new session. A key set in Claude's own settings files doesn't count, because Skill runs leave those files out.
 
-**What can a check do on my machine?** Read, and nothing else. The agent has no shell. It can read files in the project and in the plugin's own folder, and it can ask for commands from a fixed list: the reads that `/check-idea` names, `git fetch origin --tags` (which updates only what your clone knows of GitHub), and the sync script's preview of that one Idea. The server compares every word of a command with that list, so extra options, pipes and other commands are refused, and the page shows what was refused. Your own Claude settings, permission rules, hooks and MCP servers are left out, and so are the project's.
+**What can a check do on my machine?** Read, and nothing else until you accept a proposal. The agent has no shell. It can read files in the project and in the plugin's own folder, and it can ask for commands from a fixed list: the reads that `/check-idea` names, `git fetch origin --tags` (which updates only what your clone knows of GitHub), and the sync script's preview of that one Idea. The server compares every word of a command with that list, so extra options, pipes and other commands are refused, and the page shows what was refused. Your own Claude settings, permission rules, hooks and MCP servers are left out, and so are the project's.
+
+**What does Accept allow?** The change you were shown, on that Idea, for the agent's next turn only: swapping the status label, closing or reopening the Issue to match, and creating the new status's label if the repo lacks it. The server writes out those exact commands itself, from the proposal's data and the Idea as it is on GitHub, never from the agent's text. Any other write is refused, and the turn after it can only read again. A proposal for another Idea, from a status the Idea doesn't have, or to `rejected` fails the check, so there is nothing to accept.
+
+**I accepted, and got a new proposal instead.** The Idea's status, links or open state changed after the check read it. Nothing was written, and the new proposal goes by what the Idea has now.
+
+**It says the change wasn't written, or only part of it.** The page goes by what GitHub has, not by what the agent says. Open **What it did** for the reason, then use **Check again**.
+
+**It says that question is no longer waiting for an answer.** You, or a second tab, already answered it. The page then shows where the check stands.
 
 **Which model does a check use?** The one named in **Settings**. With none named, the one you picked in Claude: the server reads the `model` line of Claude's `settings.json`, and nothing else from that file, because a check otherwise leaves your settings out. Other settings there, such as the effort level, don't apply.
 
@@ -91,5 +105,6 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 - The homepage lists every project you have started it from.
 - Voting on an Idea in the UI changes its Score on the tracker, and the change shows in the dev-skills pane after the next turn.
 - **Settings** shows Skill runs off the first time you open it, and says whether Claude is installed and signed in.
-- **Check** on an Idea ends with evidence and an answer, and nothing on GitHub changes.
+- **Check** on an Idea ends with evidence and an answer, and nothing on GitHub changes until you press **Accept**.
+- After **Accept**, the Idea's status and track on the page change without a reload.
 - Opening the address from another browser, without the token, is refused.

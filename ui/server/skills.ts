@@ -5,7 +5,8 @@ import { join } from 'node:path'
 
 import type { Command } from './commands.ts'
 import type { ChangeFormat } from './reply.ts'
-import type { IdeaStatus, RunnableSkill } from './types.ts'
+import { IDEA_STATUSES } from './derive.ts'
+import type { Change, IdeaState, IdeaStatus, RunnableSkill } from './types.ts'
 
 export type SkillTarget = {
   idea: number
@@ -23,11 +24,24 @@ type Entry = {
   // What a turn may run until the user accepts a proposal: nothing here writes.
   readCommands: (target: SkillTarget) => Command[]
   change: (target: SkillTarget) => ChangeFormat
+  // What accepting a change adds to those commands, for one turn: the exact
+  // words that make this change to the Idea as it is now, and nothing else.
+  // `labels` are the repo's labels for Ideas.
+  writeCommands: (change: Change, idea: IdeaState, labels: readonly string[]) => Command[]
+  // The plugin's skills that turn needs to make the change.
+  writeSkills: readonly string[]
 }
 
-const STATUSES: readonly IdeaStatus[] = ['new', 'planning', 'grooming', 'has-spec', 'has-tickets', 'development', 'done', 'shipped', 'rejected']
+const statusOf = (raw: unknown): IdeaStatus | null => IDEA_STATUSES.find(one => one === raw) ?? null
 
-const statusOf = (raw: unknown): IdeaStatus | null => STATUSES.find(one => one === raw) ?? null
+// The one status an Idea carries; null when it carries none, or several.
+export const singleStatus = ({ statuses }: IdeaState): IdeaStatus | null => (statuses.length === 1 ? (statuses[0] ?? null) : null)
+
+const isClosedStatus = (status: IdeaStatus): boolean => status === 'done' || status === 'shipped'
+
+// Whether the Idea is as a change should leave it: that status and no other,
+// and its Issue open or closed to match.
+export const isAsChanged = ({ to }: Change, idea: IdeaState): boolean => singleStatus(idea) === to && idea.isOpen !== isClosedStatus(to)
 
 // The commands under "On GitHub" in /check-idea's SKILL.md; keep the two in
 // step. No `gh api`: the same command can write.
@@ -55,16 +69,30 @@ const ideaReadCommands = ({ idea, repo, releasesRepo, pluginRoot }: SkillTarget)
   ]
 }
 
+// The write commands of the tracker doc's "Set status", for one move.
+const statusCommands = ({ idea, to }: Change, { statuses, isOpen }: IdeaState, labels: readonly string[]): Command[] => {
+  const id = String(idea)
+  const label = `idea:${to}`
+
+  return [
+    ['gh', 'label', 'list', '--search', 'idea'],
+    ...(labels.includes(label) ? [] : [['gh', 'label', 'create', label]]),
+    ['gh', 'issue', 'edit', id, ...statuses.filter(one => one !== to).flatMap(one => ['--remove-label', `idea:${one}`]), '--add-label', label],
+    // Closing one that is closed does nothing, and the tracker doc says so.
+    ...(isClosedStatus(to) ? [['gh', 'issue', 'close', id, '--reason', 'completed']] : isOpen ? [] : [['gh', 'issue', 'reopen', id]]),
+  ]
+}
+
 // A status change of the Idea the run is about. Whether the Idea really has
-// the status it is said to have is not known here.
+// the status it is said to have is checked against GitHub in runs.ts.
 const statusChange = ({ idea }: SkillTarget): ChangeFormat => ({
   about: 'The status move this question proposes: the Idea, the status it carries now (null when it carries none, or several) and the new one.',
   schema: {
     type: 'object',
     properties: {
       idea: { type: 'integer', const: idea },
-      from: { anyOf: [{ type: 'null' }, { type: 'string', enum: STATUSES }] },
-      to: { type: 'string', enum: STATUSES.filter(one => one !== 'rejected' && one !== 'planning') },
+      from: { anyOf: [{ type: 'null' }, { type: 'string', enum: IDEA_STATUSES }] },
+      to: { type: 'string', enum: IDEA_STATUSES.filter(one => one !== 'rejected' && one !== 'planning') },
     },
     required: ['idea', 'from', 'to'],
     additionalProperties: false,
@@ -84,6 +112,8 @@ export const SKILLS: Record<RunnableSkill, Entry> = {
     args: ({ idea }) => String(idea),
     readCommands: ideaReadCommands,
     change: statusChange,
+    writeCommands: statusCommands,
+    writeSkills: ['set-idea-status'],
   },
 }
 

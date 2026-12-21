@@ -9,7 +9,7 @@ const { createInterface } = require('node:readline')
 const args = process.argv.slice(2)
 const plan = JSON.parse(readFileSync(process.env.STAND_IN, 'utf8'))
 const print = line => process.stdout.write(`${JSON.stringify(line)}\n`)
-const session_id = '00000000-0000-4000-8000-000000000001'
+let session_id = '00000000-0000-4000-8000-000000000001'
 
 const useTool = async calls => {
   const { command, args: toolArgs } = JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers['dev-skills']
@@ -58,6 +58,10 @@ const main = async () => {
     input += chunk
   }
 
+  if (args.includes('--resume')) {
+    session_id = args[args.indexOf('--resume') + 1]
+  }
+
   writeFileSync(`${process.env.STAND_IN}.seen`, JSON.stringify({ args, input, cwd: process.cwd(), env: Object.keys(process.env) }))
   print({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id, tools: ['Glob', 'Grep', 'Read', 'StructuredOutput', 'mcp__dev-skills__run'], mcp_servers: [{ name: 'dev-skills', status: 'connected', source: 'dynamic' }], model: 'claude-haiku-5-5', permissionMode: 'dontAsk' })
 
@@ -89,7 +93,7 @@ const main = async () => {
     result: '',
     session_id,
     permission_denials: [],
-    structured_output: { message: tools.map(tool => tool.name).join(), evidence: results, isFinished: true, questions: [] },
+    structured_output: plan.reply ?? { message: tools.map(tool => tool.name).join(), evidence: results, isFinished: true, questions: [] },
   })
 }
 

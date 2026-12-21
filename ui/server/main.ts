@@ -81,6 +81,7 @@ const serve = (dataDir: string, host: string, port: number) => {
   const app = createApp({
     run: realRunner,
     files: realFiles,
+    env: process.env,
     dataDir,
     token: readToken(dataDir),
     version: pluginVersion(),

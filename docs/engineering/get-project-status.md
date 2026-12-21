@@ -1,8 +1,8 @@
 ## What it does
 
-`get-project-status` prints one compact report of where the repo stands: its open branches, open issues, open Ideas, and current release. It only reads. Nothing is created, merged or deleted, even a branch it marks as safe to delete.
+`get-project-status` prints one compact report of where the repo stands: its open branches, open issues, open Ideas, current release, and any work waiting to be marked `done` or `shipped`. It only reads. Nothing is created, merged or deleted, even a branch it marks as safe to delete.
 
-Each section with something to act on ends with a pointer line: the count, and the skill that acts on it where one does (`/triage`, `/groom-next-idea`). The report doubles as a pick-list for what to do next.
+Each section with something to act on ends with a pointer line: the count, and the skill that acts on it where one does (`/triage`, `/groom-next-idea`, `/sync-shipped`). The report doubles as a pick-list for what to do next.
 
 ## When to reach for it
 
@@ -20,6 +20,8 @@ An issue tracker configured by [setup-dev-skills](https://aihero.dev/skills-setu
 | Issues | Open issues that aren't Ideas, counted per triage role, plus unlabelled |
 | Ideas | Open Ideas counted as `new`, being groomed and `development`; the top-scored `new` one; and each Idea being groomed with its exact status and next skill |
 | Release | The latest release or tag, the manifest version if it differs, commits since, and pending changesets |
+
+A fifth section, **Waiting to be marked**, appears on GitHub when merged or released work still carries its old status, with the count and [sync-shipped](https://aihero.dev/skills-sync-shipped) as what settles it.
 
 ## Common questions
 

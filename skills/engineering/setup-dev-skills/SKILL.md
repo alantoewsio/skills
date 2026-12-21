@@ -27,6 +27,8 @@ Look at the current repo to understand its starting state. Read whatever exists;
 - `docs/agents/`: does this skill's prior output already exist?
 - `.scratch/`: a sign that a local-markdown issue tracker convention is already in use
 - Is the `triage` skill installed? (a `triage` skill folder alongside this one, or `triage` in your available skills.) This decides whether Section B runs at all.
+- Signs that releases are published to a separate repo: a **Releases repo** line in an existing `docs/agents/issue-tracker.md`, a `releases` value in a `.dev-skills-ui.json` at the root, a workflow or packaging config that publishes to another repo (`gh release create --repo`, a release action's `repository:`, a `publish` or `release` block naming another repo), or install instructions that download from another repo's releases page
+- `.github/workflows/`: does a workflow make releases or push version tags, and does it already run `sync-shipped.mjs`?
 - Monorepo signals: a `pnpm-workspace.yaml`, a `workspaces` field in `package.json`, or a populated `packages/*` with its own `src/`. These are present only in a genuinely large multi-package repo; their absence means single-context, which is almost every repo.
 
 ### 2. Present findings and ask
@@ -50,6 +52,8 @@ Record the choice in `docs/agents/issue-tracker.md`. The GitHub and GitLab templ
 
 A GitHub or GitLab tracker needs a reachable repo. When the user picks one and no `git remote` points at that host, get the repo URL from them and wire it up (`git init` if needed, `git remote add origin <url>`) before going further. Done when `gh repo view` / `glab repo view` prints the project from inside this directory; if it can't, stop and tell the user what's missing.
 
+**Releases repo.** On GitHub or GitLab, when exploration found signs of a separate releases repo, settle which one it is. An existing **Releases repo** line, or else the `releases` value in `.dev-skills-ui.json`, is the answer already: carry it over and show it in the draft without asking. For any other sign, ask once whether releases are published there. With no sign, ask nothing. The tracker template has a **Releases repo** line: fill it in, or delete it when releases live in this repo.
+
 **Section B: Triage label vocabulary.** Skip this section entirely if the `triage` skill isn't installed (exploration told you), since an uninstalled skill needs no labels.
 
 If it is installed, ask exactly one question:
@@ -62,12 +66,19 @@ The defaults are the five canonical roles, each label string equal to its name: 
 
 Offer **multi-context** (a root `GLOSSARY-MAP.md` pointing to per-context `GLOSSARY.md` files) only when exploration found monorepo signals. Then confirm which layout they want.
 
+**Section D: Release workflow.** Only on GitHub, only when exploration found a workflow that makes releases, and only when the `sync-shipped` skill is installed beside this one. Otherwise skip it without a word.
+
+> Do you want your release workflow to mark **Ideas** and **Issues** `done` and `shipped`? (recommended: **yes**)
+
+It runs the same script as `/sync-shipped` after each release, so nobody has to remember to. On a yes, follow [release-workflow.md](./release-workflow.md) to draft the change. When the workflow already runs the script, don't ask: only compare the copy, as that file says.
+
 ### 3. Confirm and edit
 
 Show the user a draft of:
 
 - The `## Agent skills` block to add to whichever of `CLAUDE.md` / `AGENTS.md` is being edited (see step 4 for selection rules)
 - The contents of `docs/agents/issue-tracker.md`, `docs/agents/domain.md`, and `docs/agents/triage-labels.md` (the last only when `triage` is installed)
+- When Section D applies, the diff of the release workflow, and where the copied script goes. Write neither without a yes to this diff.
 
 Let them edit before writing.
 

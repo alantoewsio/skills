@@ -10,7 +10,7 @@ import { CHECK_REPLY, GROOM_REPLY } from './reply.ts'
 import type { ChangeFormat, ReplyFormat } from './reply.ts'
 import { IDEA_STATUSES } from './derive.ts'
 import { isClosingStatus } from './shared.ts'
-import type { Change, IdeaState, IdeaStatus } from './types.ts'
+import type { IdeaState, IdeaStatus, StatusChange } from './types.ts'
 
 export type SkillTarget = {
   idea: number
@@ -35,9 +35,15 @@ export type SkillEntry = {
   // What accepting a change adds to those commands, for one turn: the exact
   // words that make this change to the Idea as it is now, and nothing else.
   // `labels` are the repo's labels for Ideas.
-  writeCommands: (change: Change, idea: IdeaState, labels: readonly string[]) => Command[]
+  writeCommands: (change: StatusChange, idea: IdeaState, labels: readonly string[]) => Command[]
   // The plugin's skills that turn needs to make the change.
   writeSkills: readonly string[]
+  // The status change that the click starting a run is a yes to, for the
+  // Idea as it is then; null for none. Its first turn may make it.
+  startChange: (target: SkillTarget, idea: IdeaState) => StatusChange | null
+  // The branch of the worktree of its own that the run works in, made when
+  // it starts; null to work in the project's own folder.
+  branch: ((idea: number) => string) | null
   // The registry's skills whose run this one goes on from, in an Idea's
   // chain of runs, as Build goes on from grooming. Started after one of them,
   // it joins the chain and ends that run if it is unfinished. Started after
@@ -55,7 +61,7 @@ export const singleStatus = ({ statuses }: IdeaState): IdeaStatus | null => (sta
 
 // Whether the Idea is as a change should leave it: that status and no other,
 // and its Issue open or closed to match.
-export const isAsChanged = ({ to }: Change, idea: IdeaState): boolean => singleStatus(idea) === to && idea.isOpen !== isClosingStatus(to)
+export const isAsChanged = ({ to }: StatusChange, idea: IdeaState): boolean => singleStatus(idea) === to && idea.isOpen !== isClosingStatus(to)
 
 // The sync-shipped script of the plugin at `pluginRoot`, with forward
 // slashes: a listed command is matched word for word, and this is the word.
@@ -91,7 +97,7 @@ const ideaReadCommands = ({ idea, repo, releasesRepo, pluginRoot }: SkillTarget)
 const IDEA_LABELS = ['idea', ...IDEA_STATUSES.map(status => `idea:${status}`)]
 
 // The write commands of the tracker doc's "Set status", for one move.
-const statusCommands = ({ idea, to }: Change, { statuses, isOpen }: IdeaState, labels: readonly string[]): Command[] => {
+const statusCommands = ({ idea, to }: StatusChange, { statuses, isOpen }: IdeaState, labels: readonly string[]): Command[] => {
   const id = String(idea)
   const label = `idea:${to}`
 
@@ -128,8 +134,56 @@ const statusChange = ({ idea }: SkillTarget): ChangeFormat => ({
   },
 })
 
-// For a skill that proposes no change: whatever it proposes is refused.
-const NO_CHANGE: ChangeFormat = { about: 'This skill proposes no change.', schema: { type: 'null' }, parse: () => null }
+// Where a glossary or an ADR may be, from the project root: GLOSSARY.md or
+// GLOSSARY-MAP.md in any folder, or a numbered ADR in a folder named adr.
+// Every part of the path is plain: no `..`, no drive, no `.git`.
+const PART = /^[A-Za-z0-9_][A-Za-z0-9._-]*$|^\.[A-Za-z0-9_][A-Za-z0-9._-]*$/
+const ADR = /^\d{4}-[a-z0-9][a-z0-9-]*\.md$/
+
+export const isDocPath = (path: string): boolean => {
+  const parts = path.split('/')
+  const name = parts.at(-1) ?? ''
+  const isPlain = parts.every(part => PART.test(part) && part.toLowerCase() !== '.git')
+
+  return isPlain && (name === 'GLOSSARY.md' || name === 'GLOSSARY-MAP.md' || (parts.at(-2) === 'adr' && ADR.test(name)))
+}
+
+// An edit no larger than this is proposed whole.
+const EDIT_LENGTH = 100_000
+
+// A glossary or ADR edit. Whether its text is in the file is checked against
+// the run's worktree in runs.ts.
+const docEdit: ChangeFormat = {
+  about: 'The glossary or ADR edit this question proposes: the file, the exact text it replaces (once in the file; empty for a new file) and the text that replaces it.',
+  schema: {
+    type: 'object',
+    properties: {
+      path: { type: 'string', description: 'From the project root, with forward slashes, such as GLOSSARY.md or docs/adr/0003-offline-first.md.' },
+      before: { type: 'string' },
+      after: { type: 'string' },
+    },
+    required: ['path', 'before', 'after'],
+    additionalProperties: false,
+  },
+  parse: ({ path, before, after, ...rest }) =>
+    Object.keys(rest).length === 0 &&
+    typeof path === 'string' &&
+    typeof before === 'string' &&
+    typeof after === 'string' &&
+    before !== after &&
+    before.length + after.length <= EDIT_LENGTH &&
+    isDocPath(path)
+      ? { kind: 'doc-edit', path, before, after }
+      : null,
+}
+
+// Clicking Groom is the yes to moving an Idea that grooming starts on to
+// `grooming`, as /groom-idea does first; one in it, or past it, keeps its status.
+const toGrooming = ({ idea }: SkillTarget, state: IdeaState): StatusChange | null => {
+  const from = singleStatus(state)
+
+  return from === 'new' || from === 'planning' ? { kind: 'idea-status', idea, from, to: 'grooming' } : null
+}
 
 export const SKILLS = {
   check: {
@@ -141,19 +195,24 @@ export const SKILLS = {
     change: statusChange,
     writeCommands: statusCommands,
     writeSkills: ['set-idea-status'],
+    startChange: () => null,
+    branch: null,
     follows: [],
   },
-  // /groom-idea, Round by Round. It only reads for now: what it may write
-  // comes from the user's clicks, and none of them is wired up yet.
+  // /groom-idea, Round by Round, in a worktree of its own. What it writes
+  // comes from the user's clicks: Groom moves the Idea to `grooming`, and each
+  // accepted glossary or ADR edit is written to the worktree by the server.
   groom: {
     skill: 'groom-idea',
     args: ({ idea }) => String(idea),
     reply: GROOM_REPLY,
     readCommands: ideaReadCommands,
     readSkills: ['grilling', 'domain-modeling'],
-    change: () => NO_CHANGE,
-    writeCommands: () => [],
-    writeSkills: [],
+    change: () => docEdit,
+    writeCommands: statusCommands,
+    writeSkills: ['set-idea-status'],
+    startChange: toGrooming,
+    branch: idea => `groom/idea-${idea}`,
     follows: [],
   },
 } satisfies SkillRegistry

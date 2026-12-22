@@ -45,7 +45,7 @@ const groomed = async (reply: unknown = ROUND_1) => {
 const send = (on: Fake, run: SkillRun, verb: 'answer' | 'draft', body: Record<string, unknown>) => tell(on, verb, { id: run.id, round: run.turns.length, ...body })
 const overview = async (on: Fake) => (await (await on.get('/_/api/projects/app/runs')).json()) as RunsOverview
 
-test('Groom runs /groom-idea with grilling and domain-modeling, and can write nothing', async () => {
+test('Groom runs /groom-idea with grilling and domain-modeling, and on an Idea past new it writes no status', async () => {
   const on = await server()
   const run = await runOf(await start(on, { skill: 'groom', idea: 42 }))
   const { argv = [], input = '' } = on.programs[0] ?? {}
@@ -54,7 +54,7 @@ test('Groom runs /groom-idea with grilling and domain-modeling, and can write no
 
   assert.equal(run.skill, 'groom')
   assert.equal(input, '/dev-skills:groom-idea 42')
-  assert.deepEqual(schema.properties.questions?.items?.required, ['id', 'title', 'text', 'recommended', 'choices'])
+  assert.deepEqual(schema.properties.questions?.items?.required, ['id', 'title', 'text', 'recommended', 'choices', 'change'])
   assert.ok('info' in schema.properties)
   assert.match(value('--append-system-prompt'), /info/)
   assert.equal(value('--tools'), 'Read,Glob,Grep,Skill')

@@ -6,11 +6,11 @@ import { Checkbox, CheckboxIndicator } from '@ui-sdk/react/checkbox'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible'
 import { Textarea } from '@ui-sdk/react/textarea'
 
-import { Button, Markdown } from './components.tsx'
-import { answerOf, answerText, draftOf, givenOf, isAnswered, NOTHING, plain, roundLine } from './grooming.ts'
+import { Button, DiffView, Markdown } from './components.tsx'
+import { answerOf, answerText, draftOf, editDiff, givenOf, isAnswered, NOTHING, plain, roundLine } from './grooming.ts'
 import type { Given, Round } from './grooming.ts'
 import { ANSWER_LENGTH } from '../server/shared.ts'
-import type { Answer, Drafts, Question } from '../server/types.ts'
+import type { Answer, DocEdit, Drafts, Question } from '../server/types.ts'
 
 // How long typing pauses before the answers so far are saved.
 const TYPING_PAUSE_MS = 500
@@ -32,6 +32,27 @@ function AcceptBox({ question, at, given, isDisabled, onChange }: { question: Qu
   )
 }
 
+// The edit a question proposes, if it proposes one.
+const editOf = (question: Question): DocEdit | null => (question.change?.kind === 'doc-edit' ? question.change : null)
+
+// A proposed glossary or ADR edit, drawn from the change itself: what
+// accepting it writes is exactly this.
+function EditDiff({ edit }: { edit: DocEdit }) {
+  const file = editDiff(edit)
+
+  return (
+    <div className="qcard-edit">
+      <div className="qcard-edit-head">
+        <span className="muted">Accepting this writes to</span> <code>{edit.path}</code>{' '}
+        <span className="tree-stat">
+          <span className="add">+{file.additions}</span> <span className="del">−{file.deletions}</span>
+        </span>
+      </div>
+      <DiffView file={file} mode="unified" comments={[]} label={`Edit of ${edit.path}`} />
+    </div>
+  )
+}
+
 // The one line under a row's text: the recommendation, or what the user gave.
 const givenLine = (question: Question, given: Given): { mark: string; text: string } =>
   given.accepted ? { mark: '✓', text: plain(question.recommended) } : given.text.trim() !== '' ? { mark: '✎', text: `You: ${plain(given.text)}` } : { mark: '➡️', text: plain(question.recommended) }
@@ -46,6 +67,7 @@ function QuestionRow({ question, at, given, isDisabled, onAccept, onOpen }: {
 }) {
   const id = keyOf(question, at)
   const line = givenLine(question, given)
+  const edit = editOf(question)
 
   return (
     <li className={`qrow ${isAnswered(given) ? 'is-answered' : ''}`}>
@@ -55,6 +77,7 @@ function QuestionRow({ question, at, given, isDisabled, onAccept, onOpen }: {
           <span className="qid">{id}</span> <span className="qrow-title">{question.title ?? plain(question.text)}</span>
         </span>
         <span className="qrow-body">{plain(question.text)}</span>
+        {edit !== null && <span className="qrow-edit">Edits {edit.path}</span>}
         <span className="qrow-rec">
           <span aria-hidden="true">{line.mark}</span> {line.text}
         </span>
@@ -72,6 +95,7 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
   onClose: () => void
 }) {
   const id = keyOf(question, at)
+  const edit = editOf(question)
   const field = React.useRef<HTMLTextAreaElement>(null)
   const wasAccepted = React.useRef(given.accepted)
 
@@ -104,6 +128,7 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
       <div className="qcard-text" onClick={event => !(event.target as Element).closest('a') && onClose()}>
         <Markdown text={question.text} />
       </div>
+      {edit !== null && <EditDiff edit={edit} />}
       <div className="qcard-rec">
         <span className="muted">Recommended:</span> <Markdown className="md-inline" text={question.recommended} />
       </div>

@@ -689,7 +689,7 @@ export function FileTree({ files, value, onChange }: { files: FileDiff[]; value:
 }
 
 // ---------------------------------------------------------------- DiffView (static display; unified or split)
-export function DiffView({ file, mode, comments }: { file: FileDiff; mode: 'unified' | 'split'; comments: LineComment[] }) {
+export function DiffView({ file, mode, comments, label }: { file: FileDiff; mode: 'unified' | 'split'; comments: LineComment[]; label?: string }) {
   const byLine = new Map<number, LineComment[]>()
 
   comments
@@ -715,7 +715,7 @@ export function DiffView({ file, mode, comments }: { file: FileDiff; mode: 'unif
 
   if (mode === 'unified') {
     return (
-      <table className="diff diff-unified">
+      <table className="diff diff-unified" aria-label={label}>
         <colgroup>
           <col className="c-ln" />
           <col className="c-ln" />

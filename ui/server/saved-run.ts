@@ -40,7 +40,8 @@ const isDraft: Check = value => isAnswer(value) && (!isObject(value) || !('hidde
 const isIdeaState = shaped({ statuses: listOf(isStatus), isOpen: isFlag, linked: listOf(Number.isSafeInteger) })
 
 const isTurnOf = (idea: number): Check => {
-  const isChange = shaped({ kind: value => value === 'idea-status', idea: value => value === idea, from: orNull(isStatus), to: isStatus })
+  const isStatusChange = shaped({ kind: value => value === 'idea-status', idea: value => value === idea, from: orNull(isStatus), to: isStatus })
+  const isDocEdit = shaped({ kind: value => value === 'doc-edit', path: isText, before: isText, after: isText })
 
   return shaped({
     startedAt: isDate,
@@ -50,7 +51,9 @@ const isTurnOf = (idea: number): Check => {
     drafts: listOf(orNull(isDraft)),
     before: isIdeaState,
     isOutdated: isFlag,
-    change: orNull(isChange),
+    change: orNull(isStatusChange),
+    // Not in a file saved before edits were kept.
+    edits: value => value === undefined || listOf(shaped({ at: Number.isSafeInteger, path: isText, error: orNull(isText) }))(value),
     written: orNull(value => isObject(value) && isFlag(value.isAsAccepted) && (value.idea === null ? isText(value.error) : isIdeaState(value.idea) && value.error === null)),
     steps: listOf(shaped({ id: isText, kind: isText, text: isText, isRefused: isFlag })),
     reply: orNull(
@@ -66,7 +69,7 @@ const isTurnOf = (idea: number): Check => {
             text: isText,
             recommended: isText,
             choices: listOf(isText),
-            change: orNull(isChange),
+            change: orNull(value => isStatusChange(value) || isDocEdit(value)),
           }),
         ),
       }),

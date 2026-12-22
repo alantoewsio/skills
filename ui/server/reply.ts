@@ -136,7 +136,7 @@ export const CHECK_REPLY: ReplyFormat = { instructions: INSTRUCTIONS, schema: re
 // page never parses the agent's Markdown into questions.
 const QUESTION_ID = /^Q[1-9]\d*$/
 
-const groomSchema = (): Record<string, unknown> => ({
+const groomSchema = (change: ChangeFormat): Record<string, unknown> => ({
   type: 'object',
   properties: {
     info: { ...text, description: 'Markdown: everything you say that is not a question, such as framing, findings and recaps. Empty when there is nothing.' },
@@ -152,8 +152,12 @@ const groomSchema = (): Record<string, unknown> => ({
           text: { ...text, description: 'The question in full, in Markdown.' },
           recommended: { ...text, description: 'The answer you recommend, as the user would give it.' },
           choices: { type: 'array', items: text, description: 'Other answers to offer, without the recommended one.' },
+          change: {
+            anyOf: [{ type: 'null' }, change.schema],
+            description: `${change.about} Null when accepting the recommended answer writes nothing.`,
+          },
         },
-        required: ['id', 'title', 'text', 'recommended', 'choices'],
+        required: ['id', 'title', 'text', 'recommended', 'choices', 'change'],
         additionalProperties: false,
       },
     },
@@ -167,29 +171,36 @@ export const GROOM_INSTRUCTIONS = [
   '- Each Round of questions goes in questions, one item per question, never in info. Give each an id (Q1, Q2 and so on, numbered on across Rounds), a short title, its full text in Markdown, the answer you recommend and the other choices. The user answers each one in a later message, by its id.',
   '- Put everything else you would say to the user (framing, findings, recaps, glossary notes) in info, as Markdown.',
   '- When the grooming is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one.',
-  '- Nothing may be written in this run: no status change, no file edit. Where the skill says to write something, go on without it.',
+  "- Write nothing yourself. When the run tool lists commands that change the Idea's status, the user's click allowed that one move: make it with set-idea-status, as the skill says. No other status change may be made.",
+  '- To change a glossary (GLOSSARY.md) or an ADR, propose the edit as the change of a question: the path of the file from the project root, the exact text it replaces, which must be in the file once (empty for a new file), and the text that replaces it. The user sees it as a diff; accepting it writes it, and the next message says so. Read the file again before proposing another edit of it. Where the skill says to write anything else, go on without it.',
   "- Commands run only through the run tool, and only the ones it lists. When one is refused, don't look for another way: go on without it, or say what is missing.",
   "- The project's issue tracker doc is docs/agents/issue-tracker.md.",
 ].join('\n')
 
-const parseGroomQuestion = (raw: unknown): Question | string => {
+const parseGroomQuestion = (raw: unknown, format: ChangeFormat): Question | string => {
   if (!isObject(raw) || !isText(raw.id) || !QUESTION_ID.test(raw.id) || !isText(raw.title) || raw.title.trim() === '') {
     return 'one of its questions has no id or title'
   }
 
   const { id, title, text: asked, recommended, choices } = raw
+  const change = isObject(raw.change) ? format.parse(raw.change) : null
 
-  return !isText(asked) || asked.trim() === '' || !isText(recommended) || !Array.isArray(choices) || !choices.every(isText)
-    ? 'one of its questions is incomplete'
-    : { id, title: title.trim(), text: asked, recommended, choices, change: null }
+  if (!isText(asked) || asked.trim() === '' || !isText(recommended) || !Array.isArray(choices) || !choices.every(isText)) {
+    return 'one of its questions is incomplete'
+  }
+
+  // A reply from before grooming proposed edits has no change at all.
+  return change === null && raw.change !== null && raw.change !== undefined
+    ? `${id} proposes a change that grooming may not make`
+    : { id, title: title.trim(), text: asked, recommended, choices, change }
 }
 
-const parseGroomReply = (raw: unknown): RunReply | string => {
+const parseGroomReply = (raw: unknown, format: ChangeFormat): RunReply | string => {
   if (!isObject(raw) || !isText(raw.info) || typeof raw.isFinished !== 'boolean' || !Array.isArray(raw.questions)) {
     return 'it is not in the format the page can show'
   }
 
-  const questions = raw.questions.map(parseGroomQuestion)
+  const questions = raw.questions.map(one => parseGroomQuestion(one, format))
   const problem = questions.find(isText)
 
   if (problem !== undefined) {
@@ -209,5 +220,5 @@ const parseGroomReply = (raw: unknown): RunReply | string => {
   return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info }
 }
 
-// Grooming's reply format. It proposes no change, so its change format goes unused.
+// Grooming's reply format. Its changes are glossary and ADR edits, any number to a Round.
 export const GROOM_REPLY: ReplyFormat = { instructions: GROOM_INSTRUCTIONS, schema: groomSchema, parse: parseGroomReply }

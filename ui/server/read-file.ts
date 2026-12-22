@@ -25,7 +25,7 @@ export const readDescription = (roots: readonly string[]): string =>
 
 const refused = (why: string): ToolResult => ({ text: `Refused: ${why}`, isError: true })
 
-const isWithin = (root: string, path: string): boolean => {
+export const isWithin = (root: string, path: string): boolean => {
   const way = relative(root, path)
 
   return way === '' || (!isAbsolute(way) && way.split(/[\\/]/)[0] !== '..')
@@ -41,7 +41,7 @@ const DEVICE = /^(con|prn|aux|nul|clock\$|conin\$|conout\$|com[0-9\u00b9\u00b2\u
 // Windows reads more into a name than it says: devices, a file's hidden
 // streams, short 8.3 names, and a dot or space at a name's end, which
 // Windows drops. Checked on every system, so a run behaves the same anywhere.
-const spellingProblem = (path: string): string | null => {
+export const spellingProblem = (path: string): string | null => {
   if (/^[\\/]{2}/.test(path)) {
     return 'is a network or device path, which this tool never reads'
   }

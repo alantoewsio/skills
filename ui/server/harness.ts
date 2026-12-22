@@ -4,7 +4,7 @@
 
 import type { Command } from './commands.ts'
 import type { Deps } from './deps.ts'
-import type { HarnessId, HarnessStatus, RunStep } from './types.ts'
+import type { HarnessId, HarnessStatus, RunStep, Tokens } from './types.ts'
 
 export type TurnRequest = {
   // The project's folder.
@@ -30,6 +30,9 @@ export type TurnEvents = {
   onConversation: (id: string) => void
   // A step, or a later state of one already given (by its id).
   onStep: (step: RunStep) => void
+  // The tokens the turn has used so far, sub-agents included, each time the
+  // harness tells more.
+  onTokens?: (tokens: Tokens) => void
 }
 
 export type TurnEnd = { reply: unknown } | { error: string }

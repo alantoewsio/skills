@@ -17,11 +17,12 @@ import type { FoundIdea } from './project.ts'
 import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
 import { ANSWER_LENGTH } from './shared.ts'
+import { addTokens, NO_TOKENS, stageTokens } from './tokens.ts'
 import { readSettings } from './settings.ts'
 import { isAsChanged, isRunnable, singleStatus, SKILLS } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
 import type { LookupRequest } from './reply.ts'
-import type { Answer, Change, Draft, Drafts, HarnessId, IdeaState, Lookup, RunnableSkill, RunRead, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Written } from './types.ts'
+import type { Answer, Change, Draft, Drafts, HarnessId, IdeaState, Lookup, RunnableSkill, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Tokens, Written } from './types.ts'
 
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 const STEPS_KEPT = 500
@@ -171,6 +172,43 @@ const inWords = ({ statuses, isOpen, linked }: IdeaState): string =>
 // agent's own questions and choices are named by number, not quoted: they may hold an
 // Issue's text, and Claude Code reads a file that a message names with an @.
 // A question with an id is named by it, as the agent named it.
+// One answer by the question it answers.
+const answerLine = (answer: Answer, which: string): string =>
+  answer.kind === 'accepted'
+    ? `- To ${which}: yes, to the answer you recommended.`
+    : answer.kind === 'choice'
+      ? `- To ${which}: not the answer you recommended, but number ${answer.choice + 1} of the other choices you gave with it.`
+      : `- To ${which}, in their own words:\n\n${answer.text}\n`
+
+// A Round's answers in words. When every question has an id, as a groom
+// Round's do, the answers that are not a yes come by id, then the yeses in
+// one line: "accept the rest" when every other question was accepted, the
+// accepted ids otherwise, or "yes to all" when nothing else was given.
+const answersInWords = (answers: readonly Answer[], asked: readonly Question[]): string[] => {
+  const ids = answers.map((_, index) => asked[index]?.id)
+
+  if (answers.length !== asked.length || ids.some(id => id === undefined)) {
+    return answers.map((answer, index) => answerLine(answer, answers.length === 1 ? 'your question' : `question ${index + 1}`))
+  }
+
+  const own = answers.flatMap((answer, index) => (answer.kind === 'text' ? [answerLine(answer, ids[index]!)] : []))
+  const chosen = answers.flatMap((answer, index) => (answer.kind === 'choice' ? [answerLine(answer, ids[index]!)] : []))
+  const accepted = ids.filter((_, index) => answers[index]?.kind === 'accepted')
+  const yes =
+    accepted.length === 0
+      ? []
+      : accepted.length === answers.length
+        ? ['- The user says yes to all: the answer you recommended, for every question.']
+        : chosen.length === 0
+          ? ['- Then accept the rest: the answer you recommended, for every other question.']
+          : [`- Yes, to the answer you recommended for ${inList(accepted as string[])}.`]
+
+  return [...own, ...chosen, ...yes]
+}
+
+// "Q1", "Q1 and Q3", or "Q1, Q3 and Q4".
+const inList = (names: readonly string[]): string => (names.length === 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`)
+
 const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], target: SkillTarget, writeCommands: readonly Command[]): TurnRequest['input'] => {
   const { answers, aside, change, isOutdated, before } = turn
 
@@ -191,15 +229,7 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], t
   return {
     text: [
       "The user's answers:",
-      ...answers.map((answer, index) => {
-        const which = asked[index]?.id ?? (answers.length === 1 ? 'your question' : `question ${index + 1}`)
-
-        return answer.kind === 'accepted'
-          ? `- To ${which}: yes, to the answer you recommended.`
-          : answer.kind === 'choice'
-            ? `- To ${which}: not the answer you recommended, but number ${answer.choice + 1} of the other choices you gave with it.`
-            : `- To ${which}, in their own words:\n\n${answer.text}\n`
-      }),
+      ...answersInWords(answers, asked),
       change !== null
         ? `That is a yes to moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to}, and this turn may make that one change. For it, the run tool also runs these commands now, exactly as written, and no other that writes:\n\n${writeCommands.map(command => JSON.stringify(command)).join('\n')}\n\nYou may also call the Skill tool with "set-idea-status". Go on as the skill says, reading the Idea again first.`
         : isOutdated
@@ -538,6 +568,10 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
           void save(path, run).catch(() => undefined)
         },
         onStep,
+        onTokens: tokens => {
+          turn.tokens = tokens
+          void save(path, run).catch(() => undefined)
+        },
       },
     )
 
@@ -568,6 +602,10 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
           }
         })
         release()
+
+        if (run.state === 'waiting' && (run.queued ?? []).length > 0) {
+          void sendQueued(path, entry, run.idea).catch(() => undefined)
+        }
       })
   }
 
@@ -583,6 +621,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     }
 
     const mine = looking.get(path) ?? looking.set(path, new Map()).get(path)!
+    // What it used so far, as the harness last told it.
+    let used: Tokens | null = null
     const running = harnessOf(run.harness).turn(
       deps,
       {
@@ -596,7 +636,13 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         commands: skill.readCommands(target),
         skills: skill.readSkills,
       },
-      { onConversation: () => undefined, onStep: () => undefined },
+      {
+        onConversation: () => undefined,
+        onStep: () => undefined,
+        onTokens: tokens => {
+          used = tokens
+        },
+      },
     )
 
     mine.set(lookup.id, running)
@@ -616,8 +662,17 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
           mine.delete(lookup.id)
 
-          if (found === null || turn === undefined || saved === undefined || saved.endedAt !== null) {
+          if (found === null || turn === undefined || saved === undefined) {
             return
+          }
+
+          // Its tokens count with the Round's turn, even when it was stopped.
+          if (used !== null) {
+            turn.tokens = addTokens(turn.tokens ?? NO_TOKENS, used)
+          }
+
+          if (saved.endedAt !== null) {
+            return save(path, found).catch(() => undefined)
           }
 
           const reply = 'error' in end ? end.error : format.parse(end.reply)
@@ -909,12 +964,50 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     })
   }
 
+  // Sends the oldest of what the user said while the last turn worked, now
+  // that it has ended with a Round open. When it can't be sent yet, it waits
+  // for the user's next message, which sends it first.
+  const sendQueued = (path: string, entry: Entry, idea: number): Promise<void> =>
+    inOrder(path, async () => {
+      const run = await read(entry, idea)
+      const [first, ...rest] = run?.queued ?? []
+
+      if (run === null || first === undefined || run.state !== 'waiting' || !(await readSettings(deps, entry.path)).effective.enabled) {
+        return
+      }
+
+      const before = await look(entry, idea)
+
+      if (typeof before === 'string' || (await isReadyFor(run, false)) !== null) {
+        return
+      }
+
+      run.queued = rest
+      await startTurn(path, run, entry, await targetOf(entry, idea), { answers: null, aside: { text: first.text, round: run.turns.length }, before, isOutdated: false, change: null, writeCommands: [] })
+    })
+
   // Starts a turn that can only read, with what the user says instead of
   // finishing the Round, which stays open with the answers given so far.
+  // Said while a turn works, it waits in the run's queue until the turn
+  // ends; what waits there is sent before it.
   const reply = (entry: Entry, idea: number, request: AsideRequest): Promise<SkillRun | StartProblem | null | 'stale' | 'incomplete'> => {
     const path = pathOf(deps.dataDir, entry, idea)
 
     return inOrder(path, async () => {
+      const working = await find(entry, idea, request.id)
+
+      if (working?.state === 'working' && request.round === working.turns.length) {
+        // No Round is open, so there are no drafts to keep.
+        if (request.answers.length > 0) {
+          return 'incomplete'
+        }
+
+        working.queued = [...(working.queued ?? []), { text: request.text, round: request.round }]
+        await save(path, working)
+
+        return working
+      }
+
       const found = await findRound(entry, idea, request)
 
       if (found === null || typeof found === 'string') {
@@ -940,8 +1033,11 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return unready
       }
 
+      const [first = request, ...rest] = [...(run.queued ?? []), { text: request.text, round: request.round }]
+
       asked.drafts = request.answers
-      await startTurn(path, run, entry, target, { answers: null, aside: { text: request.text, round: request.round }, before, isOutdated: false, change: null, writeCommands: [] })
+      run.queued = rest
+      await startTurn(path, run, entry, target, { answers: null, aside: { text: first.text, round: request.round }, before, isOutdated: false, change: null, writeCommands: [] })
 
       return run
     })
@@ -1095,5 +1191,12 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     await Promise.allSettled([...queues.values(), ...saves.values()])
   }
 
-  return { read: open, overview, start, answer, draft, reply, retry, stop, decline, close, isWorking: () => live.size > 0 }
+  // The page's read: the chain, and its tokens per stage.
+  const view = async (entry: Entry, idea: number): Promise<RunView> => {
+    const found = await open(entry, idea)
+
+    return found.run === null ? found : { ...found, tokens: stageTokens([...found.earlier, found.run], skill => skills[skill]?.stage) }
+  }
+
+  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, close, isWorking: () => live.size > 0 }
 }

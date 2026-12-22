@@ -6,6 +6,7 @@ import { IDEA_STATUSES } from './derive.ts'
 import { isHarness } from './harness-list.ts'
 import { isRunnable } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
+import { isTokens, STAGES } from './tokens.ts'
 import type { RunState, SkillRun } from './types.ts'
 
 const STATES: readonly RunState[] = ['working', 'waiting', 'interrupted', 'failed', 'finished', 'declined', 'stopped']
@@ -79,10 +80,14 @@ const isTurnOf = (idea: number): Check => {
         evidence: listOf(shaped({ text: isText, url: orNull(isText) })),
         isFinished: isFlag,
         info: value => value === undefined || isText(value),
+        summary: value => value === undefined || value === null || isText(value),
         questions: listOf(isQuestion),
       }),
     ),
     error: orNull(shaped({ source: isText, message: isText })),
+    // Neither is in a file saved before they were kept.
+    tokens: value => value === undefined || isTokens(value),
+    stage: value => value === undefined || STAGES.some(one => one === value),
   })
 }
 
@@ -100,6 +105,7 @@ const parseRun = (run: unknown, idea: number, skills: SkillRegistry): SkillRun |
     startedAt: isDate,
     endedAt: orNull(isDate),
     turns: value => Array.isArray(value) && value.length > 0 && value.every(isTurnOf(idea)),
+    queued: value => value === undefined || listOf(shaped({ text: isText, round: value => Number.isSafeInteger(value) && (value as number) > 0 }))(value),
   })
 
   return isRun(run) && isObject(run) ? ({ ...run, isBillingAccepted: run.isBillingAccepted === true } as SkillRun) : null

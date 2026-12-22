@@ -1,14 +1,16 @@
 // A groom run's Rounds in the flyout: the open Round as compact question
 // rows that open in place, and each submitted Round as one read-only line.
-// Each widget follows its Interaction spec on Idea #8 (Question card, Submit
-// bar, Agent indicator). Lookups revise the open Round while it is answered:
-// a question they revise or add is marked, one they withdraw stays greyed.
+// Each widget follows its Interaction spec on Idea #8 (Question card, Bulk
+// accept toggle, Submit bar, Agent indicator). Lookups revise the open Round
+// while it is answered: a question they revise or add is marked, one they
+// withdraw stays greyed.
 import * as React from 'react'
+import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from '@ui-sdk/react/alert-dialog'
 import { Checkbox, CheckboxIndicator } from '@ui-sdk/react/checkbox'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible'
-import { Textarea } from '@ui-sdk/react/textarea'
 
 import { Button, Markdown } from './components.tsx'
+import { Composer } from './composer.tsx'
 import { answerOf, answerText, draftOf, givenOf, isAnswered, NOTHING, plain, roundLine, runningLookups } from './grooming.ts'
 import type { Given, Round } from './grooming.ts'
 import { ANSWER_LENGTH } from '../server/shared.ts'
@@ -167,7 +169,7 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
   onClose: () => void
 }) {
   const id = keyOf(question, at)
-  const field = React.useRef<HTMLTextAreaElement>(null)
+  const field = React.useRef<HTMLDivElement>(null)
   const wasAccepted = React.useRef(given.accepted)
 
   // Unticking accept puts focus in the answer it brings back.
@@ -208,22 +210,21 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
         <div className="qcard-chips" role="group" aria-label={`Other answers to ${id}`}>
           {question.choices.map(choice => (
             <Button key={choice} className="btn btn-small chip" disabled={isDisabled} onClick={() => onChange({ accepted: false, text: choice })}>
-              {choice}
+              <Markdown isInline text={choice} />
             </Button>
           ))}
         </div>
       )}
-      <Textarea
+      <Composer
         ref={field}
-        className="textarea qcard-answer"
-        aria-label={`Your answer to ${id}`}
+        className="qcard-answer"
+        label={`Your answer to ${id}`}
         placeholder="Your own answer"
-        rows={2}
         maxLength={ANSWER_LENGTH}
         value={given.text}
-        hidden={given.accepted}
-        disabled={isDisabled || given.accepted}
-        onChange={event => onChange({ ...given, text: event.target.value })}
+        isHidden={given.accepted}
+        isDisabled={isDisabled || given.accepted}
+        onChange={text => onChange({ ...given, text })}
       />
       <div className="qcard-foot">
         <Button className="btn btn-small" aria-label={`Close ${id}`} onClick={onClose}>
@@ -236,9 +237,11 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
 
 // The open Round: a row per question, one open at a time, and Submit. The
 // answers so far are saved as the user goes; Submit waits for that save.
-export function OpenRound({ round, isPending, onDraft, onSubmit }: {
+export function OpenRound({ round, isPending, onGiven, onDraft, onSubmit }: {
   round: Round
   isPending: boolean
+  // The drafts as they are now, before the typing pause saves them.
+  onGiven?: (drafts: Drafts) => void
   // Whether it is settled: saved, or no longer wanted.
   onDraft: (drafts: Drafts) => Promise<boolean>
   onSubmit: (answers: Answer[], saved: Promise<unknown>) => void
@@ -246,23 +249,14 @@ export function OpenRound({ round, isPending, onDraft, onSubmit }: {
   const { questions, turn } = round
   const [given, setGiven] = React.useState<Given[]>(() => questions.map((question, at) => givenOf(turn.drafts[at] ?? null, question)))
   const [openAt, setOpenAt] = React.useState<number | null>(null)
-  // Each question by its key and how often it was revised. When a Lookup
-  // changes the Round, what the user gave a question it left alone stays as
-  // it is here; a revised or new one takes what the server kept for it.
-  const versions = questions.map((question, at) => `${keyOf(question, at)}#${question.earlier?.length ?? 0}`)
-  const [seen, setSeen] = React.useState(versions)
-
-  if (String(versions) !== String(seen)) {
-    const open = openAt === null ? null : seen[openAt]
-
-    setSeen(versions)
-    setGiven(versions.map((version, at) => (seen.includes(version) ? given[seen.indexOf(version)] : undefined) ?? givenOf(turn.drafts[at] ?? null, questions[at]!)))
-    setOpenAt(open === null || open === undefined || !versions.includes(open) ? null : versions.indexOf(open))
-  }
   const list = React.useRef<HTMLOListElement>(null)
   const toFocus = React.useRef<string | null>(null)
   const saved = React.useRef<Promise<unknown>>(Promise.resolve())
   const isFirst = React.useRef(true)
+
+  React.useEffect(() => {
+    onGiven?.(given.map(draftOf))
+  }, [given])
 
   React.useEffect(() => {
     if (isFirst.current) {
@@ -286,13 +280,55 @@ export function OpenRound({ round, isPending, onDraft, onSubmit }: {
     }
   }, [openAt])
 
-  const change = (at: number, next: Given) => setGiven(all => all.map((one, index) => (index === at ? next : one)))
+  // The questions "Accept remaining recommendations" ticked, while it can
+  // still undo them: until the user changes one of them.
+  const [bulk, setBulk] = React.useState<number[] | null>(null)
+  const [isAsking, setAsking] = React.useState(false)
+  const isSending = React.useRef(false)
+  // Each question by its key and how often it was revised. When a Lookup
+  // changes the Round, what the user gave a question it left alone stays as
+  // it is here; a revised or new one takes what the server kept for it.
+  const versions = questions.map((question, at) => `${keyOf(question, at)}#${question.earlier?.length ?? 0}`)
+  const [seen, setSeen] = React.useState(versions)
+
+  if (String(versions) !== String(seen)) {
+    const open = openAt === null ? null : seen[openAt]
+
+    setSeen(versions)
+    // The undo is by place, and the places have moved.
+    setBulk(null)
+    setGiven(versions.map((version, at) => (seen.includes(version) ? given[seen.indexOf(version)] : undefined) ?? givenOf(turn.drafts[at] ?? null, questions[at]!)))
+    setOpenAt(open === null || open === undefined || !versions.includes(open) ? null : versions.indexOf(open))
+  }
+
+  const change = (at: number, next: Given) => {
+    if (bulk?.includes(at)) {
+      setBulk(null)
+    }
+
+    setGiven(all => all.map((one, index) => (index === at ? next : one)))
+  }
   const close = (at: number) => {
     toFocus.current = keyOf(questions[at]!, at)
     setOpenAt(null)
   }
-  const answers = given.map(answerOf)
-  const unanswered = answers.filter(answer => answer === null).length
+  const open = given.flatMap((one, at) => (isAnswered(one) ? [] : [at]))
+  const toggleBulk = () => {
+    const ticks = bulk ?? open
+
+    setGiven(all => all.map((one, at) => (ticks.includes(at) ? { ...one, accepted: bulk === null } : one)))
+    setBulk(bulk === null ? open : null)
+  }
+  const send = (all: Given[]) => {
+    const sent = saved.current
+
+    // A save still waiting for the pause goes first.
+    saved.current = sent.then(() => onDraft(all.map(draftOf)))
+    onSubmit(all.map(answerOf) as Answer[], saved.current)
+  }
+  // Go back, or Escape, puts focus on the first unanswered question's accept box.
+  const backTo = () =>
+    isSending.current ? null : list.current?.querySelector<HTMLElement>(`[role="checkbox"][aria-label="Accept ${keyOf(questions[open[0] ?? 0]!, open[0] ?? 0)}"]`)
   const running = runningLookups(turn)
 
   return (
@@ -319,26 +355,59 @@ export function OpenRound({ round, isPending, onDraft, onSubmit }: {
       </ol>
       <AgentIndicator agents={running} />
       <div className="qsubmit">
-        <Button
-          className="btn btn-primary"
-          data-pending={isPending ? '' : undefined}
-          disabled={isPending || unanswered > 0 || running.length > 0}
-          onClick={() => {
-            const sent = saved.current
-
-            // A save still waiting for the pause goes first.
-            saved.current = sent.then(() => onDraft(given.map(draftOf)))
-            onSubmit(answers as Answer[], saved.current)
-          }}
-        >
-          Submit
-        </Button>
-        {running.length > 0 ? (
-          <span className="muted small">Waiting for {some(running.length, 'Lookup')}</span>
-        ) : (
-          unanswered > 0 && <span className="muted small">{unanswered} unanswered</span>
-        )}
+        <div className="qsubmit-row">
+          <Button className="btn" disabled={isPending || (bulk === null && open.length === 0)} onClick={toggleBulk}>
+            {bulk === null ? 'Accept remaining recommendations' : 'Undo accept remaining'}
+          </Button>
+          <Button
+            className="btn btn-primary"
+            data-pending={isPending ? '' : undefined}
+            disabled={isPending || running.length > 0}
+            onClick={() => {
+              if (open.length > 0) {
+                isSending.current = false
+                setAsking(true)
+              } else {
+                send(given)
+              }
+            }}
+          >
+            Submit
+          </Button>
+        </div>
+        <span className="muted small" aria-live="polite">
+          {running.length > 0 ? `Waiting for ${some(running.length, 'Lookup')}` : open.length > 0 ? `${open.length} unanswered` : ''}
+        </span>
       </div>
+      <AlertDialog
+        open={isAsking}
+        onOpenChange={(isOpen, details) => {
+          if (!isOpen && details.returnValue === 'confirm') {
+            const all = given.map(one => (isAnswered(one) ? one : { ...one, accepted: true }))
+
+            isSending.current = true
+            setBulk(null)
+            setGiven(all)
+            send(all)
+          }
+
+          setAsking(isOpen)
+        }}
+      >
+        <AlertDialogBackdrop className="backdrop" />
+        <AlertDialogContent className="dialog" finalFocus={backTo}>
+          <AlertDialogTitle className="dialog-title">
+            Accept the recommendation for the {open.length} unanswered {open.length === 1 ? 'question' : 'questions'}?
+          </AlertDialogTitle>
+          <AlertDialogDescription>{open.map(at => keyOf(questions[at]!, at)).join(', ')}</AlertDialogDescription>
+          <div className="dialog-actions">
+            <AlertDialogClose className="btn">Go back</AlertDialogClose>
+            <AlertDialogClose className="btn btn-primary" value="confirm">
+              Accept and send
+            </AlertDialogClose>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

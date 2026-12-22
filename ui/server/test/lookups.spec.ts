@@ -155,8 +155,11 @@ test('the server refuses Submit while a Lookup of the open Round runs', async ()
 
   assert.equal(value(on.programs[3]?.argv ?? [], '--resume'), 'talk-1')
   assert.ok(!on.programs[3]?.argv.includes('--fork-session'))
-  assert.match(input, /To Q4: yes/)
-  assert.ok(!input.includes('To Q3'))
+  const answered = input.slice(input.indexOf("The user's answers:"))
+
+  assert.match(answered, /To Q2, in their own words/)
+  assert.match(answered, /accept the rest/)
+  assert.ok(!answered.includes('Q3'))
   // The main conversation is told what its Lookups changed, before the answers.
   assert.match(input, /Lookups changed the Round/)
   assert.match(input, /Migrate old data/)
@@ -246,4 +249,22 @@ test('on Codex, Lookups run in the foreground and the Round arrives complete', a
   await wait(30)
   assert.deepEqual(waiting.turns[0]?.lookups ?? [], [])
   assert.equal(on.programs.filter(program => program.argv.includes('app-server')).length, 2)
+})
+
+test('a Lookup’s tokens count with the Round’s turn', async () => {
+  const on = await server()
+
+  await runOf(await start(on, { skill: 'groom', idea: 42 }))
+  const usage = (input: number, output: number) => ({ modelUsage: { 'claude-x': { inputTokens: input, outputTokens: output, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } } })
+
+  on.programs[0]?.print({ type: 'system', subtype: 'init', session_id: 'talk-1' }, result(ROUND_1, usage(100, 10)))
+  on.programs[0]?.end()
+  await settled(on)
+  await programsAtLeast(on, 3)
+  on.programs[1]?.print({ type: 'system', subtype: 'init', session_id: 'fork-1' }, result({ info: '', questions: [], withdrawn: [] }, usage(50, 5)))
+  on.programs[1]?.end()
+  on.programs[2]?.print({ type: 'system', subtype: 'init', session_id: 'fork-2' }, result({ info: '', questions: [], withdrawn: [] }, usage(20, 2)))
+  on.programs[2]?.end()
+
+  assert.deepEqual((await looked(on)).turns[0]?.tokens, { input: 170, output: 17, cacheRead: 0 })
 })

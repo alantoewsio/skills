@@ -4,9 +4,9 @@
 import * as React from 'react'
 import { Checkbox, CheckboxIndicator } from '@ui-sdk/react/checkbox'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible'
-import { Textarea } from '@ui-sdk/react/textarea'
 
 import { Button, Markdown } from './components.tsx'
+import { Composer } from './composer.tsx'
 import { answerOf, answerText, draftOf, givenOf, isAnswered, NOTHING, plain, roundLine } from './grooming.ts'
 import type { Given, Round } from './grooming.ts'
 import { ANSWER_LENGTH } from '../server/shared.ts'
@@ -72,7 +72,7 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
   onClose: () => void
 }) {
   const id = keyOf(question, at)
-  const field = React.useRef<HTMLTextAreaElement>(null)
+  const field = React.useRef<HTMLDivElement>(null)
   const wasAccepted = React.useRef(given.accepted)
 
   // Unticking accept puts focus in the answer it brings back.
@@ -116,17 +116,16 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
           ))}
         </div>
       )}
-      <Textarea
+      <Composer
         ref={field}
-        className="textarea qcard-answer"
-        aria-label={`Your answer to ${id}`}
+        className="qcard-answer"
+        label={`Your answer to ${id}`}
         placeholder="Your own answer"
-        rows={2}
         maxLength={ANSWER_LENGTH}
         value={given.text}
-        hidden={given.accepted}
-        disabled={isDisabled || given.accepted}
-        onChange={event => onChange({ ...given, text: event.target.value })}
+        isHidden={given.accepted}
+        isDisabled={isDisabled || given.accepted}
+        onChange={text => onChange({ ...given, text })}
       />
       <div className="qcard-foot">
         <Button className="btn btn-small" aria-label={`Close ${id}`} onClick={onClose}>

@@ -1,11 +1,13 @@
 // The grooming flyout in a browser, over a fake API: its sections, the
 // question rows and how they open and close, the accept box, Submit and the
 // Side chat, as the Interaction specs on Idea #8 describe them.
+import * as React from 'react'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { Composer } from '../composer.tsx'
 import { GroomingFlyout } from '../flyout.tsx'
 import { IdeaRow } from '../views.tsx'
 import { ask, fakeApi, IDEA, PROJECT, roundOf, runWith, turnOf } from './fake-api.ts'
@@ -120,12 +122,13 @@ test('accept hides and disables the typed answer, untick restores it, and hidden
   await u.type(field, 'Only on desktop')
   await u.click(accept('Q1'))
   expect(screen.queryByRole('textbox', { name: 'Your answer to Q1' })).toBeNull()
-  expect(field).toBeDisabled()
+  expect(field).toHaveAttribute('aria-disabled', 'true')
+  expect(field).toHaveAttribute('contenteditable', 'false')
 
   await u.click(accept('Q1'))
   const restored = screen.getByRole('textbox', { name: 'Your answer to Q1' })
 
-  expect(restored).toHaveValue('Only on desktop')
+  expect(restored).toHaveTextContent('Only on desktop')
   expect(document.activeElement).toBe(restored)
 
   await u.click(accept('Q1'))
@@ -167,7 +170,7 @@ test('drafts from the server come back: accepted with its hidden text, and typed
   expect(row('Q2')).toHaveTextContent('✎ You: Files')
   await u.click(row('Q1'))
   await u.click(accept('Q1'))
-  expect(screen.getByRole('textbox', { name: 'Your answer to Q1' })).toHaveValue('Kept')
+  expect(screen.getByRole('textbox', { name: 'Your answer to Q1' })).toHaveTextContent('Kept')
 })
 
 test('a submitted Round collapses to one read-only line, and the next Round shows', async () => {
@@ -230,4 +233,166 @@ test('an Idea row with a groom run going shows where it is, and the badge reopen
   cleanup()
   render(<IdeaRow idea={idea!} run={{ idea: IDEA, state: 'waiting', skill: 'check', round: 1, unanswered: 1 }} />)
   expect(screen.getByText('needs your answer')).toBeTruthy()
+})
+
+// ---------------------------------------------------------------- The Markdown composer
+const answerField = async (id: string) => {
+  await user().click(await screen.findByRole('button', { name: new RegExp(`^${id} `) }))
+
+  return screen.getByRole('textbox', { name: `Your answer to ${id}` })
+}
+
+test('typing a closing mark formats in place, and the Markdown is what is sent', async () => {
+  mount()
+  const field = await answerField('Q3')
+  const u = user()
+
+  await u.type(field, 'Use **SQLite** now')
+  expect(within(field).getByText('SQLite', { selector: 'strong' })).toBeTruthy()
+  expect(field).not.toHaveTextContent('*')
+  await u.type(field, ', *always*, `db.sqlite` and [[the docs](https://example.com/d)')
+  expect(within(field).getByText('always', { selector: 'em' })).toBeTruthy()
+  expect(within(field).getByText('db.sqlite', { selector: 'code' })).toBeTruthy()
+  expect(within(field).getByText('the docs', { selector: 'a' })).toBeTruthy()
+
+  await u.click(accept('Q1'))
+  await u.click(accept('Q2'))
+  await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
+  await waitFor(() => expect(api.to('answer')).toHaveLength(1))
+  expect(api.to('answer')[0]).toMatchObject({ answers: [{ kind: 'accepted' }, { kind: 'accepted' }, { kind: 'text', text: 'Use **SQLite** now, *always*, `db.sqlite` and [the docs](https://example.com/d)' }] })
+})
+
+test('a lone star, or stars round spaces, stay as typed', async () => {
+  mount()
+  const field = await answerField('Q3')
+
+  await user().type(field, '2 * 3 * 4 and *x')
+  expect(within(field).queryByText(/./, { selector: 'em' })).toBeNull()
+  expect(field).toHaveTextContent('2 * 3 * 4 and *x')
+})
+
+test('`- ` or `1. ` at a line start begins a list, and Enter makes new lines and items', async () => {
+  mount()
+  const field = await answerField('Q3')
+  const u = user()
+
+  await u.type(field, 'Steps:{Enter}- one{Enter}two{Enter}{Enter}1. first{Enter}second{Enter}{Enter}Done - really')
+  expect(within(field).getAllByRole('listitem').map(item => item.textContent?.replace(/\u200b/g, ''))).toEqual(['one', 'two', 'first', 'second'])
+  expect(field.querySelector('ul')).not.toBeNull()
+  expect(field.querySelector('ol')).not.toBeNull()
+
+  await u.click(screen.getByRole('button', { name: 'Close Q3' }))
+  await act(() => vi.advanceTimersByTimeAsync(600))
+  await waitFor(() => expect(api.to('draft').at(-1)).toMatchObject({ answers: [null, null, { kind: 'text', text: 'Steps:\n\n- one\n- two\n\n1. first\n2. second\n\nDone - really' }] }))
+})
+
+test('Ctrl/Cmd+B and Ctrl/Cmd+I toggle bold and italic', async () => {
+  mount()
+  const field = await answerField('Q3')
+  const u = user()
+
+  await u.type(field, 'plain ')
+  await u.keyboard('{Control>}b{/Control}loud{Control>}b{/Control} then {Meta>}i{/Meta}soft{Meta>}i{/Meta} end')
+  expect(within(field).getByText('loud', { selector: 'strong' })).toBeTruthy()
+  expect(within(field).getByText('soft', { selector: 'em' })).toBeTruthy()
+
+  // On a selection: formats it, and again takes it off.
+  const word = Array.from(field.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent!.includes('end'))!
+  const range = document.createRange()
+
+  range.setStart(word, word.textContent!.indexOf('end'))
+  range.setEnd(word, word.textContent!.indexOf('end') + 3)
+  document.getSelection()!.removeAllRanges()
+  document.getSelection()!.addRange(range)
+  await u.keyboard('{Control>}b{/Control}')
+  expect(within(field).getByText('end', { selector: 'strong' })).toBeTruthy()
+  await u.keyboard('{Control>}b{/Control}')
+  expect(within(field).queryByText('end', { selector: 'strong' })).toBeNull()
+
+  await u.click(screen.getByRole('button', { name: 'Close Q3' }))
+  await act(() => vi.advanceTimersByTimeAsync(600))
+  await waitFor(() => expect(api.to('draft').at(-1)).toMatchObject({ answers: [null, null, { kind: 'text', text: 'plain **loud** then *soft* end' }] }))
+})
+
+test('pasted Markdown is formatted at once, and raw HTML stays text', async () => {
+  mount()
+  const field = await answerField('Q3')
+  const u = user()
+
+  await u.click(field)
+  await u.paste('Keep **this** and <b onclick="x()">that</b> ')
+  expect(within(field).getByText('this', { selector: 'strong' })).toBeTruthy()
+  expect(field.querySelector('b')).toBeNull()
+  expect(field).toHaveTextContent('Keep this and <b onclick="x()">that</b>')
+
+  await u.paste('\n- one\n- two')
+  expect(within(field).getAllByRole('listitem').map(item => item.textContent)).toEqual(['one', 'two'])
+
+  await u.click(screen.getByRole('button', { name: 'Close Q3' }))
+  await act(() => vi.advanceTimersByTimeAsync(600))
+  await waitFor(() => expect(api.to('draft').at(-1)).toMatchObject({ answers: [null, null, { kind: 'text', text: 'Keep **this** and <b onclick="x()">that</b>\n\n- one\n- two' }] }))
+})
+
+test('the field grows from one line to ten, then scrolls', async () => {
+  mount()
+  const field = await answerField('Q3')
+
+  expect(field).toHaveAttribute('aria-multiline', 'true')
+  expect(field.style.minHeight).toContain('1lh')
+  expect(field.style.maxHeight).toContain('10lh')
+  expect(field.style.overflowY).toBe('auto')
+  expect(field.style.height).toBe('')
+})
+
+test('a choice chip fills the field with that choice and clears accept', async () => {
+  mount()
+  const u = user()
+
+  await u.click(accept(await screen.findByText('Q1').then(() => 'Q1')))
+  await u.click(row('Q1'))
+  await u.click(screen.getByRole('button', { name: 'Later' }))
+  expect(accept('Q1')).not.toBeChecked()
+  const field = screen.getByRole('textbox', { name: 'Your answer to Q1' })
+
+  expect(field).toHaveTextContent(/^Later$/)
+  await u.type(field, ' **please**')
+  await u.click(screen.getByRole('button', { name: 'No' }))
+  expect(field).toHaveTextContent(/^No$/)
+
+  await u.click(accept('Q2'))
+  await u.click(accept('Q3'))
+  await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
+  await waitFor(() => expect(api.to('answer')).toHaveLength(1))
+  expect(api.to('answer')[0]).toMatchObject({ answers: [{ kind: 'text', text: 'No' }, { kind: 'accepted' }, { kind: 'accepted' }] })
+})
+
+test('with a send action, Enter sends and Shift+Enter starts a new line, focus staying put', async () => {
+  const sent: string[] = []
+
+  function Chat() {
+    const [text, setText] = React.useState('')
+
+    return (
+      <Composer
+        label="Message"
+        placeholder="Say something"
+        value={text}
+        onChange={setText}
+        onSend={() => {
+          sent.push(text)
+          setText('')
+        }}
+      />
+    )
+  }
+
+  render(<Chat />)
+  const field = screen.getByRole('textbox', { name: 'Message' })
+  const u = user()
+
+  expect(field).toHaveAttribute('data-placeholder', 'Say something')
+  await u.type(field, 'one{Shift>}{Enter}{/Shift}**two**{Enter}')
+  expect(sent).toEqual(['one\n**two**'])
+  expect(field).toHaveTextContent(/^$/)
+  expect(document.activeElement).toBe(field)
 })

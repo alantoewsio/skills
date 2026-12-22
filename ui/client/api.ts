@@ -1,10 +1,11 @@
 // The client's one way to the server: reads, and writes through the action
 // registry. Pages refetch when the tab regains focus, after any write and on
-// Refresh; only a Skill run that is working is read again and again.
+// Refresh; only a Skill run that is working, or whose Lookups are, is read
+// again and again.
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, Answer, Drafts, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StartProblem, UnfinishedRun, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Drafts, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StageTokens, StartProblem, UnfinishedRun, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -245,8 +246,10 @@ export const useRunsOverview = (slug: string): RunsAtAGlance => {
 export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'check') => {
   const base = `/_/api/projects/${encodeURIComponent(slug)}`
   const path = `${base}/ideas/${idea}/run`
-  const { data, error } = useResource<{ run: SkillRun | null; problem: string | null }>(path)
+  const { data, error } = useResource<{ run: SkillRun | null; problem: string | null; tokens?: StageTokens }>(path)
   const [shown, setShown] = React.useState<SkillRun | null>(null)
+  // What the Idea's runs used per stage, as last read.
+  const [tokens, setTokens] = React.useState<StageTokens | null>(null)
   // Counts what was shown, so an answer that took longer than the next one
   // is dropped.
   const version = React.useRef(0)
@@ -259,6 +262,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
   React.useEffect(() => {
     if (data !== null) {
       show(data.run)
+      setTokens(data.tokens ?? null)
     }
   }, [data])
 
@@ -269,23 +273,30 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     }
   }, [shown?.id, shown?.state])
 
+  // Read again while it works, and while Lookups may still change its Round.
+  const isBusy = shown?.state === 'working' || (shown?.turns.at(-1)?.lookups ?? []).some(one => one.endedAt === null)
+
   React.useEffect(() => {
-    if (shown?.state !== 'working') {
+    if (!isBusy) {
       return
     }
 
     const timer = setInterval(() => {
       const asked = version.current
 
-      read<{ run: SkillRun | null }>(path).then(
-        ({ run }) => version.current === asked && show(run),
+      read<{ run: SkillRun | null; tokens?: StageTokens }>(path).then(
+        ({ run, tokens: used }) => {
+          setTokens(used ?? null)
+
+          return version.current === asked && show(run)
+        },
         // The server may be restarting: the next read tells.
         () => undefined,
       )
     }, POLL_MS)
 
     return () => clearInterval(timer)
-  }, [path, shown?.id, shown?.state])
+  }, [path, shown?.id, shown?.state, isBusy])
 
   const send = async (to: string, body: unknown): Promise<{ run?: SkillRun; problem?: StartProblem | { error: string } }> => {
     try {
@@ -318,7 +329,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
 
   // Starts the run's next turn. The problem when the server asks the user
   // about billing first; any other is shown at once, as `tell` does.
-  const next = async (verb: 'answer' | 'reply', body: Record<string, unknown>): Promise<StartProblem | null> => {
+  const next = async (verb: 'answer' | 'reply' | 'tickets' | 'create-tickets', body: Record<string, unknown>): Promise<StartProblem | null> => {
     const { problem } = await send(`${path}/${verb}`, body)
 
     if (problem !== undefined && 'reason' in problem && problem.reason === 'billing') {
@@ -335,6 +346,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
 
   return {
     run: shown,
+    tokens,
     isLoaded: data !== null,
     error,
     // Why the Idea's saved run can't be shown.
@@ -350,6 +362,28 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     answer: (run: SkillRun, answers: Answer[], isBillingAccepted: boolean) => next('answer', { id: run.id, round: run.turns.length, answers, isBillingAccepted }),
     // What the user says instead, with the answers given so far.
     reply: (run: SkillRun, text: string, answers: Drafts, isBillingAccepted: boolean) => next('reply', { id: run.id, round: run.turns.length, text, answers, isBillingAccepted }),
+    // A groom run's stage step at the Round on screen: Break into tickets,
+    // or Approve on its board. The billing question, when the server asks it first.
+    step: (run: SkillRun, verb: 'tickets' | 'create-tickets', isBillingAccepted: boolean) => next(verb, { id: run.id, round: run.turns.length, isBillingAccepted }),
+    // What the user says in the Side chat: sent at once with the open
+    // Round's drafts, or queued by the server while a turn works. Whether it
+    // was taken, or the billing question when the server asks it first.
+    say: async (run: SkillRun, text: string, answers: Drafts, isBillingAccepted: boolean): Promise<StartProblem | boolean> => {
+      const { problem } = await send(`${path}/reply`, { id: run.id, round: run.turns.length, text, answers, isBillingAccepted })
+
+      if (problem === undefined) {
+        return true
+      }
+
+      if ('reason' in problem && problem.reason === 'billing') {
+        return problem
+      }
+
+      toast.error(problem.error)
+      invalidate()
+
+      return false
+    },
     // Keeps the answers given so far. Whether it is settled: saved, or no
     // longer wanted because the Round was answered or ended elsewhere.
     draft: async (run: SkillRun, answers: Drafts): Promise<boolean> => {

@@ -16,7 +16,8 @@ import type { Deps } from './deps.ts'
 import { isModel } from './harness.ts'
 import type { Harness, TurnEnd, TurnEvents, TurnRequest } from './harness.ts'
 import { harnessEnv } from './programs.ts'
-import type { Billing, RunStep } from './types.ts'
+import { addTokens, claudeModelUsage, claudeUsage, NO_TOKENS } from './tokens.ts'
+import type { Billing, RunStep, Tokens } from './types.ts'
 
 const COMMAND_TOOL = fileURLToPath(new URL('./command-tool.ts', import.meta.url))
 const SERVER = 'dev-skills'
@@ -95,6 +96,7 @@ const argvOf = (deps: Deps, request: TurnRequest, model: string | null): string[
   request.instructions,
   ...(model === null ? [] : ['--model', model]),
   ...(request.conversation === null ? [] : ['--resume', request.conversation]),
+  ...(request.conversation !== null && request.isBranch === true ? ['--fork-session'] : []),
 ]
 
 type Block = { type?: string; id?: string; name?: string; text?: string; input?: Record<string, unknown>; tool_use_id?: string; is_error?: boolean }
@@ -107,7 +109,9 @@ type Line = {
   errors?: unknown
   structured_output?: unknown
   permission_denials?: { tool_use_id?: string }[]
-  message?: { content?: Block[] | string }
+  usage?: unknown
+  modelUsage?: unknown
+  message?: { id?: string; content?: Block[] | string; usage?: unknown }
 }
 
 const stepOf = (block: Block, commands: readonly Command[]): RunStep | null => {
@@ -145,6 +149,10 @@ const createReader = (commands: readonly Command[], events: TurnEvents) => {
   let last: Line | null = null
   let conversation = ''
   let texts = 0
+  // Each API call's usage, by its message: a message prints a line per
+  // block, each with the same usage.
+  const calls = new Map<string, Tokens>()
+  const tell = (tokens: Tokens) => events.onTokens?.(tokens)
 
   const refuse = (id: string | undefined) => {
     const step = steps.get(id ?? '')
@@ -172,6 +180,11 @@ const createReader = (commands: readonly Command[], events: TurnEvents) => {
         events.onConversation(conversation)
       }
 
+      if (line.type === 'assistant' && typeof line.message?.id === 'string' && line.message.usage !== undefined) {
+        calls.set(line.message.id, claudeUsage(line.message.usage))
+        tell([...calls.values()].reduce(addTokens, NO_TOKENS))
+      }
+
       if (line.type === 'assistant' && Array.isArray(line.message?.content)) {
         for (const block of line.message.content) {
           const step = stepOf(block, commands)
@@ -189,6 +202,12 @@ const createReader = (commands: readonly Command[], events: TurnEvents) => {
       if (line.type === 'result') {
         last = line
         line.permission_denials?.forEach(denied => refuse(denied.tool_use_id))
+        // The turn's own total, every model and sub-agent in it.
+        const total = claudeModelUsage(line.modelUsage) ?? (line.usage === undefined ? null : claudeUsage(line.usage))
+
+        if (total !== null) {
+          tell(total)
+        }
       }
     },
     end: (code: number, stderr: string): TurnEnd =>
@@ -202,6 +221,7 @@ const createReader = (commands: readonly Command[], events: TurnEvents) => {
 
 export const claude: Harness = {
   id: 'claude',
+  canBranch: true,
   status: async deps => {
     const about = {
       id: 'claude',

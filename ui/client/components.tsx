@@ -2,7 +2,7 @@
 // the spec (#28): ui-sdk shipped components, or composed from them, except
 // the static displays (DiffView, StatusTrack, ProjectTabs).
 import * as React from 'react'
-import { marked } from 'marked'
+import { Marked, type Token, type Tokens } from 'marked'
 import { Button } from '@ui-sdk/react/button'
 import { Listbox, ListboxItem } from '@ui-sdk/react/listbox'
 import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from '@ui-sdk/react/segmented-control'
@@ -24,23 +24,71 @@ import { href } from './router.ts'
 import type { Branch, Idea, LineComment, PR, PrDetail, Project, ProjectSummary, StepState, Track } from '../server/types.ts'
 
 // ---------------------------------------------------------------- Markdown
-// Issue and PR text is written by anyone on GitHub, so raw HTML is shown as
-// text and only http, https and mailto links survive.
+// The one renderer for every piece of reply, Issue and PR text, all of it
+// written by an agent or by anyone on GitHub: raw HTML is shown as text, and
+// links and images keep only http, https and mailto addresses. A path inside
+// the project (no scheme, not absolute, never up a folder) shows that file,
+// which the server serves read-only from the project: images only.
 const escapeHtml = (text: string): string =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-const isSafeUrl = (url: string): boolean => /^(https?:|mailto:|#|\/(?!\/))/i.test(url.trim()) || !/^[a-z][a-z0-9+.-]*:/i.test(url.trim())
+const isWeb = (url: string): boolean => /^https?:\/\//i.test(url)
+const isInProject = (url: string): boolean =>
+  url !== '' && !/^[a-z][a-z0-9+.-]*:/i.test(url) && !/^[\\/#?]/.test(url) && !url.split(/[\\/]/).includes('..')
 
-marked.use({
-  renderer: { html: ({ text }) => escapeHtml(text) },
-  walkTokens: token => {
-    if ((token.type === 'link' || token.type === 'image') && !isSafeUrl(token.href)) token.href = '#'
+// The slug of the project whose files a relative image path shows, if any.
+export const ProjectFiles = React.createContext<string | null>(null)
+
+const renderer = new Marked({
+  renderer: {
+    html: ({ text }) => escapeHtml(text),
+    // A dropped address leaves the words: the link's text, the image's alt.
+    link(token) {
+      return token.href === '' ? this.parser.parseInline(token.tokens) : false
+    },
+    image(token) {
+      return token.href === '' ? escapeHtml(token.text) : false
+    },
   },
 })
 
-export function Markdown({ text, className }: { text: string; className?: string }) {
-  const html = React.useMemo(() => marked.parse(text || '', { async: false }) as string, [text])
+// Where a link or image may lead, or '' when nowhere. Inside a control
+// (`isInline`) nothing leads anywhere: the words stay.
+const addressOf = (token: { type: string; href: string }, slug: string | null, isInline: boolean): string => {
+  const url = token.href.trim()
 
-  return <div className={`md ${className ?? ''}`} dangerouslySetInnerHTML={{ __html: html }} />
+  if (isInline) {
+    return ''
+  }
+
+  if (token.type === 'link') {
+    return isWeb(url) || /^mailto:/i.test(url) ? url : ''
+  }
+
+  if (isWeb(url)) {
+    return url
+  }
+
+  return slug !== null && isInProject(url) ? `/_/api/projects/${encodeURIComponent(slug)}/files/${url.split('/').map(encodeURIComponent).join('/')}` : ''
+}
+
+export function Markdown({ text, className, isInline = false }: { text: string; className?: string; isInline?: boolean }) {
+  const slug = React.useContext(ProjectFiles)
+  const html = React.useMemo(() => {
+    const options = {
+      async: false as const,
+      walkTokens: (token: Token) => {
+        if (token.type === 'link' || token.type === 'image') {
+          const linked = token as Tokens.Link | Tokens.Image
+
+          linked.href = addressOf(linked, slug, isInline)
+        }
+      },
+    }
+
+    return (isInline ? renderer.parseInline(text || '', options) : renderer.parse(text || '', options)) as string
+  }, [text, slug, isInline])
+
+  return isInline ? <span className={`md md-inline ${className ?? ''}`} dangerouslySetInnerHTML={{ __html: html }} /> : <div className={`md ${className ?? ''}`} dangerouslySetInnerHTML={{ __html: html }} />
 }
 
 // ---------------------------------------------------------------- ItemList (Listbox)

@@ -2,7 +2,7 @@
 // names its own in skills.ts; this file holds Check's and grooming's. The server adds the
 // format when it starts a turn; no skill knows about it.
 
-import type { Change, Question, RunReply } from './types.ts'
+import type { Change, ProposedTicket, Question, RunReply } from './types.ts'
 
 // What a skill's proposals look like as data, and how to check one.
 export type ChangeFormat = {
@@ -19,6 +19,33 @@ export type ReplyFormat = {
   instructions: string
   schema: (change: ChangeFormat) => Record<string, unknown>
   parse: (raw: unknown, change: ChangeFormat, isRoundOpen: boolean) => RunReply | string
+  // A format whose Rounds Lookups may revise.
+  lookups?: LookupFormat
+}
+
+// What a Lookup is asked to look into, as the Round's reply names it.
+export type LookupRequest = { label: string; task: string }
+
+// A Lookup's reply: only the questions it adds or revises (`replaces` names
+// the id a revision replaces), and the ids it withdraws.
+export type LookupReply = { info: string; questions: (Question & { replaces: string | null })[]; withdrawn: string[] }
+
+// How a format's Rounds get their Lookups. Where the harness can branch a
+// conversation, the Round's reply names them and each runs as a turn of its
+// own; where it can't, the agent does its fact-finding before it replies.
+export type LookupFormat = {
+  // Added to the turn's instructions, and the schema with `lookups` in it,
+  // where the harness branches.
+  branched: string
+  withLookups: (schema: Record<string, unknown>) => Record<string, unknown>
+  requested: (raw: unknown) => LookupRequest[]
+  // Added to the turn's instructions where it can't.
+  foreground: string
+  // A Lookup's own turn.
+  instructions: string
+  schema: Record<string, unknown>
+  input: (task: string) => string
+  parse: (raw: unknown) => LookupReply | string
 }
 
 const text = { type: 'string' } as const
@@ -135,12 +162,17 @@ export const CHECK_REPLY: ReplyFormat = { instructions: INSTRUCTIONS, schema: re
 // Grooming's questions carry an id that stays theirs across Rounds, so the
 // page never parses the agent's Markdown into questions.
 const QUESTION_ID = /^Q[1-9]\d*$/
+const TICKET_KEY = /^T[1-9]\d*$/
 
 const groomSchema = (change: ChangeFormat): Record<string, unknown> => ({
   type: 'object',
   properties: {
     info: { ...text, description: 'Markdown: everything you say that is not a question, such as framing, findings and recaps. Empty when there is nothing.' },
     isFinished: { type: 'boolean', description: 'True when the grooming has nothing more to ask.' },
+    summary: {
+      type: ['string', 'null'],
+      description: 'Markdown: when grilling is done, the shared understanding in full, in place of a Round. Null in every other reply, and in a Side chat reply that revises nothing.',
+    },
     questions: {
       type: 'array',
       description: 'This Round: the questions the user must answer before you go on. Empty when it is finished.',
@@ -161,18 +193,36 @@ const groomSchema = (change: ChangeFormat): Record<string, unknown> => ({
         additionalProperties: false,
       },
     },
+    tickets: {
+      type: ['array', 'null'],
+      description: 'When you break the work into tickets: the proposed tickets, blockers first, in place of a Round. Null in every other reply, and in a Side chat reply that revises nothing.',
+      items: {
+        type: 'object',
+        properties: {
+          key: { ...text, pattern: TICKET_KEY.source, description: 'T1, T2 and so on: the ticket on the board, until it is published.' },
+          title: { ...text, description: 'The ticket\'s title, in plain words.' },
+          body: { ...text, description: 'The ticket\'s body in full, in Markdown, as it will be published, without its blocking edges.' },
+          blockedBy: { type: 'array', items: text, description: 'The keys of the tickets that block it.' },
+        },
+        required: ['key', 'title', 'body', 'blockedBy'],
+        additionalProperties: false,
+      },
+    },
   },
-  required: ['info', 'isFinished', 'questions'],
+  required: ['info', 'isFinished', 'summary', 'questions', 'tickets'],
   additionalProperties: false,
 })
 
 export const GROOM_INSTRUCTIONS = [
   'You are running a skill for a page that shows the user your structured reply. They see nothing else you write, so put everything they need in it, and end every turn with it.',
   '- Each Round of questions goes in questions, one item per question, never in info. Give each an id (Q1, Q2 and so on, numbered on across Rounds), a short title, its full text in Markdown, the answer you recommend and the other choices. The user answers each one in a later message, by its id.',
-  '- Put everything else you would say to the user (framing, findings, recaps, glossary notes) in info, as Markdown.',
-  '- When the grooming is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one.',
-  "- Write nothing yourself. When the run tool lists commands that change the Idea's status, the user's click allowed that one move: make it with set-idea-status, as the skill says. No other status change may be made.",
-  '- To change a glossary (GLOSSARY.md) or an ADR, propose the edit as the change of a question: the path of the file from the project root, the exact text it replaces, which must be in the file once (empty for a new file), and the text that replaces it. The user sees it as a diff; accepting it writes it, and the next message says so. Read the file again before proposing another edit of it. Where the skill says to write anything else, go on without it.',
+  '- Put everything else you would say to the user in info, as Markdown: framing, what you found in the code or the tracker, recaps of what is settled, glossary and ADR notes, and your answer to what they say in the Side chat. Leave info empty when there is nothing to say.',
+  '- Never write, in info or anywhere else: tool narration (what you are about to read, run or check), sub-agent hand-backs and their ids, harness notices and system reminders, permission retries or refused commands, and filler such as greetings, thanks or offers to help. Say what you found, not how you found it.',
+  '- When grilling is done, put the shared understanding in summary, in place of a Round: the whole picture, settled point by point, in Markdown, with no questions and isFinished false. The user revises it through the Side chat; when they do, reply with the whole revised summary. In every other reply, summary is null.',
+  '- When you break the work into tickets (to-tickets), put the proposed tickets in tickets, in place of quizzing the user in a Round: each with a key (T1, T2 and so on), its title, its whole body as it will be published, and the keys of the tickets that block it. Ask no questions with it, and set isFinished false. The page shows them as a board; the user revises it through the Side chat, and then you reply with the whole revised list. Publish nothing until a message says the user approved them. In every other reply, tickets is null.',
+  '- When the grooming is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one, or give a summary.',
+  "- Write only what a message or the run tool's commands allow in that turn. When the run's first turn lists commands that change the Idea's status, the user's click on Groom allowed that one move: make it with set-idea-status, as the skill says.",
+  '- To change a glossary (GLOSSARY.md) or an ADR, propose the edit as the change of a question: the path of the file from the project root, the exact text it replaces, which must be in the file once (empty for a new file), and the text that replaces it. The user sees it as a diff; accepting it writes it, and the next message says so. Read the file again before proposing another edit of it. Write no file yourself; where the skill says to write anything else, go on without it.',
   "- Commands run only through the run tool, and only the ones it lists. When one is refused, don't look for another way: go on without it, or say what is missing.",
   "- The project's issue tracker doc is docs/agents/issue-tracker.md.",
 ].join('\n')
@@ -195,9 +245,90 @@ const parseGroomQuestion = (raw: unknown, format: ChangeFormat): Question | stri
     : { id, title: title.trim(), text: asked, recommended, choices, change }
 }
 
-const parseGroomReply = (raw: unknown, format: ChangeFormat): RunReply | string => {
+// The proposed tickets with their waves; or what is wrong with them. A
+// blocker must be on the board, and no ticket may wait on itself, however
+// far round.
+const parseTickets = (raw: unknown): ProposedTicket[] | string => {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return 'its tickets are not a list of tickets'
+  }
+
+  const given = raw.map(one =>
+    isObject(one) && isText(one.key) && TICKET_KEY.test(one.key) && isText(one.title) && one.title.trim() !== '' && !/[\r\n]/.test(one.title) && isText(one.body) && Array.isArray(one.blockedBy) && one.blockedBy.every(isText)
+      ? { key: one.key, title: one.title.trim(), body: one.body, blockedBy: [...new Set(one.blockedBy as string[])] }
+      : null,
+  )
+
+  if (given.some(one => one === null)) {
+    return 'one of its tickets is incomplete'
+  }
+
+  const tickets = given as Omit<ProposedTicket, 'wave'>[]
+  const keys = tickets.map(one => one.key)
+
+  if (new Set(keys).size !== keys.length) {
+    return 'it gives two tickets the same key'
+  }
+
+  if (tickets.some(one => one.blockedBy.some(key => !keys.includes(key)))) {
+    return 'a ticket is blocked by one that is not on the board'
+  }
+
+  const waves = new Map<string, number>()
+  const waveOf = (key: string, seen: readonly string[]): number | null => {
+    if (seen.includes(key)) {
+      return null
+    }
+
+    const known = waves.get(key)
+
+    if (known !== undefined) {
+      return known
+    }
+
+    const blockers = tickets.find(one => one.key === key)?.blockedBy ?? []
+    const before = blockers.map(blocker => waveOf(blocker, [...seen, key]))
+
+    if (before.some(wave => wave === null)) {
+      return null
+    }
+
+    const wave = 1 + Math.max(0, ...(before as number[]))
+
+    waves.set(key, wave)
+
+    return wave
+  }
+
+  const placed = tickets.map(one => ({ ...one, wave: waveOf(one.key, []) }))
+
+  return placed.some(one => one.wave === null) ? 'its tickets block each other in a cycle' : (placed as ProposedTicket[])
+}
+
+// With `isRoundOpen` (a reply to the Side chat), asking nothing leaves the
+// open Round, or the shared understanding, as it is.
+const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolean): RunReply | string => {
   if (!isObject(raw) || !isText(raw.info) || typeof raw.isFinished !== 'boolean' || !Array.isArray(raw.questions)) {
     return 'it is not in the format the page can show'
+  }
+
+  if (raw.summary !== undefined && raw.summary !== null && !isText(raw.summary)) {
+    return 'its summary is not text'
+  }
+
+  const summary = isText(raw.summary) ? raw.summary : null
+  const tickets = raw.tickets === undefined || raw.tickets === null ? null : parseTickets(raw.tickets)
+
+  if (isText(tickets)) {
+    return tickets
+  }
+
+  if (tickets !== null && (summary !== null || raw.isFinished || raw.questions.length > 0)) {
+    return 'it gives tickets and still asks something, sums up, or is finished'
+  }
+
+  if (summary !== null && (summary.trim() === '' || raw.isFinished || raw.questions.length > 0)) {
+    return summary.trim() === '' ? 'its summary is empty' : 'it gives a summary and still asks something, or is finished'
   }
 
   const questions = raw.questions.map(one => parseGroomQuestion(one, format))
@@ -213,12 +344,110 @@ const parseGroomReply = (raw: unknown, format: ChangeFormat): RunReply | string 
     return 'it gives two questions the same id'
   }
 
-  if (raw.isFinished === questions.length > 0) {
+  if (summary === null && tickets === null && raw.isFinished === questions.length > 0 && !(isRoundOpen && !raw.isFinished)) {
     return raw.isFinished ? 'it says it is finished and still asks something' : 'it is neither finished nor asking anything'
   }
 
-  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info }
+  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info, summary, tickets }
+}
+
+// ---------------------------------------------------------------- Lookups
+
+type Schema = { properties: Record<string, Record<string, unknown>>; required: string[] }
+
+// A Lookup only reads, so its questions propose no change.
+const NO_CHANGE: ChangeFormat = { about: 'A Lookup proposes no change.', schema: { type: 'null' }, parse: () => null }
+
+// A grooming question as its Round's schema has it.
+const groomQuestion = (): Record<string, unknown> & Schema => (groomSchema(NO_CHANGE) as unknown as Schema).properties.questions?.items as Record<string, unknown> & Schema
+
+const LOOKUPS_SCHEMA = {
+  type: 'array',
+  description:
+    'Fact-finding still to do after this Round is asked, such as reading files, past Issues or ADRs: one item per Lookup. Each runs on its own copy of this conversation once the Round is shown, and may revise it. Empty when there is none.',
+  items: {
+    type: 'object',
+    properties: {
+      label: { ...text, description: 'A few plain words the user sees while it runs.' },
+      task: { ...text, description: 'What to find out, and which questions it may change, for the copy of you that runs it.' },
+    },
+    required: ['label', 'task'],
+    additionalProperties: false,
+  },
+}
+
+const withLookups = (schema: Record<string, unknown>): Record<string, unknown> => {
+  const { properties, required } = schema as unknown as Schema
+
+  return { ...schema, properties: { ...properties, lookups: LOOKUPS_SCHEMA }, required: [...required, 'lookups'] }
+}
+
+const requested = (raw: unknown): LookupRequest[] =>
+  isObject(raw) && Array.isArray(raw.lookups)
+    ? raw.lookups.flatMap(one => (isObject(one) && isText(one.label) && isText(one.task) && one.label.trim() !== '' && one.task.trim() !== '' ? [{ label: one.label.trim(), task: one.task.trim() }] : []))
+    : []
+
+const lookupSchema = (): Record<string, unknown> => {
+  const question = groomQuestion()
+
+  return {
+    type: 'object',
+    properties: {
+      info: { ...text, description: 'Markdown: what you found, for the user. Empty when there is nothing to say.' },
+      questions: {
+        type: 'array',
+        description: 'Only the questions you add or revise. Empty when the Round stays as it is.',
+        items: {
+          ...question,
+          properties: {
+            ...question.properties,
+            replaces: { type: ['string', 'null'], description: 'The id of the question this one revises, or null for a new question.' },
+          },
+          required: [...question.required, 'replaces'],
+        },
+      },
+      withdrawn: { type: 'array', items: text, description: 'The ids of the questions that no longer need asking.' },
+    },
+    required: ['info', 'questions', 'withdrawn'],
+    additionalProperties: false,
+  }
+}
+
+const LOOKUP_INSTRUCTIONS = [
+  'You are a Lookup: a copy of the grooming conversation, branched off once its Round was shown to the user. You do one piece of fact-finding, and your structured reply revises that open Round. The user sees nothing else you write.',
+  '- Reply with only what your findings change: a question you revise, with replaces set to its id, worded in full again; a new question, with replaces null and the next id after every id asked so far; and in withdrawn, the ids of questions that no longer need asking. Leave everything else out. When nothing changes, give no questions and nothing withdrawn.',
+  '- Put what you found in info, as Markdown. Never narrate your tools, and start no Lookups or sub-agents of your own.',
+  '- Nothing may be written in this run: no status change, no file edit.',
+  "- Commands run only through the run tool, and only the ones it lists. When one is refused, don't look for another way: go on without it.",
+].join('\n')
+
+const parseLookupReply = (raw: unknown): LookupReply | string => {
+  if (!isObject(raw) || !isText(raw.info) || !Array.isArray(raw.questions) || !Array.isArray(raw.withdrawn) || !raw.withdrawn.every(isText)) {
+    return 'it is not in the format of a Lookup'
+  }
+
+  const questions = raw.questions.map(one => {
+    const question = parseGroomQuestion(one, NO_CHANGE)
+    const replaces = isObject(one) ? one.replaces : undefined
+
+    return isText(question) ? question : replaces === null || (isText(replaces) && QUESTION_ID.test(replaces)) ? { ...question, replaces } : 'one of its questions replaces no id'
+  })
+  const problem = questions.find(isText)
+
+  return problem ?? { info: raw.info, questions: questions as LookupReply['questions'], withdrawn: raw.withdrawn as string[] }
+}
+
+const GROOM_LOOKUPS: LookupFormat = {
+  branched:
+    "- Ask the Round as soon as you have it. Fact-finding that can wait (reading more files, past Issues, ADRs) goes in lookups, one item each: every Lookup runs on its own copy of this conversation while the user answers, and may revise the Round. Do it yourself only when the Round can't be asked without it. You will be told what they changed with the answers.",
+  withLookups,
+  requested,
+  foreground: '- Do all your fact-finding (reading files, past Issues, ADRs) before you reply: the Round you give is final until the user answers it.',
+  instructions: LOOKUP_INSTRUCTIONS,
+  schema: lookupSchema(),
+  input: task => `Your Lookup: ${task}\n\nReply with only what it changes in the open Round.`,
+  parse: parseLookupReply,
 }
 
 // Grooming's reply format. Its changes are glossary and ADR edits, any number to a Round.
-export const GROOM_REPLY: ReplyFormat = { instructions: GROOM_INSTRUCTIONS, schema: groomSchema, parse: parseGroomReply }
+export const GROOM_REPLY: ReplyFormat = { instructions: GROOM_INSTRUCTIONS, schema: groomSchema, parse: parseGroomReply, lookups: GROOM_LOOKUPS }

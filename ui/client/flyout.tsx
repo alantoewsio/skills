@@ -10,12 +10,15 @@ import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent,
 import { createResizableController, Resizable, ResizableHandle, ResizablePanel } from '@ui-sdk/react/resizable'
 
 import { useHarnesses, useIdeaRun } from './api.ts'
-import { Button } from './components.tsx'
-import { chatGroups, openRound, roundsOf } from './grooming.ts'
+import { Button, ProjectFiles } from './components.tsx'
+import { chatGroups, openRound, roundsOf, runningLookups, summaryOf } from './grooming.ts'
 import { OpenRound, PastRound } from './questions.tsx'
 import { href } from './router.ts'
-import { SideChat } from './side-chat.tsx'
-import type { Project, SkillRun, StartProblem } from '../server/types.ts'
+import { ChatField, SideChat } from './side-chat.tsx'
+import { SharedUnderstanding } from './summary.tsx'
+import { hasTickets, isTicketsBusy, TicketsPanel } from './tickets.tsx'
+import { TokenFooter } from './token-footer.tsx'
+import type { Drafts, Project, SkillRun, StartProblem } from '../server/types.ts'
 
 export const GROOM = 'groom'
 
@@ -102,7 +105,8 @@ function Rail({ reached, current, busy, onPick }: { reached: readonly Stage[]; c
   )
 }
 
-type SectionContent = { title: string; extra?: React.ReactNode; body: React.ReactNode }
+// `foot` stays below the scrolling content, as the header stays above it.
+type SectionContent = { title: string; extra?: React.ReactNode; body: React.ReactNode; foot?: React.ReactNode }
 
 // Two sections, one over the other, split by a handle; each collapses to its
 // header, which stays pinned above its own scrolling content.
@@ -111,7 +115,7 @@ function Sections({ slug, top, bottom }: { slug: string; top: SectionContent; bo
   const [collapsed, setCollapsed] = React.useState<Record<string, boolean>>({})
   const read = () => setCollapsed({ top: split.isCollapsed('top'), bottom: split.isCollapsed('bottom') })
 
-  const section = (id: 'top' | 'bottom', { title, extra, body }: SectionContent) => {
+  const section = (id: 'top' | 'bottom', { title, extra, body, foot }: SectionContent) => {
     const isCollapsed = collapsed[id] === true
 
     return (
@@ -138,6 +142,7 @@ function Sections({ slug, top, bottom }: { slug: string; top: SectionContent; bo
           {extra}
         </div>
         <div className="section-scroll">{body}</div>
+        {foot}
       </section>
     )
   }
@@ -214,13 +219,15 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   isStarting: boolean
   onClose: () => void
 }) {
-  const { run: latest, isLoaded, start, stop, retry, answer, draft } = useIdeaRun(project.slug, idea, GROOM)
+  const { run: latest, tokens, isLoaded, start, stop, retry, answer, draft, say, step } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
   const [isPending, setPending] = React.useState(false)
   const [stage, setStage] = React.useState<Stage>('rounds')
   const title = React.useRef<HTMLHeadingElement>(null)
   const hasStarted = React.useRef(false)
+  // The open Round's drafts as they are now, for the Side chat to save.
+  const given = React.useRef<Drafts | null>(null)
   const name = project.ideas.find(one => one.id === idea)?.name ?? ''
   // Another skill's unfinished run keeps the Idea: an Idea has one at a time.
   const isOther = latest !== null && latest.skill !== GROOM && !isEndedRun(latest)
@@ -257,6 +264,42 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   const open = run === null ? undefined : openRound(run)
   const line = run === null ? null : stateLine(run, who)
   const canRetry = run?.state === 'interrupted' || run?.state === 'failed'
+  const summary = run === null ? null : summaryOf(run)
+  // At the shared understanding or a board, with no Round open: a next stage can start.
+  const isAtStage = run?.state === 'waiting' && open === undefined
+  const reached: Stage[] = run !== null && hasTickets(run) ? ['rounds', 'tickets'] : ['rounds']
+  // Lookups still running keep the Rounds stage busy after the turn ends.
+  const busy: Stage[] =
+    run === null ? [] : run.state === 'working' ? (isTicketsBusy(run) ? ['tickets'] : ['rounds']) : runningLookups(run.turns.at(-1)).length > 0 ? ['rounds'] : []
+  const breakIntoTickets = () => {
+    if (run !== null) {
+      setStage('tickets')
+      void during(isBillingAccepted => step(run, 'tickets', isBillingAccepted))
+    }
+  }
+
+  // The run takes a message while a Round is open, and queues one while it works.
+  const canSay = run?.state === 'waiting' || run?.state === 'working'
+
+  // Sends with the open Round's drafts, which it saves and never submits.
+  const sayToRun = async (text: string): Promise<boolean> => {
+    if (run === null) {
+      return false
+    }
+
+    const answers = open === undefined ? [] : (given.current ?? open.turn.drafts)
+    let isTaken = false
+
+    await during(async isBillingAccepted => {
+      const taken = await say(run, text, answers, isBillingAccepted)
+
+      isTaken = taken === true
+
+      return typeof taken === 'boolean' ? null : taken
+    })
+
+    return isTaken
+  }
 
   const roundsBody = (
     <>
@@ -273,6 +316,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           )}
         </div>
       )}
+      {summary !== null && <SharedUnderstanding summary={summary} isBusy={run?.state === 'working'} next={isAtStage ? { tickets: breakIntoTickets } : {}} />}
       {run === null && !isOther && trouble === null && <p className="muted">{isLoaded ? 'Starting the grooming…' : 'Reading the run…'}</p>}
       {rounds.filter(round => round.sent !== null).map(round => (
         <PastRound key={round.n} round={round} />
@@ -282,6 +326,9 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           key={`${run.id}/${run.turns.length}`}
           round={open}
           isPending={isPending}
+          onGiven={drafts => {
+            given.current = drafts
+          }}
           onDraft={drafts => draft(run, drafts)}
           onSubmit={(answers, saved) =>
             void during(async isBillingAccepted => {
@@ -305,6 +352,37 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
     </>
   )
 
+  const ticketsBody =
+    run === null ? null : (
+      <>
+        {trouble !== null && (
+          <div className="notice" role="alert">
+            {trouble.error}
+            {trouble.anyway !== undefined && (
+              <div className="run-actions">
+                <Button className="btn btn-small" disabled={isPending} onClick={trouble.anyway}>
+                  Go on anyway
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+        <TicketsPanel
+          run={run}
+          who={who}
+          isPending={isPending}
+          onApprove={() => void during(isBillingAccepted => step(run, 'create-tickets', isBillingAccepted))}
+          onRevise={text => void sayToRun(text)}
+        />
+        {canRetry && (
+          <Button className="btn btn-small btn-primary" disabled={isPending} onClick={() => void during(isBillingAccepted => retry(run, isBillingAccepted))}>
+            Retry
+          </Button>
+        )}
+      </>
+    )
+  const isTickets = stage === 'tickets' && run !== null
+
   return (
     <div className="fly">
       <header className="fly-head">
@@ -319,13 +397,25 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
         </div>
       </header>
       <div className="fly-body">
-        <Rail reached={['rounds']} current={stage} busy={run?.state === 'working' ? ['rounds'] : []} onPick={setStage} />
-        <Sections
-          slug={project.slug}
-          top={{ title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }}
-          bottom={{ title: 'Side chat', body: <SideChat groups={run === null ? [] : chatGroups(run)} /> }}
-        />
+        <Rail reached={reached} current={stage} busy={busy} onPick={setStage} />
+        {/* Images in replies may show the project's own files. */}
+        <ProjectFiles value={project.slug}>
+          <Sections
+            slug={project.slug}
+            top={
+              isTickets
+                ? { title: 'Tickets', body: ticketsBody }
+                : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }
+            }
+            bottom={{
+              title: 'Side chat',
+              body: <SideChat groups={run === null ? [] : chatGroups(run)} isEnded={run !== null && isEndedRun(run)} />,
+              foot: <ChatField isWorking={run?.state === 'working'} isDisabled={!canSay} onSend={sayToRun} />,
+            }}
+          />
+        </ProjectFiles>
       </div>
+      <TokenFooter tokens={tokens} idea={idea} />
     </div>
   )
 }

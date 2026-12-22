@@ -5,12 +5,13 @@
 
 import { join } from 'node:path'
 
+import { literal } from './commands.ts'
 import type { Command } from './commands.ts'
 import { CHECK_REPLY, GROOM_REPLY } from './reply.ts'
 import type { ChangeFormat, ReplyFormat } from './reply.ts'
 import { IDEA_STATUSES } from './derive.ts'
 import { isClosingStatus } from './shared.ts'
-import type { IdeaState, IdeaStatus, StatusChange } from './types.ts'
+import type { IdeaState, IdeaStatus, ProposedTicket, RunStage, StatusChange } from './types.ts'
 
 export type SkillTarget = {
   idea: number
@@ -49,6 +50,9 @@ export type SkillEntry = {
   // it joins the chain and ends that run if it is unfinished. Started after
   // any other, it starts a new chain once the last run has ended.
   follows: readonly string[]
+  // The flyout stage its tokens count for; none for a skill outside it,
+  // such as Check. A turn may name another (`RunTurn.stage`).
+  stage?: RunStage
 }
 
 // Every skill the UI can run, by the name the browser gives it.
@@ -109,6 +113,46 @@ const statusCommands = ({ idea, to }: StatusChange, { statuses, isOpen }: IdeaSt
     // Closing one that is closed does nothing, and the tracker doc says so.
     ...(isClosingStatus(to) ? [['gh', 'issue', 'close', id, '--reason', 'completed']] : isOpen ? [] : [['gh', 'issue', 'reopen', id]]),
   ]
+}
+
+// The triage label to-tickets gives every ticket it publishes. A repo
+// without it gets the same command without the label.
+const READY = 'ready-for-agent'
+
+// What approving a board of tickets lets one turn of a groom run write: the
+// tracker doc's commands that publish each ticket, blockers first, with its
+// body from the file `bodyFile` names and as many blockers as the board gives
+// it, then the move to `has-tickets`, then the Idea's link to its tickets.
+// An Idea that links a spec gets its tickets as the spec's sub-issues and no
+// link of its own, as to-tickets-idea says. The numbers the tickets get are
+// the only words left open.
+export const ticketCommands = (
+  tickets: readonly ProposedTicket[],
+  bodyFile: (ticket: ProposedTicket) => string,
+  change: StatusChange,
+  idea: IdeaState & { base: { title: string; body: string } },
+  labels: readonly string[],
+): Command[] => {
+  const ordered = [...tickets].sort((one, other) => one.wave - other.wave)
+  const parents = idea.linked.length === 0 ? [[]] : idea.linked.map(spec => ['--parent', String(spec)])
+  const creates = ordered.flatMap(ticket => {
+    const base = ['gh', 'issue', 'create', '--title', literal(ticket.title), '--body-file', literal(bodyFile(ticket))]
+    const blocked = ticket.blockedBy.length === 0 ? [] : ['--blocked-by', ticket.blockedBy.map(() => '<n>').join(',')]
+
+    return parents.flatMap(parent => [
+      [...base, ...parent, '--label', READY, ...blocked],
+      [...base, ...parent, ...blocked],
+    ])
+  })
+  const numbers = ordered.map(() => '#<n>').join(', ')
+  const { title, body } = idea.base
+  const line = /^Linked:.*$/m
+  const linkedBody = line.test(body)
+    ? body.split(line).map(literal).join(`Linked: ${numbers}`)
+    : `Linked: ${numbers}\n${literal(body)}`
+  const link = idea.linked.length === 0 ? [['gh', 'issue', 'edit', String(change.idea), '--title', literal(title), '--body', linkedBody]] : []
+
+  return [...creates, ...statusCommands(change, idea, labels), ...link]
 }
 
 // A status change of the Idea the run is about. Whether the Idea really has
@@ -214,6 +258,7 @@ export const SKILLS = {
     startChange: toGrooming,
     branch: idea => `groom/idea-${idea}`,
     follows: [],
+    stage: 'rounds',
   },
 } satisfies SkillRegistry
 

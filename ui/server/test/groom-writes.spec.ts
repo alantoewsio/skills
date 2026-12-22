@@ -93,7 +93,7 @@ test('a glossary edit arrives as a change in the Round, and accepting it writes 
 
   assert.equal(on.files.get(`${worktree}/GLOSSARY.md`), '# Glossary\n\n**Idea**: a thing to build, ranked by score.\n')
   assert.deepEqual(working.turns[1]?.edits, [{ at: 1, path: 'GLOSSARY.md', error: null }])
-  assert.match(on.programs[1]?.input ?? '', /To Q2: yes[^\n]*\n[^\n]*GLOSSARY\.md is written/)
+  assert.match(on.programs[1]?.input ?? '', /GLOSSARY\.md that Q2 proposed is written to the worktree/)
   // The agent writes nothing itself, so the turn gets no write command.
   assert.deepEqual(unlocked(on.programs[1]?.argv).commands, [])
 })

@@ -7,11 +7,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { runAction } from './actions.ts'
 import type { Deps } from './deps.ts'
 import { harnessStatuses } from './harness-list.ts'
+import { projectImage } from './project-file.ts'
 import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
 import { SKILLS } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
-import { createRuns, parseAnswers, parseAside, parseDrafts, parseRetry, parseStart } from './runs.ts'
+import { createRuns, parseAnswers, parseAside, parseDrafts, parseRetry, parseStart, parseStep } from './runs.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
 
 export const COOKIE = 'dev_skills_ui'
@@ -188,6 +189,13 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       return reply(200, await loadProject(deps, entry, { fetch: url.searchParams.get('fetch') === '1' }))
     }
 
+    // An image a reply shows from the project, read-only.
+    if (method === 'GET' && sub === 'files' && id !== undefined) {
+      const image = await projectImage(entry.path, parts.slice(3).join('/'))
+
+      return image === null ? reply(404, { error: 'No such image in the project.' }) : { status: 200, body: image.body, type: image.type }
+    }
+
     if (method === 'GET' && sub === 'waiting' && id === undefined) {
       return reply(200, await loadWaiting(deps, entry))
     }
@@ -269,6 +277,19 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         }
 
         const run = await runs.retry(entry, idea, given)
+
+        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+      }
+
+      // A groom run's later stages: Break into tickets, and Approve on its board.
+      if (method === 'POST' && (verb === 'tickets' || verb === 'create-tickets')) {
+        const given = parseStep(await readBody(request))
+
+        if (given === null) {
+          return reply(400, { error: 'This step names the run and its Round, and whether you agree to a run billed to an API key.' })
+        }
+
+        const run = verb === 'tickets' ? await runs.tickets(entry, idea, given) : await runs.createTickets(entry, idea, given)
 
         return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
       }

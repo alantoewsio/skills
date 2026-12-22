@@ -12,7 +12,7 @@
 
 import { join } from 'node:path'
 
-import { REFUSED, shown, SLOTS_SAID, TOOL_INPUT, TOOL_NAME, toolDescriptionForMessages } from './commands.ts'
+import { asListed, REFUSED, shown, SLOTS_SAID, TOOL_INPUT, TOOL_NAME, toolDescriptionForMessages } from './commands.ts'
 import type { ToolResult } from './commands.ts'
 import type { Deps } from './deps.ts'
 import type { Harness, TurnEnd, TurnEvents, TurnRequest } from './harness.ts'
@@ -20,7 +20,8 @@ import { runListed } from './listed.ts'
 import { harnessEnv } from './programs.ts'
 import type { Env } from './programs.ts'
 import { READ_INPUT, READ_TOOL, readDescription, readInside } from './read-file.ts'
-import type { Billing, HarnessStatus, RunStep } from './types.ts'
+import { addTokens, codexUsage, NO_TOKENS } from './tokens.ts'
+import type { Billing, HarnessStatus, RunStep, Tokens } from './types.ts'
 
 // The Codex version these flags and the expected items were checked against.
 export const CODEX_CHECKED = '0.163.0'
@@ -216,7 +217,7 @@ const messageOf = async (deps: Deps, request: TurnRequest): Promise<string> => {
       `There is no Skill tool here. Where a skill or a message says to call one of the plugin's skills, read its SKILL.md with ${READ_TOOL} and follow it. The plugin's files are under ${deps.pluginRoot}.`,
       ...(skills.length === 0 ? [] : [`The skills you may use in this turn:\n${skills.join('\n')}`]),
       `In this turn the ${TOOL_NAME} tool runs only these commands, exactly as written. ${SLOTS_SAID}`,
-      ...request.commands.map(command => JSON.stringify(command)),
+      ...request.commands.map(asListed),
     ].join('\n\n'),
   )
 
@@ -265,6 +266,8 @@ const billingOf = (said: string): Billing => (/using ChatGPT/i.test(said) ? 'sub
 
 export const codex: Harness = {
   id: 'codex',
+  // app-server 0.163.0 has no branched conversation.
+  canBranch: false,
   status: async deps => {
     const about = {
       id: 'codex',
@@ -309,6 +312,8 @@ export const codex: Harness = {
     let turnId: string | null = null
     let isTurnOver = false
     let isStopped = false
+    // What the turn's model calls used so far.
+    let tokens: Tokens = NO_TOKENS
     let codexProcess: ReturnType<typeof connect> | null = null
 
     const step = (next: RunStep) => {
@@ -393,6 +398,18 @@ export const codex: Harness = {
           } else if (item.text.trim() !== '') {
             step({ id: item.id ?? `note-${steps.size}`, kind: 'note', text: item.text.trim(), isRefused: false })
           }
+        }
+
+        return
+      }
+
+      // After each model call: that call's usage is in `last`.
+      if (message.method === 'thread/tokenUsage/updated') {
+        const { turnId: of, tokenUsage } = params as { turnId?: string; tokenUsage?: { last?: unknown } }
+
+        if (turnId === null || of === turnId) {
+          tokens = addTokens(tokens, codexUsage(tokenUsage?.last))
+          events.onTokens?.(tokens)
         }
 
         return

@@ -263,7 +263,28 @@ export type EditWritten = { at: number; path: string; error: string | null }
 
 // `id` and `title` come with a skill whose reply format gives them, as
 // grooming's does: an id such as `Q4` stays the question's across Rounds.
-export type Question = { id?: string; title?: string; text: string; recommended: string; choices: string[]; change: Change | null }
+// A Lookup that revised the open Round marks what it changed: `new` for a
+// question it added, `updated` for one it revised, whose `earlier` wordings,
+// oldest first, stay to be read.
+export type Question = {
+  id?: string
+  title?: string
+  text: string
+  recommended: string
+  choices: string[]
+  change: Change | null
+  mark?: 'new' | 'updated'
+  earlier?: Wording[]
+}
+
+// How a question was worded before a Lookup revised it.
+export type Wording = { title?: string; text: string; recommended: string; choices: string[] }
+
+// A Lookup: a fact-finding branch of the run, started with the Round it may
+// revise. It is running while `endedAt` is null; `error` says why one ended
+// without changing anything. `changes` says, for the run's next turn, what
+// it changed in the Round.
+export type Lookup = { id: string; label: string; startedAt: string; endedAt: string | null; error: string | null; changes?: string }
 
 // Every reply of an agent, whatever the skill. Its questions are one Round.
 // `info`, in a reply format that has it, is the Markdown the run says that is
@@ -274,7 +295,33 @@ export type RunReply = {
   isFinished: boolean
   questions: Question[]
   info?: string
+  // Grooming's end: the shared understanding, in Markdown, given in place of
+  // a Round. A later reply's summary revises it; null or absent keeps it.
+  summary?: string | null
+  // Grooming's proposed tickets, given in place of a Round when the run
+  // breaks the work into tickets: the board the user approves or revises.
+  // A later reply's board replaces it; null or absent keeps it.
+  tickets?: ProposedTicket[] | null
 }
+
+// One ticket of a proposed board. `key` (T1, T2 ...) names it on the board
+// until it is published; `blockedBy` names the keys that block it, and
+// `wave` is worked out from them by the server: 1 for a ticket nothing
+// blocks, else one more than its latest blocker.
+export type ProposedTicket = { key: string; title: string; body: string; blockedBy: string[]; wave: number }
+
+// A turn that runs one step of a groom run's later stages, rather than a
+// Round: `tickets` breaks the work into a board, and `create-tickets`
+// publishes the board the user approved.
+export type TurnStep = 'tickets' | 'create-tickets'
+// The stages of an Idea's work, as the flyout's rail shows them.
+export type RunStage = 'rounds' | 'prototype' | 'spec' | 'tickets' | 'build' | 'uat'
+
+// Tokens as a harness reports them: input (cache writes included) and
+// output, with cache reads apart. No cost: that is the harness's business.
+export type Tokens = { input: number; output: number; cacheRead: number }
+
+export type StageTokens = Record<RunStage, Tokens>
 
 // One thing the agent did: a command, a file it read, or a line it wrote.
 export type RunStep = { id: string; kind: 'command' | 'tool' | 'note'; text: string; isRefused: boolean }
@@ -337,6 +384,18 @@ export type RunTurn = {
   // The answers given so far to this reply's questions, one per question.
   drafts: Drafts
   error: RunError | null
+  // The Lookups started with this turn's Round, and the questions they
+  // withdrew from it, shown greyed and never sent. Absent on a turn that
+  // started none.
+  lookups?: Lookup[]
+  withdrawn?: Question[]
+  // The stage step this turn runs; absent for a Round's turn.
+  step?: TurnStep
+  // What the turn used, sub-agents included, as far as the harness told it.
+  // Not in a file saved before it was kept.
+  tokens?: Tokens
+  // The stage the turn's tokens count for, when it isn't its skill's own.
+  stage?: RunStage
 }
 
 // A Skill run as it is saved and as the page reads it.
@@ -356,15 +415,25 @@ export type SkillRun = {
   startedAt: string
   endedAt: string | null
   turns: RunTurn[]
+  // What the user said in the Side chat while a turn worked, oldest first,
+  // each with the number of the turn it was said during. Each is sent, in
+  // order, once a turn ends with a Round open. None in a file saved before
+  // it was kept.
+  queued?: { text: string; round: number }[]
 }
 
 // Why a run didn't start. `off` leads to Settings; `billing` asks the user,
 // who may start it anyway.
-export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea'; error: string }
+// `lookups`: Lookups of the open Round still run, so it may yet change.
+export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea' | 'lookups'; error: string }
 
 // An Idea's latest run, if it has one, and the ended runs of its chain
 // before it, oldest first. `problem` says why a saved one can't be shown.
 export type RunRead = { run: SkillRun; earlier: SkillRun[]; problem: null } | { run: null; problem: string | null }
+
+// What the page reads of an Idea's runs: the chain, and the tokens its turns
+// used per stage, for the flyout's footer. No run, no tokens.
+export type RunView = (RunRead & { run: SkillRun } & { tokens: StageTokens }) | (RunRead & { run: null })
 
 // A project's Skill runs at a glance: the ones that haven't ended, the Ideas
 // whose saved run can't be read, and when a turn that could write last ended,

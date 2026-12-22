@@ -4,6 +4,8 @@ An **Idea** moves to `development` when implementation starts and to `done` when
 
 Where a root already has a **Visual variant**, the Idea flow gets one too (`groom-idea-visual`, `groom-next-idea-visual`, `to-spec-idea-visual`, `to-tickets-idea-visual`). Each one follows its `-idea` sibling, reading the root's own Visual variant wherever the sibling reads the root (`groom-idea-visual`, which has no root to swap, calls `architecture-visuals` itself): a two-hop read chain, with every root and every Visual variant still untouched.
 
+One variant writes no status, so it does not call `set-idea-status`: `to-uat-plan-idea` only reads the Idea's status (it goes on from `uat` and stops at any other) and leaves it as it was, since the plan moves nothing. It reads the status the way every Idea skill reads an Idea, through the issue tracker doc's **Idea operations**, and follows its root `to-uat-plan` exactly like the others. `set-idea-status` is the one place a status is written, and a variant that writes none has nothing to give it.
+
 ## Considered Options
 
 - **Edit `implement` and `implement-spec` to update Idea status.** Rejected: every user of the roots would carry Idea steps they may not use.

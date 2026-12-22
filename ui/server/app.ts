@@ -15,6 +15,8 @@ import type { SkillRegistry } from './skills.ts'
 import { ATTACHMENT_MOST, attachmentProblem } from './shared.ts'
 import { createRuns, parseAnswers, parseAside, parseDrafts, parsePermit, parseRetry, parseStart, parseStep } from './runs.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
+import { parseUatStep, readPlan, writeStep } from './uat.ts'
+import type { UatRead } from './types.ts'
 
 export const COOKIE = 'dev_skills_ui'
 export const APP_NAME = 'dev-skills-ui'
@@ -378,6 +380,52 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         const run = await runs.mergeDocs(entry, idea, { id: input.id, round: input.round as number })
 
         return run === null || run === 'stale' ? noLonger(run) : reply(200, { run })
+      }
+
+      // A Build's UAT: Generate test plan, and Send failures to Build.
+      if (method === 'POST' && (verb === 'uat-plan' || verb === 'uat-failures')) {
+        const given = parseStep(await readBody(request))
+
+        if (given === null) {
+          return reply(400, { error: 'This step names the run and its turn, and whether you agree to a run billed to an API key.' })
+        }
+
+        const run = verb === 'uat-plan' ? await runs.uatPlan(entry, idea, given) : await runs.uatFailures(entry, idea, given)
+
+        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+      }
+
+      // The Build's UAT plan, as its pull request comment has it, and a step
+      // of it marked Pass or Fail, which edits that comment.
+      if (verb === 'uat' || verb === 'uat-step') {
+        const read = await runs.read(entry, idea)
+        const build = read.run?.skill === 'build' ? read.run : null
+
+        if (method === 'GET' && verb === 'uat') {
+          return reply(200, build?.pr == null ? ({ plan: null, error: null } satisfies UatRead) : await readPlan(deps, entry, build.pr.number))
+        }
+
+        if (method === 'POST' && verb === 'uat-step') {
+          const given = parseUatStep(await readBody(request))
+
+          if (given === null) {
+            return reply(400, { error: 'A step is marked by the run, its number, pass, fail or null, and a note.' })
+          }
+
+          if (build === null || build.id !== given.id) {
+            return noLonger(null)
+          }
+
+          const found = build.pr == null ? null : await readPlan(deps, entry, build.pr.number)
+
+          if (found?.plan == null) {
+            return reply(409, { error: found?.error ?? 'The Build has no UAT plan yet.' })
+          }
+
+          const written = await writeStep(deps, entry, found.plan.comment, given.step, given.result, given.note)
+
+          return written === 'missing' ? reply(409, { error: `The UAT plan has no step ${given.step}.` }) : reply(written.error === null ? 200 : 502, written)
+        }
       }
 
       if (method === 'POST' && (verb === 'stop' || verb === 'decline')) {

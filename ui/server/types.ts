@@ -326,8 +326,10 @@ export type ProposedTicket = { key: string; title: string; body: string; blocked
 // A turn that runs one step of a groom run's later stages, rather than a
 // Round: `tickets` breaks the work into a board, and `create-tickets`
 // publishes the board the user approved; `spec` writes the spec draft, and
-// `create-spec` publishes the draft the user approved.
-export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec'
+// `create-spec` publishes the draft the user approved; in a Build,
+// `uat-plan` writes the UAT plan, and `uat-failures` sends the steps that
+// failed back to be fixed.
+export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec' | 'uat-plan' | 'uat-failures'
 // The stages of an Idea's work, as the flyout's rail shows them.
 export type RunStage = 'rounds' | 'prototype' | 'spec' | 'tickets' | 'build' | 'uat'
 
@@ -412,6 +414,8 @@ export type RunTurn = {
   withdrawn?: Question[]
   // The stage step this turn runs; absent for a Round's turn.
   step?: TurnStep
+  // What a `uat-failures` turn sent: the failed steps, in words.
+  revise?: string
   // After a `create-spec` turn that published the spec: the pull request of
   // the grooming's glossary and ADR edits; null when there were none.
   docs?: DocsLanding | null
@@ -489,3 +493,13 @@ export type RunsOverview = { unfinished: UnfinishedRun[]; damaged: number[]; las
 export type ActionResult =
   | { ok: true; message: string }
   | { ok: false; error: string; stale?: { title: string; body: string; name: string; score: number } }
+
+// A UAT plan as its pull request comment has it (the to-uat-plan skill's
+// format). A ticked step passed; an unticked one with a Result line failed,
+// with that line as its note; any other is still to try.
+export type UatResult = 'pass' | 'fail' | null
+export type UatStep = { n: number; area: string; action: string; expected: string; checks: string; result: UatResult; note: string }
+export type UatPlan = { comment: number; url: string; steps: UatStep[]; covered: string[] }
+// The Build's plan: null when there is none yet, or it couldn't be read,
+// and then `error` says why.
+export type UatRead = { plan: UatPlan | null; error: string | null }

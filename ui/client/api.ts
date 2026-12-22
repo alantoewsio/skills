@@ -5,7 +5,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StageTokens, StartProblem, TurnStep, UnfinishedRun, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StageTokens, StartProblem, TurnStep, UatRead, UatResult, UnfinishedRun, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -242,6 +242,50 @@ export const useRunsOverview = (slug: string): RunsAtAGlance => {
   )
 }
 
+// The UAT plan of the Idea's Build, from its pull request comment, read
+// again whenever `at` changes (the Build's turn and state), and `mark`, which
+// edits a step of that comment and shows the plan as it then is.
+export const useUatPlan = (slug: string, idea: number, at: string | null) => {
+  const path = `/_/api/projects/${encodeURIComponent(slug)}/ideas/${idea}/run/uat`
+  const { data, error, isLoading } = useResource<UatRead>(at === null ? null : `${path}?at=${encodeURIComponent(at)}`)
+  const [marked, setMarked] = React.useState<UatRead | null>(null)
+
+  React.useEffect(() => setMarked(null), [data])
+
+  const shown = marked ?? data
+
+  return {
+    plan: shown?.plan ?? null,
+    error: error ?? shown?.error ?? null,
+    isLoading,
+    // Whether GitHub took it.
+    mark: async (run: SkillRun, step: number, result: UatResult, note: string): Promise<boolean> => {
+      try {
+        const answer = await fetch(`${path.slice(0, -'/uat'.length)}/uat-step`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: run.id, step, result, note }),
+        })
+        const body = (await answer.json()) as UatRead & { error?: string | null }
+
+        if (body.plan !== undefined) {
+          setMarked({ plan: body.plan ?? shown?.plan ?? null, error: body.error ?? null })
+        }
+
+        if (!answer.ok) {
+          toast.error(body.error ?? `HTTP ${answer.status}`)
+        }
+
+        return answer.ok
+      } catch (failure) {
+        toast.error(failure instanceof Error ? failure.message : String(failure))
+
+        return false
+      }
+    },
+  }
+}
+
 // An Idea's latest Skill run, whatever its skill, read every second while it
 // is working, and the ways to start one of `skill`, answer it and end it.
 export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'check') => {
@@ -400,7 +444,8 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     attachmentHref: (run: SkillRun, attachment: Attachment) => `${path}/attachments/${run.id}/${attachment.id}`,
     // A groom run's stage step at the Round on screen: Write the spec or
     // Break into tickets, or Approve on the draft or the board. The billing
-    // question, when the server asks it first.
+    // question, when the server asks it first. A Build's Generate test plan
+    // and Send failures to Build are the same kind of step.
     step: (run: SkillRun, verb: TurnStep, isBillingAccepted: boolean) => next(verb, { id: run.id, round: run.turns.length, isBillingAccepted }),
     // What the user says in the Side chat: sent at once with the open
     // Round's drafts, or queued by the server while a turn works. Whether it

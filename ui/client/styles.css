@@ -411,6 +411,19 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .build-prompts { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 6px; }
 .build-prompt { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .build-prompt.is-asked { border-color: var(--warn); }
+.uat-area h3 { margin: 10px 0 4px; }
+.uat-steps { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.uat-step { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.uat-step.is-pass { border-color: var(--ok); }
+.uat-step.is-fail { border-color: var(--bad); }
+.uat-step p { margin: 2px 0; }
+.uat-step-head { display: flex; align-items: baseline; gap: 6px; }
+.uat-action { flex: 1; }
+.uat-result { display: inline-flex; gap: 4px; }
+.uat-pass[data-pressed] { background: var(--ok); color: var(--bg); }
+.uat-fail[data-pressed] { background: var(--bad); color: var(--bg); }
+.uat-note { display: flex; gap: 6px; margin-top: 4px; }
+.uat-note .input { flex: 1; }
 .build-prompt-head { display: flex; gap: 6px; align-items: baseline; }
 .build-prompt-text { overflow-wrap: anywhere; white-space: pre-wrap; }
 /* Tickets stage: the board by dependency wave. */

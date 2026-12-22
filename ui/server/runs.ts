@@ -20,8 +20,9 @@ import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
 import { ANSWER_LENGTH, ATTACHMENT_MOST, attachmentProblem, attachmentType, boardOf, isImageType, specOf } from './shared.ts'
 import { addTokens, NO_TOKENS, stageTokens } from './tokens.ts'
+import { failuresInWords, readPlan } from './uat.ts'
 import { readSettings } from './settings.ts'
-import { isAsChanged, isRunnable, singleStatus, skillOf, SKILLS, specCommands, ticketCommands } from './skills.ts'
+import { isAsChanged, isRunnable, singleStatus, skillOf, SKILLS, specCommands, statusCommands, ticketCommands } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
 import type { LookupRequest } from './reply.ts'
 import type { Answer, Attachment, DocEdit, DocsLanding, Draft, Drafts, EditWritten, HarnessId, IdeaState, Lookup, RunnableSkill, RunRead, RunStage, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
@@ -226,8 +227,12 @@ export const parseStep = (raw: unknown): StepRequest | null => {
 const TICKETS_SKILL = 'to-tickets-idea'
 const SPEC_SKILL = 'to-spec-idea'
 
+// The skill a Build's Generate test plan runs, in the Build conversation.
+const UAT_PLAN_SKILL = 'to-uat-plan-idea'
+
 // The flyout stage a stage step's tokens count for.
-const stageOfStep = (step: TurnStep): RunStage => (step === 'spec' || step === 'create-spec' ? 'spec' : 'tickets')
+const STEP_STAGE: Record<TurnStep, RunStage> = { tickets: 'tickets', 'create-tickets': 'tickets', spec: 'spec', 'create-spec': 'spec', 'uat-plan': 'uat', 'uat-failures': 'build' }
+const stageOfStep = (step: TurnStep): RunStage => STEP_STAGE[step]
 
 // One per question, each something that question offers.
 const isFor = (questions: readonly Question[], answers: Drafts): boolean =>
@@ -302,6 +307,14 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], t
 
   if (step === 'tickets') {
     return { skill: TICKETS_SKILL, args: String(target.idea) }
+  }
+
+  if (step === 'uat-plan') {
+    return { skill: UAT_PLAN_SKILL, args: String(target.idea) }
+  }
+
+  if (step === 'uat-failures') {
+    return { text: turn.revise ?? '' }
   }
 
   if (step === 'spec') {
@@ -458,7 +471,7 @@ const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 type Live = { run: SkillRun; turn: RunningTurn | null; isStopping: boolean }
 
 // What the next turn answers and may do.
-type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step'> & { writeCommands: Command[] }
+type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step' | 'revise'> & { writeCommands: Command[] }
 
 // The chain a saved file holds, as the server keeps it.
 type Chain = { run: SkillRun; earlier: SkillRun[] }
@@ -805,6 +818,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
     run.turns.push(turn)
     run.state = 'working'
+    // A finished Build goes on, as Generate test plan does.
+    run.endedAt = null
     live.set(path, working)
 
     const release = () => {
@@ -1647,7 +1662,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
       // A first turn starts again as a first turn: the click on Retry is the
       // same yes as the one that started the run, to the Idea as it is now.
-      if (answers === null && turn.aside === null) {
+      if (answers === null && turn.aside === null && turn.step === undefined) {
         const unready = await isReadyFor(run, isBillingAccepted)
 
         if (unready !== null) {
@@ -1704,6 +1719,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         edits: turn.edits ?? [],
         writeCommands: [],
         ...(change === null && turn.step !== undefined ? { step: turn.step } : {}),
+        ...(change === null && turn.revise !== undefined ? { revise: turn.revise } : {}),
       })
 
       return run
@@ -1719,12 +1735,30 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     return found === null || typeof found === 'string' ? (found === 'incomplete' ? 'stale' : found) : found.run.skill === 'groom' ? found.run : 'stale'
   }
 
+  // The Build at the turn `id` and `round` name, ended with its pull request
+  // open or waiting on an answer. `stale` when it is not.
+  const findBuild = async (entry: Entry, idea: number, { id, round }: StepRequest): Promise<SkillRun | null | 'stale'> => {
+    const run = await find(entry, idea, id)
+
+    return run === null
+      ? null
+      : run.skill === 'build' && (run.state === 'finished' || run.state === 'waiting') && round === run.turns.length && run.pr != null
+        ? run
+        : 'stale'
+  }
+
   // Starts a turn that runs one stage step, once the harness is ready.
-  const stepTurn = async (entry: Entry, idea: number, request: StepRequest, plan: (run: SkillRun, before: FoundIdea) => Promise<Omit<Plan, 'before'> | 'stale'>) => {
+  const stepTurn = async (
+    entry: Entry,
+    idea: number,
+    request: StepRequest,
+    plan: (run: SkillRun, before: FoundIdea) => Promise<Omit<Plan, 'before'> | StartProblem | 'stale'>,
+    findRun = findStage,
+  ) => {
     const path = pathOf(deps.dataDir, entry, idea)
 
     return inOrder(path, async (): Promise<SkillRun | StartProblem | null | 'stale'> => {
-      const run = await findStage(entry, idea, request)
+      const run = await findRun(entry, idea, request)
 
       if (run === null || run === 'stale') {
         return run
@@ -1748,7 +1782,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
       const planned = await plan(run, found)
 
-      if (planned === 'stale') {
+      if (planned === 'stale' || 'reason' in planned) {
         return planned
       }
 
@@ -1798,6 +1832,48 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         step: 'create-tickets' as TurnStep,
       }
     })
+
+  // Generate test plan: the Build's next turn runs /to-uat-plan-idea, which
+  // publishes the plan as one comment on the Build's pull request.
+  const uatPlan = (entry: Entry, idea: number, request: StepRequest) =>
+    stepTurn(entry, idea, request, async () => ({ answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'uat-plan' as TurnStep }), findBuild)
+
+  // Send failures to Build: the steps of the plan that failed go back to the
+  // Build as a revise, and the click moves the Idea from uat to development.
+  // When its turn ends with the pull request still open, it is back in uat.
+  const uatFailures = (entry: Entry, idea: number, request: StepRequest) =>
+    stepTurn(
+      entry,
+      idea,
+      request,
+      async (run, found) => {
+        const pr = run.pr
+
+        if (pr == null) {
+          return 'stale'
+        }
+
+        const { plan, error } = await readPlan(deps, entry, pr.number)
+        const revise = plan === null ? null : failuresInWords(plan, pr.number, skillOf(entryOf(run), stateOf(found)), idea)
+
+        if (revise === null) {
+          return { reason: 'idea', error: error ?? (plan === null ? `Nothing was sent: pull request #${pr.number} has no UAT plan.` : 'No step has failed, so nothing was sent.') }
+        }
+
+        if (singleStatus(found) === 'uat') {
+          for (const command of statusCommands({ kind: 'idea-status', idea, from: 'uat', to: 'development' }, found, await ideaLabels(deps, entry))) {
+            const ran = await deps.run(command, { cwd: entry.path })
+
+            if (ran.code !== 0) {
+              return { reason: 'idea', error: `Nothing was sent: #${idea} couldn't be moved to development (${ran.stderr.trim() || command.join(' ')}).` }
+            }
+          }
+        }
+
+        return { answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'uat-failures' as TurnStep, revise }
+      },
+      findBuild,
+    )
 
   // Ends an unfinished run, and its program with everything it started. When
   // that turn could write, the Idea is read to tell what was written. An
@@ -1909,5 +1985,5 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     return found.run === null ? found : { ...found, tokens: stageTokens([...found.earlier, found.run], skill => skills[skill]?.stage) }
   }
 
-  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, spec, createSpec, mergeDocs, permit, attach, attachment, close, isWorking: () => live.size > 0 }
+  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, spec, createSpec, mergeDocs, uatPlan, uatFailures, permit, attach, attachment, close, isWorking: () => live.size > 0 }
 }

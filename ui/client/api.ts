@@ -5,7 +5,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, LaunchView, MergeProblem, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StageTokens, StartProblem, TurnStep, UatRead, UatResult, UnfinishedRun, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, LaunchView, MergeProblem, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, ServerSettings, SkillRun, SkillRunSettings, StageTokens, StartProblem, TurnStep, UatRead, UatResult, UnfinishedRun, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -171,6 +171,36 @@ export const useSettings = (slug: string) => {
   }
 
   return { data: local ?? data, error, change }
+}
+
+// The server's own settings, for every project, and a way to change them.
+// Whether it was saved; a refusal is toasted.
+export const useServerSettings = () => {
+  const { data, error } = useResource<ServerSettings>('/_/api/server-settings')
+
+  const change = async (next: ServerSettings, done: string): Promise<boolean> => {
+    let isSaved = false
+
+    try {
+      const answer = await fetch('/_/api/server-settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(next) })
+      const body = (await answer.json()) as { error?: string }
+
+      if (!answer.ok) {
+        throw new Error(body.error ?? `HTTP ${answer.status}`)
+      }
+
+      isSaved = true
+      toast.success(done)
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : String(failure))
+    }
+
+    invalidate()
+
+    return isSaved
+  }
+
+  return { data, error, change }
 }
 
 const POLL_MS = 1000

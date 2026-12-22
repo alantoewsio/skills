@@ -16,6 +16,7 @@ import type { SkillRegistry } from './skills.ts'
 import { PAGE_NAME } from './reply.ts'
 import { ATTACHMENT_MOST, attachmentProblem } from './shared.ts'
 import { createRuns, parseAnswers, parseAside, parseDrafts, parsePermit, parseRetry, parseStart, parseStep } from './runs.ts'
+import { parseServerChange, readServerSettings, writeServerSettings } from './server-settings.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
 import { parseUatStep, readPlan, writeStep } from './uat.ts'
 import type { SkillRun, UatRead } from './types.ts'
@@ -216,6 +217,18 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
     if (method === 'GET' && head === 'harnesses' && slug === undefined) {
       return reply(200, await harnessStatuses(deps))
+    }
+
+    if (head === 'server-settings' && slug === undefined) {
+      if (method === 'GET') {
+        return reply(200, await readServerSettings(deps))
+      }
+
+      if (method === 'POST') {
+        const change = parseServerChange(await readBody(request))
+
+        return change === null ? reply(400, { error: 'The idle time is a whole number of hours, from 1 to 720.' }) : reply(200, await writeServerSettings(deps, change))
+      }
     }
 
     if (head !== 'projects') {
@@ -598,5 +611,9 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     await Promise.allSettled([runs.close(), launches.close()])
   }
 
-  return { handle, idleMs, close }
+  // Whether the server has been idle for longer than its settings allow.
+  // Read each time, so a change in Settings counts from the next check.
+  const isIdleTooLong = async (): Promise<boolean> => idleMs() > (await readServerSettings(deps)).idleHours * 60 * 60 * 1000
+
+  return { handle, idleMs, isIdleTooLong, close }
 }

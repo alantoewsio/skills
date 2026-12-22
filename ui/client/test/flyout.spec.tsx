@@ -231,3 +231,83 @@ test('an Idea row with a groom run going shows where it is, and the badge reopen
   render(<IdeaRow idea={idea!} run={{ idea: IDEA, state: 'waiting', skill: 'check', round: 1, unanswered: 1 }} />)
   expect(screen.getByText('needs your answer')).toBeTruthy()
 })
+
+test('Accept remaining ticks only the unanswered questions, and Undo unticks only what it ticked', async () => {
+  mount()
+  const u = user()
+
+  await u.click(await screen.findByRole('button', { name: /^Q1 / }))
+  await u.type(screen.getByRole('textbox', { name: 'Your answer to Q1' }), 'Files')
+  await u.click(screen.getByRole('button', { name: 'Close Q1' }))
+  await u.click(accept('Q2'))
+  expect(screen.getByText('1 unanswered')).toBeTruthy()
+
+  const bulk = screen.getByRole('button', { name: 'Accept remaining recommendations' })
+
+  await u.click(bulk)
+  expect(accept('Q1')).not.toBeChecked()
+  expect(accept('Q2')).toBeChecked()
+  expect(accept('Q3')).toBeChecked()
+  expect(screen.queryByText(/unanswered/)).toBeNull()
+  expect(document.activeElement).toBe(bulk)
+  expect(bulk).toHaveTextContent('Undo accept remaining')
+
+  await u.click(bulk)
+  expect(accept('Q2')).toBeChecked()
+  expect(accept('Q3')).not.toBeChecked()
+  expect(row('Q1')).toHaveTextContent('✎ You: Files')
+  expect(bulk).toHaveTextContent('Accept remaining recommendations')
+  expect(screen.getByText('1 unanswered')).toBeTruthy()
+})
+
+test('changing a question the bulk toggle ticked ends its undo, and it is disabled with nothing left', async () => {
+  mount()
+  const u = user()
+
+  await screen.findByText('Offline first')
+  const bulk = screen.getByRole('button', { name: 'Accept remaining recommendations' })
+
+  await u.click(bulk)
+  await u.click(accept('Q3'))
+  expect(bulk).toHaveTextContent('Accept remaining recommendations')
+  expect(accept('Q1')).toBeChecked()
+  await u.click(bulk)
+  expect(bulk).toHaveTextContent('Undo accept remaining')
+  await u.click(bulk)
+  expect(accept('Q3')).not.toBeChecked()
+  expect(accept('Q1')).toBeChecked()
+  await u.click(accept('Q3'))
+  expect(bulk).toBeDisabled()
+})
+
+test('Submit with unanswered questions asks first; Go back focuses the first unanswered accept box', async () => {
+  mount()
+  const u = user()
+
+  await u.click(accept(await screen.findByText('Q1').then(() => 'Q1')))
+  expect(screen.getByText('2 unanswered')).toBeTruthy()
+  await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
+  const dialog = await screen.findByRole('alertdialog')
+
+  expect(dialog).toHaveTextContent('Accept the recommendation for the 2 unanswered questions?')
+  await u.click(within(dialog).getByRole('button', { name: 'Go back' }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(accept('Q2')))
+  expect(api.to('answer')).toHaveLength(0)
+
+  await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
+  await u.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Accept and send' }))
+  await waitFor(() => expect(api.to('answer')).toHaveLength(1))
+  expect(api.to('answer')[0]).toMatchObject({ answers: [{ kind: 'accepted' }, { kind: 'accepted' }, { kind: 'accepted' }] })
+})
+
+test('Submit with every question answered sends without asking', async () => {
+  mount()
+  const u = user()
+
+  await screen.findByText('Offline first')
+  await u.click(screen.getByRole('button', { name: 'Accept remaining recommendations' }))
+  await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
+  await waitFor(() => expect(api.to('answer')).toHaveLength(1))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+})

@@ -11,6 +11,7 @@ import { createResizableController, Resizable, ResizableHandle, ResizablePanel }
 
 import { useHarnesses, useIdeaRun, useSettings } from './api.ts'
 import { BUILD, BuildPanel, buildUnavailable, nextHarness } from './build.tsx'
+import { UatActions } from './uat-actions.tsx'
 import { Button, ProjectFiles } from './components.tsx'
 import { chatGroups, openRound, roundsOf, runningLookups, summaryOf } from './grooming.ts'
 import { OpenRound, PastRound } from './questions.tsx'
@@ -222,7 +223,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   isStarting: boolean
   onClose: () => void
 }) {
-  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, permit } = useIdeaRun(project.slug, idea, GROOM)
+  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, permit, merge, sendChecks } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
   const { data: settings } = useSettings(project.slug)
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
@@ -423,7 +424,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
       </header>
       <div className="fly-body">
         <Rail
-          reached={build === null ? reached : [...reached, 'build']}
+          reached={build === null ? reached : [...reached, 'build', ...(build.pr != null ? ['uat' as const] : [])]}
           current={stage}
           busy={build?.state === 'working' ? [...busy, 'build'] : busy}
           onPick={setStage}
@@ -433,7 +434,31 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           <Sections
             slug={project.slug}
             top={
-              stage === 'build' && build !== null
+              stage === 'uat' && build?.pr != null
+                ? {
+                    title: 'UAT',
+                    body: (
+                      <>
+                        {trouble !== null && (
+                          <div className="notice" role="alert">
+                            {trouble.error}
+                          </div>
+                        )}
+                        <UatActions
+                          slug={project.slug}
+                          idea={idea}
+                          run={build}
+                          isPending={isPending}
+                          onMerge={() => merge(build)}
+                          onSendChecks={() => {
+                            setStage('build')
+                            void during(isBillingAccepted => sendChecks(build, isBillingAccepted))
+                          }}
+                        />
+                      </>
+                    ),
+                  }
+                : stage === 'build' && build !== null
                 ? {
                     title: 'Build',
                     body: (

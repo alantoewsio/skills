@@ -313,7 +313,8 @@ export type ProposedTicket = { key: string; title: string; body: string; blocked
 // A turn that runs one step of a groom run's later stages, rather than a
 // Round: `tickets` breaks the work into a board, and `create-tickets`
 // publishes the board the user approved.
-export type TurnStep = 'tickets' | 'create-tickets'
+// `fix-checks`: a Build turn that fixes its pull request's failing checks (#86).
+export type TurnStep = 'tickets' | 'create-tickets' | 'fix-checks'
 // The stages of an Idea's work, as the flyout's rail shows them.
 export type RunStage = 'rounds' | 'prototype' | 'spec' | 'tickets' | 'build' | 'uat'
 
@@ -435,7 +436,8 @@ export type SkillRun = {
   turns: RunTurn[]
   // A Build's worktree, and the pull request it opened, once one is open.
   worktree?: BuildWorktree
-  pr?: { number: number; url: string } | null
+  // `mergedAt` once Merge PR merged it (#86).
+  pr?: { number: number; url: string; mergedAt?: string } | null
   // What the user said in the Side chat while a turn worked, oldest first,
   // each with the number of the turn it was said during. Each is sent, in
   // order, once a turn ends with a Round open. None in a file saved before
@@ -468,3 +470,22 @@ export type RunsOverview = { unfinished: UnfinishedRun[]; damaged: number[]; las
 export type ActionResult =
   | { ok: true; message: string }
   | { ok: false; error: string; stale?: { title: string; body: string; name: string; score: number } }
+
+// Build and launch (ticket #86): what the UAT stage runs to try the Build.
+// The worktree's `.claude/launch.json` names it, or else a command saved for
+// the project in the UI. `argv` is run as it is, never through a shell.
+export type LaunchConfig = { source: 'launch.json' | 'settings'; name: string; argv: string[] }
+
+// The program a launch started: running, or ended with its exit code (null
+// when it was stopped). `lines` are its last lines of output, oldest first.
+export type Launch = { state: 'running' | 'ended'; argv: string[]; startedAt: string; endedAt: string | null; code: number | null; lines: string[] }
+
+export type LaunchView = { config: LaunchConfig | null; launch: Launch | null }
+
+// One check of a pull request as `gh pr checks` reports it; `bucket` is
+// pass, fail, pending, skipping or cancel.
+export type PrCheck = { name: string; bucket: string; link: string }
+
+// Why Merge PR merged nothing: checks fail (each check given), still run,
+// or GitHub, or reading the repo, refused.
+export type MergeProblem = { reason: 'checks' | 'pending' | 'merge'; error: string; checks?: PrCheck[] }

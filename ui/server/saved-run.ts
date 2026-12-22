@@ -98,7 +98,7 @@ const isTurnOf = (idea: number): Check => {
     ),
     error: orNull(shaped({ source: isText, message: isText })),
     prompts: optional(listOf(shaped({ id: isText, tool: isText, text: isText, askedAt: isDate, answer: value => value === null || value === 'allowed' || value === 'denied', answeredAt: orNull(isDate) }))),
-    step: value => value === undefined || value === 'tickets' || value === 'create-tickets',
+    step: value => value === undefined || value === 'tickets' || value === 'create-tickets' || value === 'fix-checks',
     // Neither is in a file saved before they were kept.
     tokens: value => value === undefined || isTokens(value),
     stage: value => value === undefined || STAGES.some(one => one === value),
@@ -120,7 +120,7 @@ const parseRun = (run: unknown, idea: number, skills: SkillRegistry): SkillRun |
     endedAt: orNull(isDate),
     turns: value => Array.isArray(value) && value.length > 0 && value.every(isTurnOf(idea)),
     worktree: optional(shaped({ path: isText, branch: isText, base: isText })),
-    pr: optional(orNull(shaped({ number: Number.isSafeInteger, url: isText }))),
+    pr: optional(orNull(shaped({ number: Number.isSafeInteger, url: isText, mergedAt: optional(isDate) }))),
     queued: value => value === undefined || listOf(shaped({ text: isText, round: value => Number.isSafeInteger(value) && (value as number) > 0 }))(value),
   })
 

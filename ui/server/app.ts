@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { runAction } from './actions.ts'
 import type { Deps } from './deps.ts'
 import { harnessStatuses } from './harness-list.ts'
+import { createLaunches, launchConfig, parseCommand, saveCommand } from './launch.ts'
 import { projectImage } from './project-file.ts'
 import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
@@ -14,6 +15,7 @@ import { SKILLS } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
 import { createRuns, parseAnswers, parseAside, parseDrafts, parsePermit, parseRetry, parseStart, parseStep } from './runs.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
+import type { SkillRun } from './types.ts'
 
 export const COOKIE = 'dev_skills_ui'
 export const APP_NAME = 'dev-skills-ui'
@@ -69,6 +71,7 @@ const isSameOrigin = (request: IncomingMessage): boolean => {
 export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   const saveSettings = createSettingsWriter(deps)
   const runs = createRuns(deps, skills)
+  const launches = createLaunches(deps)
   let lastActive = deps.now().getTime()
 
   const route = async (request: IncomingMessage): Promise<Reply> => {
@@ -212,6 +215,51 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       }
     }
 
+    // Build and launch's command for a project without a launch.json.
+    if (method === 'POST' && sub === 'launch-command' && id === undefined) {
+      const given = parseCommand(await readBody(request))
+
+      if (given === undefined) {
+        return reply(400, { error: 'A launch command is one line of words, its quotes closed, or null to clear it.' })
+      }
+
+      await saveCommand(deps, entry, given.command)
+
+      return reply(200, given)
+    }
+
+    // Build and launch: the Idea's Build's worktree, and what it runs there.
+    if (sub === 'ideas' && id !== undefined && /^\d+$/.test(id) && more === 'launch') {
+      const idea = Number(id)
+      const found = await runs.read(entry, idea)
+      const chain: SkillRun[] = found.run === null ? [] : [...found.earlier, found.run]
+      // Once merged, its worktree is gone: there is nothing left to launch.
+      const build = chain.findLast(one => one.worktree !== undefined && one.pr?.mergedAt === undefined) ?? null
+      const config = build?.worktree === undefined ? null : await launchConfig(deps, entry, build.worktree.path)
+
+      if (method === 'GET' && verb === undefined) {
+        return reply(200, { config, launch: launches.read(entry, idea) })
+      }
+
+      if (method === 'POST' && verb === undefined) {
+        const input = ((await readBody(request)) ?? {}) as { id?: unknown }
+
+        if (build?.worktree === undefined || build.id !== input.id) {
+          return reply(409, { reason: 'no-build', error: 'There is no Build worktree to launch from.' })
+        }
+
+        if (config === null) {
+          return reply(409, { reason: 'no-config', error: 'The project declares no launch config: add .claude/launch.json, or save a launch command.' })
+        }
+
+        return reply(200, { config, launch: launches.start(entry, idea, config, build.worktree.path) })
+      }
+
+      if (method === 'POST' && verb === 'stop') {
+        return reply(200, { config, launch: await launches.stop(entry, idea) })
+      }
+    }
+
     if (method === 'GET' && sub === 'runs' && id === undefined) {
       return reply(200, await runs.overview(entry))
     }
@@ -293,6 +341,21 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return run === null || run === 'stale' ? noLonger(run) : reply(200, { run })
       }
 
+      // The UAT stage: Merge PR, and Send checks to Build.
+      if (method === 'POST' && verb === 'merge') {
+        const input = ((await readBody(request)) ?? {}) as { id?: unknown }
+        const run = await runs.merge(entry, idea, String(input.id))
+
+        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+      }
+
+      if (method === 'POST' && verb === 'send-checks') {
+        const input = ((await readBody(request)) ?? {}) as { id?: unknown; isBillingAccepted?: unknown }
+        const run = await runs.sendChecks(entry, idea, { id: String(input.id), isBillingAccepted: input.isBillingAccepted === true })
+
+        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+      }
+
       // A groom run's later stages: Break into tickets, and Approve on its board.
       if (method === 'POST' && (verb === 'tickets' || verb === 'create-tickets')) {
         const given = parseStep(await readBody(request))
@@ -367,12 +430,16 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   const idleMs = (): number => {
     const now = deps.now().getTime()
 
-    if (runs.isWorking()) {
+    if (runs.isWorking() || launches.isRunning()) {
       lastActive = now
     }
 
     return now - lastActive
   }
 
-  return { handle, idleMs, close: runs.close }
+  const close = async (): Promise<void> => {
+    await Promise.allSettled([runs.close(), launches.close()])
+  }
+
+  return { handle, idleMs, close }
 }

@@ -14,6 +14,8 @@ import type { Deps } from './deps.ts'
 import type { Harness, RunningTurn, TurnEnd, TurnRequest } from './harness.ts'
 import { harnessOf, harnessStatuses } from './harness-list.ts'
 import { changesOf, revise } from './lookups.ts'
+import { checksOf, checksText, failing, mergeBuild } from './merge.ts'
+import type { MergeEnd } from './merge.ts'
 import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
 import type { FoundIdea } from './project.ts'
 import type { Entry } from './registry.ts'
@@ -245,6 +247,11 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], t
 
   if (step === 'tickets') {
     return { skill: TICKETS_SKILL, args: String(target.idea) }
+  }
+
+  // Send checks to Build: the failing checks, as the server read them.
+  if (step === 'fix-checks') {
+    return { text: aside?.text ?? '' }
   }
 
   if (step === 'create-tickets') {
@@ -700,7 +707,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     // The answers are to the last Round asked before this turn, and come
     // after what that Round's Lookups changed in it.
     const asked = run.turns.findLast(one => one.reply !== null)
-    const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null, ...(step === undefined ? {} : { step, stage: 'tickets' as const }) }
+    const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null, ...(step === undefined ? {} : step === 'fix-checks' ? { step } : { step, stage: 'tickets' as const }) }
     // Publishing tickets moves the Idea through set-idea-status, as the skill says.
     const writeSkills = turn.change === null ? [] : [...new Set([...skill.writeSkills, ...(step === 'create-tickets' ? ['set-idea-status'] : [])])]
     const branch = skill.branch?.(run.idea) ?? null
@@ -1554,6 +1561,92 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     })
   }
 
+  // The Build run `id` names, once its pull request is open and not merged
+  // and no turn of it works: what Merge PR and Send checks to Build act on.
+  const findMergeable = async (entry: Entry, idea: number, id: string): Promise<(SkillRun & { pr: { number: number; url: string } }) | null | 'stale'> => {
+    const run = await find(entry, idea, id)
+
+    if (run === null) {
+      return null
+    }
+
+    return entryOf(run).tools === 'own' && run.state !== 'working' && run.pr != null && run.pr.mergedAt === undefined ? (run as SkillRun & { pr: { number: number; url: string } }) : 'stale'
+  }
+
+  // Merge PR: merged only when its checks pass; then the run keeps when.
+  const merge = (entry: Entry, idea: number, id: string): Promise<SkillRun | Exclude<MergeEnd, null> | null | 'stale'> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+
+    return inOrder(path, async () => {
+      const run = await findMergeable(entry, idea, id)
+
+      if (run === null || run === 'stale') {
+        return run
+      }
+
+      const problem = await mergeBuild(deps, entry, run)
+
+      if (problem !== null) {
+        return problem
+      }
+
+      run.pr = { ...run.pr, mergedAt: now() }
+      await save(path, run)
+
+      return run
+    })
+  }
+
+  // Send checks to Build: a turn of the Build conversation, in its
+  // worktree, with the checks that fail now, as GitHub says. `nothing` when
+  // none fails.
+  const sendChecks = (entry: Entry, idea: number, { id, isBillingAccepted }: { id: string; isBillingAccepted: boolean }): Promise<SkillRun | StartProblem | null | 'stale' | { reason: 'nothing'; error: string }> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+
+    return inOrder(path, async () => {
+      const run = await findMergeable(entry, idea, id)
+
+      if (run === null || run === 'stale') {
+        return run
+      }
+
+      if (!(await readSettings(deps, entry.path)).effective.enabled) {
+        return { reason: 'off' as const, error: 'Skill runs are off. Turn them on in Settings.' }
+      }
+
+      const read = await checksOf(deps, entry, run.pr.number)
+      const failed = 'error' in read ? [] : failing(read.checks)
+
+      if (failed.length === 0) {
+        return { reason: 'nothing' as const, error: 'error' in read ? `The checks couldn't be read: ${read.error}` : `No check fails on #${run.pr.number} now.` }
+      }
+
+      const before = await look(entry, idea)
+
+      if (typeof before === 'string') {
+        return { reason: 'idea' as const, error: `Nothing was sent: ${before}.` }
+      }
+
+      const unready = await isReadyFor(run, isBillingAccepted)
+
+      if (unready !== null) {
+        return unready
+      }
+
+      await startTurn(path, run, entry, await targetOf(entry, idea), {
+        answers: null,
+        aside: { text: checksText(run.pr.number, failed), round: run.turns.length },
+        before,
+        isOutdated: false,
+        change: null,
+        writeCommands: [],
+        step: 'fix-checks',
+      })
+
+      return run
+    })
+  }
+
   // Ends every program at work, for a server that is stopping. Their runs
   // stay saved as they are, so the next server finds them interrupted.
   const close = async (): Promise<void> => {
@@ -1576,5 +1669,5 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     return found.run === null ? found : { ...found, tokens: stageTokens([...found.earlier, found.run], skill => skills[skill]?.stage) }
   }
 
-  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, permit, close, isWorking: () => live.size > 0 }
+  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, permit, merge, sendChecks, close, isWorking: () => live.size > 0 }
 }

@@ -5,7 +5,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, Answer, Drafts, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StageTokens, StartProblem, UnfinishedRun, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Drafts, HarnessId, HarnessStatus, IdeaTickets, LaunchView, MergeProblem, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StageTokens, StartProblem, UnfinishedRun, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -336,7 +336,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
 
   // Starts the run's next turn. The problem when the server asks the user
   // about billing first; any other is shown at once, as `tell` does.
-  const next = async (verb: 'answer' | 'reply' | 'tickets' | 'create-tickets', body: Record<string, unknown>): Promise<StartProblem | null> => {
+  const next = async (verb: 'answer' | 'reply' | 'tickets' | 'create-tickets' | 'send-checks', body: Record<string, unknown>): Promise<StartProblem | null> => {
     const { problem } = await send(`${path}/${verb}`, body)
 
     if (problem !== undefined && 'reason' in problem && problem.reason === 'billing') {
@@ -385,6 +385,15 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     // A groom run's stage step at the Round on screen: Break into tickets,
     // or Approve on its board. The billing question, when the server asks it first.
     step: (run: SkillRun, verb: 'tickets' | 'create-tickets', isBillingAccepted: boolean) => next(verb, { id: run.id, round: run.turns.length, isBillingAccepted }),
+    // Merge PR on a Build's pull request. Why it merged nothing, such as
+    // its failing checks; null once merged.
+    merge: async (run: SkillRun): Promise<MergeProblem | null> => {
+      const { problem } = await send(`${path}/merge`, { id: run.id })
+
+      return problem === undefined ? null : ('reason' in problem ? (problem as unknown as MergeProblem) : { reason: 'merge', error: problem.error })
+    },
+    // Send checks to Build: a Build turn that fixes the checks failing now.
+    sendChecks: (run: SkillRun, isBillingAccepted: boolean) => next('send-checks', { id: run.id, isBillingAccepted }),
     // What the user says in the Side chat: sent at once with the open
     // Round's drafts, or queued by the server while a turn works. Whether it
     // was taken, or the billing question when the server asks it first.
@@ -422,6 +431,76 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
       } catch {
         return false
       }
+    },
+  }
+}
+
+// Build and launch for an Idea's Build (#86): what the project declares,
+// the program launched, read every second while it runs, and the ways to
+// launch, stop it and save a launch command for the project.
+export const useLaunch = (slug: string, idea: number) => {
+  const base = `/_/api/projects/${encodeURIComponent(slug)}`
+  const path = `${base}/ideas/${idea}/launch`
+  const { data } = useResource<LaunchView>(path)
+  const [view, setView] = React.useState<LaunchView | null>(null)
+
+  React.useEffect(() => {
+    if (data !== null) {
+      setView(data)
+    }
+  }, [data])
+
+  const isRunning = view?.launch?.state === 'running'
+
+  React.useEffect(() => {
+    if (!isRunning) {
+      return
+    }
+
+    const timer = setInterval(() => {
+      read<LaunchView>(path).then(setView, () => undefined)
+    }, POLL_MS)
+
+    return () => clearInterval(timer)
+  }, [path, isRunning])
+
+  // Whether it was done; why not is toasted.
+  const post = async (to: string, body: unknown): Promise<boolean> => {
+    try {
+      const answer = await fetch(to, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      const result = (await answer.json()) as LaunchView & { error?: string }
+
+      if (!answer.ok) {
+        toast.error(result.error ?? `HTTP ${answer.status}`)
+
+        return false
+      }
+
+      if ('config' in result) {
+        setView(result)
+      }
+
+      return true
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : String(failure))
+
+      return false
+    }
+  }
+
+  return {
+    view,
+    launch: (run: SkillRun) => post(path, { id: run.id }),
+    stop: () => post(`${path}/stop`, {}),
+    // Saves the project's launch command, then reads what it now declares.
+    saveCommand: async (command: string | null): Promise<boolean> => {
+      const isSaved = await post(`${base}/launch-command`, { command })
+
+      if (isSaved) {
+        setView(await read<LaunchView>(path).catch(() => view))
+      }
+
+      return isSaved
     },
   }
 }

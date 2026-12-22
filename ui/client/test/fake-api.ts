@@ -1,7 +1,7 @@
 // A fake of the UI server's API for the browser-level tests: one Idea's Skill
 // run, kept in memory, changed by the same requests the page sends, with
 // every request recorded. A test sets what the agent replies with `reply`.
-import type { HarnessId, Lookup, PermissionPrompt, Project, Question, RunReply, RunTurn, SkillRun, StageTokens } from '../../server/types.ts'
+import type { HarnessId, Launch, LaunchConfig, Lookup, PermissionPrompt, PrCheck, Project, Question, RunReply, RunTurn, SkillRun, StageTokens } from '../../server/types.ts'
 
 export const SLUG = 'app'
 export const IDEA = 42
@@ -71,6 +71,11 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
   // Whether a start is billed to an API key, so it needs the user's yes.
   let isApiKey = false
   const sent: Sent[] = []
+  // Build and launch: what the project declares, and the program launched.
+  let launchConfig: LaunchConfig | null = null
+  let launch: Launch | null = null
+  // The pull request's checks, as Merge PR reads them.
+  let checks: PrCheck[] = []
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const base = `/_/api/projects/${SLUG}`
 
@@ -117,6 +122,53 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
       }
 
       run ??= runWith(turnOf(null, null))
+
+      return json({ run })
+    }
+
+    const launchPath = `${base}/ideas/${IDEA}/launch`
+
+    if (path === launchPath && method === 'GET') {
+      return json({ config: launchConfig, launch })
+    }
+
+    if (path === launchPath && method === 'POST') {
+      if (launchConfig === null) {
+        return json({ reason: 'no-config', error: 'The project declares no launch config.' }, 409)
+      }
+
+      launch = launch?.state === 'running' ? launch : { state: 'running', argv: launchConfig.argv, startedAt: AT, endedAt: null, code: null, lines: [] }
+
+      return json({ config: launchConfig, launch })
+    }
+
+    if (path === `${launchPath}/stop` && method === 'POST') {
+      launch = launch === null ? null : { ...launch, state: 'ended', endedAt: AT }
+
+      return json({ config: launchConfig, launch })
+    }
+
+    if (path === `${base}/launch-command` && method === 'POST') {
+      const { command } = body as { command: string | null }
+
+      launchConfig = command === null ? null : { source: 'settings', name: command, argv: command.split(' ') }
+
+      return json({ command })
+    }
+
+    if (method === 'POST' && run?.pr != null && path === `${base}/ideas/${IDEA}/run/merge`) {
+      if (checks.some(one => one.bucket === 'fail')) {
+        return json({ reason: 'checks', error: `Checks fail on #${run.pr.number}, so it wasn't merged.`, checks }, 409)
+      }
+
+      run.pr = { ...run.pr, mergedAt: AT }
+
+      return json({ run })
+    }
+
+    if (method === 'POST' && run !== null && path === `${base}/ideas/${IDEA}/run/send-checks`) {
+      run.turns.push({ ...turnOf(null, null), step: 'fix-checks', aside: { text: 'These checks fail', round: run.turns.length } })
+      run.state = 'working'
 
       return json({ run })
     }
@@ -216,6 +268,19 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
     },
     set isApiKey(next: boolean) {
       isApiKey = next
+    },
+    set launchConfig(next: LaunchConfig | null) {
+      launchConfig = next
+    },
+    set checks(next: PrCheck[]) {
+      checks = next
+    },
+    // The launched program prints, or ends.
+    print: (...lines: string[]) => {
+      launch?.lines.push(...lines)
+    },
+    get launch() {
+      return launch
     },
   }
 }

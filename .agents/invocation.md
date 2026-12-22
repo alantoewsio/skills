@@ -25,7 +25,7 @@ This whole convention only holds when the named skill is **model-invoked**. A us
 
 **Idea variants** (`<root>-idea`, see [ADR 0005](./adr/0005-idea-variants-compose-over-untouched-roots.md)) use the same exception. Each one calls `set-idea-status` with the Skill tool, reads its root's `SKILL.md` from beside it, and follows it exactly. An `<root>-idea-visual` variant reads its `-idea` sibling and follows it, reading the root's own `-visual` variant wherever the `-idea` sibling reads the root. In `planning/`, `groom-next-idea` reads `groom-idea` beside it (and `groom-next-idea-visual` reads `groom-idea-visual`), the same sibling read for the same reason: the skill it extends is user-invoked.
 
-**One script is shared the same way.** `sync-shipped` is user-invoked and owns `scripts/sync-shipped.mjs`, so its rules exist once ([ADR 0009](./adr/0009-shipped-is-a-status-and-done-means-merged.md)). `get-project-status` runs its preview from beside itself, and `setup-dev-skills` copies it into a project's release workflow. Both skip that part when the skill isn't installed. Nothing else reaches across folders.
+**One script is shared the same way.** `sync-shipped` is user-invoked and owns `scripts/sync-shipped.mjs`, so its rules exist once ([ADR 0009](./adr/0009-shipped-is-a-status-and-done-means-merged.md)). `get-project-status` runs its preview from beside itself, `check-idea` (in `planning/`) runs its preview of one Idea and reads its rules, and `setup-dev-skills` copies it into a project's release workflow. Each does without that part when the skill isn't installed. Nothing else reaches across folders.
 
 ## Passive vs active domain work
 

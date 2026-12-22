@@ -198,6 +198,152 @@ export type Project = ProjectSummary & {
   trackerProblem: string | null
 }
 
+// The programs a Skill run can use.
+export type HarnessId = 'claude' | 'codex'
+
+// What a run would be paid with. `other` is a token or a cloud provider.
+export type Billing = 'subscription' | 'api-key' | 'other'
+
+// Whether a harness can be used, as its own status command tells it.
+// `unknown`: it is installed, but its answer could not be read.
+export type HarnessStatus = {
+  id: HarnessId
+  name: string
+  // What the user types to sign in.
+  loginCommand: string
+  // What the user's paid plan with it is called, as in "Skill runs use your ...".
+  planName: string
+  // What to do when it is signed in with an API key, to use that plan instead.
+  apiKeyHelp: string
+} & ({ state: 'signed-in'; billing: Billing } | { state: 'not-installed' | 'signed-out' | 'unknown'; billing: null })
+
+// What one scope (the machine, or a project) chose. Null is unset; a model
+// of '' is the harness's own setting, chosen over the machine's model. An
+// unset harness is the one installed.
+export type SkillRunChoices = { enabled: boolean | null; harness: HarnessId | null; models: Record<HarnessId, string | null> }
+
+export type SkillRunSettings = {
+  machine: SkillRunChoices
+  project: SkillRunChoices
+  // What a run in this project uses. A null model is the harness's own; a
+  // null harness is the one installed, which a run picks when it starts.
+  effective: { enabled: boolean; harness: HarnessId | null; models: Record<HarnessId, string | null> }
+}
+
+// Where a Skill run stands. `finished`, `declined` and `stopped` are final:
+// the Idea can then have a new run.
+export type RunState = 'working' | 'waiting' | 'interrupted' | 'failed' | 'finished' | 'declined' | 'stopped'
+
+// The skills the UI can run, by the name the browser gives them.
+export type RunnableSkill = 'check'
+
+// What accepting a question's recommended answer would write, as data. The
+// page draws the proposal from this, never from the agent's text.
+export type Change = {
+  kind: 'idea-status'
+  idea: number
+  // Null when the Idea carries no status, or several.
+  from: IdeaStatus | null
+  to: IdeaStatus
+}
+
+export type Question = { text: string; recommended: string; choices: string[]; change: Change | null }
+
+// Every reply of an agent, whatever the skill. Its questions are one Round.
+export type RunReply = {
+  message: string
+  evidence: { text: string; url: string | null }[]
+  isFinished: boolean
+  questions: Question[]
+}
+
+// One thing the agent did: a command, a file it read, or a line it wrote.
+export type RunStep = { id: string; kind: 'command' | 'tool' | 'note'; text: string; isRefused: boolean }
+
+// `harness`: the program failed, in its own words. `reply`: it answered, but
+// not in the reply format.
+export type RunError = { source: 'harness' | 'reply'; message: string }
+
+// An Idea as the server read it from GitHub.
+export type IdeaState = {
+  // Every status label it carries: one, unless something is wrong with it.
+  statuses: IdeaStatus[]
+  isOpen: boolean
+  linked: number[]
+}
+
+// The user's answer to one question. Only `accepted`, on a question with a
+// change, lets anything be written; `text` never does, nor does `choice`,
+// which names one of the question's `choices` by its place, from 0.
+export type Answer = { kind: 'accepted' } | { kind: 'choice'; choice: number } | { kind: 'text'; text: string }
+
+// The answers to a Round so far: null for a question without one.
+export type Drafts = (Answer | null)[]
+
+// What the server found once a turn that could write had ended. No `idea`:
+// it couldn't be read, and `error` says why.
+export type Written = { idea: IdeaState; error: null; isAsAccepted: boolean } | { idea: null; error: string; isAsAccepted: false }
+
+// One harness process. A Round is named by its turn's number, from 1.
+export type RunTurn = {
+  startedAt: string
+  endedAt: string | null
+  // The answers to the turn before, one per question; null on a first turn,
+  // and on one that a reply without finishing started.
+  answers: Answer[] | null
+  // The user's reply that left a Round open, and that Round's number.
+  aside: { text: string; round: number } | null
+  // The Idea as it was just before the turn, or before the turn that asked
+  // the Round this one left as it was. An answer is held against it.
+  before: IdeaState
+  // The user accepted a change, but the Idea was no longer as it was when it
+  // was proposed, so this turn only reads.
+  isOutdated: boolean
+  // The accepted change this turn may write; null when it can only read.
+  change: Change | null
+  // Null until a turn that may write has ended.
+  written: Written | null
+  steps: RunStep[]
+  // The agent's reply. When a turn was cut off before it made the accepted
+  // change, a retry puts the reply that proposed it here, to be asked again.
+  reply: RunReply | null
+  // The answers given so far to this reply's questions, one per question.
+  drafts: Drafts
+  error: RunError | null
+}
+
+// A Skill run as it is saved and as the page reads it.
+export type SkillRun = {
+  id: string
+  skill: RunnableSkill
+  idea: number
+  harness: HarnessId
+  // As the settings named it when the run started; null is the harness's own.
+  model: string | null
+  // The user agreed to this run being billed to an API key, at its start or
+  // on a later turn. Asked again on no later turn of the run.
+  isBillingAccepted: boolean
+  // The harness's own id for the conversation, which later turns continue.
+  conversation: string | null
+  state: RunState
+  startedAt: string
+  endedAt: string | null
+  turns: RunTurn[]
+}
+
+// Why a run didn't start. `off` leads to Settings; `billing` asks the user,
+// who may start it anyway.
+export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea'; error: string }
+
+// An Idea's latest run, if it has one. `problem` says why a saved one can't
+// be shown.
+export type RunRead = { run: SkillRun; problem: null } | { run: null; problem: string | null }
+
+// A project's Skill runs at a glance: the ones that haven't ended, the Ideas
+// whose saved run can't be read, and when a turn that could write last ended,
+// which is when the project is read again.
+export type RunsOverview = { unfinished: { idea: number; state: RunState }[]; damaged: number[]; lastWriteAt: string | null }
+
 export type ActionResult =
   | { ok: true; message: string }
   | { ok: false; error: string; stale?: { title: string; body: string; name: string; score: number } }

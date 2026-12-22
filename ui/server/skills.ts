@@ -1,0 +1,127 @@
+// The fixed list of skills the UI can run. The browser names an entry and an
+// Idea; everything a run may do is decided here.
+
+import { join } from 'node:path'
+
+import type { Command } from './commands.ts'
+import type { ChangeFormat } from './reply.ts'
+import { IDEA_STATUSES } from './derive.ts'
+import { isClosingStatus } from './shared.ts'
+import type { Change, IdeaState, IdeaStatus, RunnableSkill } from './types.ts'
+
+export type SkillTarget = {
+  idea: number
+  // The project's repo as `owner/name`, and the one it publishes releases to
+  // when that is another.
+  repo: string
+  releasesRepo: string | null
+  pluginRoot: string
+}
+
+type Entry = {
+  // The plugin's skill.
+  skill: string
+  args: (target: SkillTarget) => string
+  // What a turn may run until the user accepts a proposal: nothing here writes.
+  readCommands: (target: SkillTarget) => Command[]
+  change: (target: SkillTarget) => ChangeFormat
+  // What accepting a change adds to those commands, for one turn: the exact
+  // words that make this change to the Idea as it is now, and nothing else.
+  // `labels` are the repo's labels for Ideas.
+  writeCommands: (change: Change, idea: IdeaState, labels: readonly string[]) => Command[]
+  // The plugin's skills that turn needs to make the change.
+  writeSkills: readonly string[]
+}
+
+const statusOf = (raw: unknown): IdeaStatus | null => IDEA_STATUSES.find(one => one === raw) ?? null
+
+// The one status an Idea carries; null when it carries none, or several.
+export const singleStatus = ({ statuses }: IdeaState): IdeaStatus | null => (statuses.length === 1 ? (statuses[0] ?? null) : null)
+
+// Whether the Idea is as a change should leave it: that status and no other,
+// and its Issue open or closed to match.
+export const isAsChanged = ({ to }: Change, idea: IdeaState): boolean => singleStatus(idea) === to && idea.isOpen !== isClosingStatus(to)
+
+// The sync-shipped script of the plugin at `pluginRoot`, with forward
+// slashes: a listed command is matched word for word, and this is the word.
+export const syncShippedScript = (pluginRoot: string): string =>
+  join(pluginRoot, 'skills', 'engineering', 'sync-shipped', 'scripts', 'sync-shipped.mjs').replaceAll('\\', '/')
+
+// The commands under "On GitHub" in /check-idea's SKILL.md; keep the two in
+// step. No `gh api`: the same command can write.
+const ideaReadCommands = ({ idea, repo, releasesRepo, pluginRoot }: SkillTarget): Command[] => {
+  const issues = ['gh', 'issue', 'list', '--state', 'all', '--limit', '200', '--search']
+  const releases = ['gh', 'release', 'list', '--limit', '100', '--json', '<fields>']
+  const syncScript = syncShippedScript(pluginRoot)
+
+  return [
+    ['gh', 'repo', 'view', '--json', '<fields>'],
+    ['gh', 'issue', 'view', '<n>', '--json', '<fields>'],
+    [...issues, `parent-issue:${repo}#<n>`, '--json', '<fields>'],
+    [...issues, '<n> in:body', '--json', '<fields>'],
+    ['gh', 'pr', 'list', '--state', 'all', '--limit', '100', '--search', '<n>', '--json', '<fields>'],
+    ['gh', 'pr', 'view', '<n>', '--json', '<fields>'],
+    releases,
+    ...(releasesRepo === null ? [] : [[...releases, '--repo', releasesRepo]]),
+    ['git', 'ls-remote', '--heads', 'origin'],
+    ['git', 'fetch', 'origin', '--tags'],
+    ['git', 'log', '--oneline', 'origin/<branch>..origin/<branch>'],
+    ['git', 'tag', '--contains', '<commit>'],
+    ['git', 'branch', '-vv'],
+    ['git', 'worktree', 'list'],
+    ['node', syncScript, String(idea), '--preview'],
+  ]
+}
+
+const IDEA_LABELS = ['idea', ...IDEA_STATUSES.map(status => `idea:${status}`)]
+
+// The write commands of the tracker doc's "Set status", for one move.
+const statusCommands = ({ idea, to }: Change, { statuses, isOpen }: IdeaState, labels: readonly string[]): Command[] => {
+  const id = String(idea)
+  const label = `idea:${to}`
+
+  return [
+    ['gh', 'label', 'list', '--search', 'idea'],
+    // The tracker doc has every missing Idea label made before the first write.
+    ...IDEA_LABELS.filter(name => !labels.includes(name)).map(name => ['gh', 'label', 'create', name]),
+    ['gh', 'issue', 'edit', id, ...statuses.filter(one => one !== to).flatMap(one => ['--remove-label', `idea:${one}`]), '--add-label', label],
+    // Closing one that is closed does nothing, and the tracker doc says so.
+    ...(isClosingStatus(to) ? [['gh', 'issue', 'close', id, '--reason', 'completed']] : isOpen ? [] : [['gh', 'issue', 'reopen', id]]),
+  ]
+}
+
+// A status change of the Idea the run is about. Whether the Idea really has
+// the status it is said to have is checked against GitHub in runs.ts.
+const statusChange = ({ idea }: SkillTarget): ChangeFormat => ({
+  about: 'The status move this question proposes: the Idea, the status it carries now (null when it carries none, or several) and the new one.',
+  schema: {
+    type: 'object',
+    properties: {
+      idea: { type: 'integer', const: idea },
+      from: { anyOf: [{ type: 'null' }, { type: 'string', enum: IDEA_STATUSES }] },
+      to: { type: 'string', enum: IDEA_STATUSES.filter(one => one !== 'rejected' && one !== 'planning') },
+    },
+    required: ['idea', 'from', 'to'],
+    additionalProperties: false,
+  },
+  parse: raw => {
+    const from = statusOf(raw.from)
+    const to = statusOf(raw.to)
+    const isKnown = (from !== null || raw.from === null) && to !== null && to !== 'rejected' && to !== 'planning'
+
+    return raw.idea === idea && isKnown && from !== to ? { kind: 'idea-status', idea, from, to } : null
+  },
+})
+
+export const SKILLS: Record<RunnableSkill, Entry> = {
+  check: {
+    skill: 'check-idea',
+    args: ({ idea }) => String(idea),
+    readCommands: ideaReadCommands,
+    change: statusChange,
+    writeCommands: statusCommands,
+    writeSkills: ['set-idea-status'],
+  },
+}
+
+export const isRunnable = (name: unknown): name is RunnableSkill => typeof name === 'string' && Object.hasOwn(SKILLS, name)

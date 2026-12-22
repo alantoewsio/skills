@@ -1,0 +1,105 @@
+// A stand-in for the `claude` program: it prints output recorded from Claude
+// Code 2.1.353 (shortened, ids and paths made up) and drives the tool it was
+// given on the command line, as the real one does. STAND_IN names a JSON file
+// with what to do. CommonJS, so it runs from any folder.
+const { spawn } = require('node:child_process')
+const { readFileSync, writeFileSync } = require('node:fs')
+const { createInterface } = require('node:readline')
+
+const args = process.argv.slice(2)
+const plan = JSON.parse(readFileSync(process.env.STAND_IN, 'utf8'))
+const print = line => process.stdout.write(`${JSON.stringify(line)}\n`)
+let session_id = '00000000-0000-4000-8000-000000000001'
+
+const useTool = async calls => {
+  const { command, args: toolArgs } = JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers['dev-skills']
+  const tool = spawn(command, toolArgs, { stdio: ['pipe', 'pipe', 'inherit'] })
+  const waiting = new Map()
+  let id = 0
+
+  createInterface({ input: tool.stdout }).on('line', line => {
+    const message = JSON.parse(line)
+
+    waiting.get(message.id)(message.result)
+  })
+
+  const ask = (method, params) =>
+    new Promise(resolve => {
+      id += 1
+      waiting.set(id, resolve)
+      tool.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`)
+    })
+
+  await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'stand-in', version: '1' } })
+  tool.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`)
+  const { tools } = await ask('tools/list')
+  const results = []
+
+  for (const input of calls) {
+    const toolId = `toolu_${results.length}`
+
+    print({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: toolId, name: 'mcp__dev-skills__run', input }] }, parent_tool_use_id: null, session_id })
+    const result = await ask('tools/call', { name: 'run', arguments: input })
+
+    print({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: result.content[0].text, is_error: result.isError, tool_use_id: toolId }] }, parent_tool_use_id: null, session_id })
+    results.push({ text: `${result.isError ? 'error' : 'ok'}: ${result.content[0].text}`, url: null })
+  }
+
+  tool.stdin.end()
+  await new Promise(resolve => tool.on('close', resolve))
+
+  return { tools, results }
+}
+
+const main = async () => {
+  if (args.includes('auth')) {
+    return print({ loggedIn: true, authMethod: 'claude.ai' })
+  }
+
+  let input = ''
+
+  for await (const chunk of process.stdin) {
+    input += chunk
+  }
+
+  if (args.includes('--resume')) {
+    session_id = args[args.indexOf('--resume') + 1]
+  }
+
+  writeFileSync(`${process.env.STAND_IN}.seen`, JSON.stringify({ args, input, cwd: process.cwd(), env: Object.keys(process.env) }))
+  print({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id, tools: ['Glob', 'Grep', 'Read', 'StructuredOutput', 'mcp__dev-skills__run'], mcp_servers: [{ name: 'dev-skills', status: 'connected', source: 'dynamic' }], model: 'claude-haiku-5-5', permissionMode: 'dontAsk' })
+
+  if (plan.isEndless) {
+    // A program it started, which would outlive it. Node ends its children
+    // with itself on Windows, unless they are detached; Claude Code isn't Node.
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: process.platform === 'win32', windowsHide: true })
+
+    writeFileSync(`${process.env.STAND_IN}.pids`, JSON.stringify([process.pid, child.pid]))
+    setInterval(() => undefined, 1000)
+
+    return
+  }
+
+  if (plan.isSignedOut) {
+    print({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'Not logged in · Please run /login' }] }, error: 'authentication_failed', session_id })
+    print({ type: 'result', subtype: 'success', is_error: true, num_turns: 1, result: 'Not logged in · Please run /login', session_id, total_cost_usd: 0, permission_denials: [] })
+    process.exitCode = 1
+
+    return
+  }
+
+  const { tools, results } = await useTool(plan.calls)
+
+  print({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    num_turns: 3,
+    result: '',
+    session_id,
+    permission_denials: [],
+    structured_output: plan.reply ?? { message: tools.map(tool => tool.name).join(), evidence: results, isFinished: true, questions: [] },
+  })
+}
+
+main()

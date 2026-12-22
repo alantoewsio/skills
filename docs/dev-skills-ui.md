@@ -6,7 +6,7 @@ The dev-skills UI is a browser page for the projects you work on with dev-skills
 
 Every project you have run `/dev-skills-ui` from is listed on the homepage (`/`), most recently used first, with its folder and whether its default branch is behind GitHub. Each project lives at its own address: `/<repo>/` first, then `/<owner>-<repo>/` when two projects share a repo name, then a `-2` suffix. Open projects sit in tabs across the top.
 
-A project page has five sections:
+A project page has six sections:
 
 | Section | What it shows |
 | --- | --- |
@@ -14,15 +14,33 @@ A project page has five sections:
 | **Branches** | Local branches with their last commit and how far each is ahead of or behind its upstream. |
 | **Pull requests** | Open, closed or all pull requests. Pick one to read its conversation and its changed files as a file tree and a diff (unified or split), then **Approve** or **Request changes**. |
 | **Issues** | Issues filtered by state and by kind (tickets or other), each with a track of where it stands (filed, branch, pull request, review, merged, closed, shipped). **File Issue** files a new one. |
-| **Ideas** | The **Idea Backlog** by Score. Pick an Idea to see its track through grooming, its tickets in the order they get built (each with its status and the pull requests that close it, which open on their diff), the pull requests that build it, vote it up or down, set its Score, edit it, and copy the next skill to run for it. The **+** button adds one. |
+| **Ideas** | The **Idea Backlog** by Score. Pick an Idea to see its track through grooming, its tickets in the order they get built (each with its status and the pull requests that close it, which open on their diff), the pull requests that build it, vote it up or down, set its Score, edit it, and copy the next skill to run for it. **Check** has your own Claude or Codex judge whether its status is right. The **+** button adds one. |
+| **Settings** | Whether **Skill runs** are on, in Claude or Codex, and with which model, for the machine and for this project, and whether each is installed and signed in. |
 
-Reads come from `git` and `gh` in the project's folder, and from your tracker doc's own **Idea operations** commands. Writes go through a fixed set of actions: adding, editing and voting on Ideas (through the tracker doc's commands), filing an Issue and reviewing a pull request (through `gh`), and updating the default branch (through `git`). The UI never runs a skill and no skill knows the UI exists ([ADR 0006](../.agents/adr/0006-harness-specific-helpers-over-neutral-skills.md)); it writes to GitHub directly by design ([ADR 0008](../.agents/adr/0008-dev-skills-ui-may-write-github-directly.md)).
+Reads come from `git` and `gh` in the project's folder, and from your tracker doc's own **Idea operations** commands. Writes go through a fixed set of actions: adding, editing and voting on Ideas (through the tracker doc's commands), filing an Issue and reviewing a pull request (through `gh`), and updating the default branch (through `git`). No skill knows the UI exists ([ADR 0006](../.agents/adr/0006-harness-specific-helpers-over-neutral-skills.md)); it writes to GitHub directly by design ([ADR 0008](../.agents/adr/0008-dev-skills-ui-may-write-github-directly.md)).
+
+A **Skill run** is a skill the UI starts in your own installed Claude or Codex, on your own login ([ADR 0010](../.agents/adr/0010-the-dev-skills-ui-runs-skills-through-the-users-own-harness.md)). Skill runs are off until you turn them on in **Settings**.
+
+The first one is **Check**, on every Idea's page except one that was merged away. It runs `/check-idea` on that Idea and shows what the agent does, then its answer: the evidence, and whether the status is right. When it is wrong, the page shows the status it proposes:
+
+- **Accept** lets the agent make that one change to that one Idea, through `set-idea-status`. Then the server reads the Idea itself and shows the status it really has.
+- **Decline** ends the check and changes nothing.
+- **Send** gives it an answer in your own words, such as what it missed. That leads to a new proposal and never to a write, whatever you type.
+
+**Stop** ends a check that is still working. If it was making a change, the page says what was and wasn't written. The Ideas list marks an Idea whose check needs your answer. Earlier questions stay on the page, collapsed, with what you answered. You can leave the page and come back, or open it in a second tab, and find the same check. A check also outlives the server: after `/dev-skills-ui stop`, a plugin update or a crash, it is back where it was, and a turn that was cut off has a **Retry** button.
+
+The questions a Skill run asks together are a **Round**. Check asks one at a time, but the page can take a Round of many, for the skills that come later. Each question then has its recommended answer, the other choices, and **In my own words**:
+
+- **Accept all** gives the recommended answer to the questions you haven't answered and leaves the others alone.
+- **Submit** turns on once every question is answered. If you accepted a change, the page shows it again right above the button, and the button says so.
+- **Reply without finishing** asks or tells the agent something first. Your answers are kept, and nothing is written.
 
 ## When to reach for it
 
 - You want to look over a project's state without spending a chat turn on it: what is open, what CI said, what shipped since the last release.
 - You review pull requests and want a diff with a file tree, outside the terminal.
 - You keep several projects on one machine and want them in one place.
+- You doubt that an Idea's status is right and want the evidence, without starting a session.
 - You want to vote on or tidy Ideas while a long session is busy.
 
 For grooming, building or shipping, run the skills in Claude Code as usual: the Ideas section copies the right command for you.
@@ -43,11 +61,47 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 
 **Who can open it?** Only a browser holding the access token. The page `/dev-skills-ui` opens carries the token in its address once; the server trades it for a cookie and drops it from the address. Every write must also come from the page itself.
 
-**Is it safe to `listen` on the network?** It has no TLS, so the token and everything you read cross the network in the clear: the command warns you each time. Starting or restarting it beyond localhost always makes a new token, and so does coming back to localhost afterwards.
+**Is it safe to `listen` on the network?** It has no TLS, so the token and everything you read cross the network in the clear. Anyone who gets the token can also turn on Skill runs and start an agent on your machine. The command warns you of both each time. Starting or restarting it beyond localhost always makes a new token, and so does coming back to localhost afterwards.
 
 **Why did it restart?** The server restarts when you ask for a different address or port, or when the plugin has been updated since it started. Otherwise `/dev-skills-ui` reuses the running server and only opens the page.
 
-**When does it stop on its own?** After 30 minutes with no requests.
+**How do the machine and project settings fit together?** **This machine** sets the defaults, and **This project** overrides them one by one. Pick **Machine default** to drop an override. With no model named, the harness uses its own setting; a project can also pick, say, **Claude's own setting** while the machine names a model. They are saved in the plugin's data folder, apart from the server's address and token, so changing one never touches the other.
+
+**Which harness does a check use, Claude or Codex?** The one **Settings** names. With none named, the one installed; with both installed, the page asks you to pick one first. A check keeps the harness it started with, even if you change the setting meanwhile.
+
+**Settings says Claude isn't signed in, but I use it every day.** Being signed in to the Claude desktop app doesn't sign in the `claude` program. Run `claude auth login` in a terminal and come back to the page, which checks again. The check also ignores the session that started the server, including its login. For Codex, run `codex login`.
+
+**Settings says Skill runs would be billed to an API key.** For Codex, it was signed in with a key: run `codex logout`, then `codex login`, to use your ChatGPT plan. Codex runs never take a key from `OPENAI_API_KEY` or `CODEX_API_KEY`. Claude uses an API key over your subscription whenever it has one, most often from the `ANTHROPIC_API_KEY` variable. Unset it, run `/dev-skills-ui stop`, and start the UI from a new session. A key set in Claude's own settings files doesn't count, because Skill runs leave those files out. The page asks before every turn that would be billed to a key, not only before the first: if a key appears partway through a check, answering, replying or **Retry** asks first, and once you agree it doesn't ask again for that check.
+
+**What can a check do on my machine?** Read, and nothing else until you accept a proposal. It changes none of your working files. The one command that writes anything locally is `git fetch origin --tags`, which updates your clone's copy of GitHub's branches and tags, as any fetch does. The agent has no shell. It can read files in the project and in the plugin's own folder, and it can ask for commands from a fixed list: the reads that `/check-idea` names, that fetch, and the sync script's preview of that one Idea. The server compares every word of a command with that list, so extra options, pipes and other commands are refused, and the page shows what was refused. Your own Claude settings, permission rules, hooks and MCP servers are left out, and so are the project's. Codex can't start without your own settings file, so its shell, file tools, sub-agents, web search, hooks and plugins are turned off, each MCP server named there is turned off by name, and the project counts as untrusted, so its `.codex` folder is ignored. Codex approves nothing in a check: it asks the server for every command and file, and a turn that does anything else is ended. The server refuses a network path, a device name, a file's hidden stream or a Windows short name by its spelling, without looking it up, since looking up a network path already connects to that machine.
+
+**What does Accept allow?** The change you were shown, on that Idea, for the agent's next turn only: swapping the status label, closing or reopening the Issue to match, and creating the Idea labels the repo lacks, as the tracker doc says to before a first write. The server writes out those exact commands itself, from the proposal's data and the Idea as it is on GitHub, never from the agent's text. Any other write is refused, and the turn after it can only read again. A proposal for another Idea, from a status the Idea doesn't have, or to `rejected` fails the check, so there is nothing to accept.
+
+**Does Accept all accept a change too?** Yes, when a question you haven't answered proposes one. The page says so beside the button, and again above **Submit**. Nothing is sent or written until you submit, so you can still pick another answer.
+
+**Are my answers saved before I submit?** Yes, as you give them, so they survive a reload or a server restart. After a reply without finishing, the agent may change a question; that one needs a new answer, and the unchanged ones keep theirs.
+
+**I accepted, and got a new proposal instead.** The Idea's status, links or open state changed after the check read it. Nothing was written, and the new proposal goes by what the Idea has now.
+
+**It says the change wasn't written, or only part of it.** The page goes by what GitHub has, not by what the agent says. Open **What it did** for the reason, then use **Check again**.
+
+**It says that question is no longer waiting for an answer.** You, or a second tab, already answered it. The page then shows where the check stands.
+
+**Which model does a check use?** The one named in **Settings**. With none named, Codex uses the model in its own settings, and Claude the one you picked in Claude: the server reads the `model` line of Claude's `settings.json`, and nothing else from that file, because a check otherwise leaves your settings out. Other settings there, such as the effort level, don't apply.
+
+**The check failed.** The page shows the harness's own error, such as a usage limit or a model you can't use, and links to **Settings**. **Retry** tries that turn again in the same conversation; **Check again** starts over.
+
+**The server stopped while a check was working.** Stopping the server, for `/dev-skills-ui stop`, an update or the idle shutdown, ends Claude or Codex and everything it started, the commands the server was running for Codex included, and keeps the check. So does a crash, or a server that is killed outright: the harness, those commands and what they started end with it. When the server is back, a check that was waiting for your answer still waits at the same question, and one that was working says it was interrupted. **Retry** goes on in the same conversation.
+
+**It was interrupted while making a change.** Before you click anything, the page reads the Idea on GitHub and says what was and wasn't written. **Retry** never makes the change again by itself. If it wasn't written, it asks you the same question again, and only a new **Accept** writes. If it was, the check finishes. If the Idea has changed since, the agent reads it again and proposes anew.
+
+**It says the last check of an Idea can't be read.** Its saved file is damaged, or comes from another version of the plugin. The rest of the project is fine. **Check** starts a new one, which replaces that file.
+
+**Does the UI see my login?** No. It asks Claude's own `claude auth status`, or `codex login status`, whether you are signed in and how you are billed, and keeps nothing else from the answer: not your email, not your organization, and never a token.
+
+**Which Codex version does it work with?** It was checked with Codex CLI 0.163.0. Codex's tools are turned off one by one, so a later version may bring a new one; a check then ends with an error that names what Codex used, instead of letting it through.
+
+**When does it stop on its own?** After 30 minutes with no requests and no check working. A check that waits for your answer doesn't keep it up: it is saved, and comes back with the server.
 
 **The port is taken.** The command says so and changes nothing. Pick another with `/dev-skills-ui port <n>`.
 
@@ -70,4 +124,8 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 - `/dev-skills-ui` opens the project's page in your browser, and the reply names the address.
 - The homepage lists every project you have started it from.
 - Voting on an Idea in the UI changes its Score on the tracker, and the change shows in the dev-skills pane after the next turn.
+- **Settings** shows Skill runs off the first time you open it, and says whether Claude and Codex are installed and signed in.
+- **Check** on an Idea ends with evidence and an answer, and nothing on GitHub changes until you press **Accept**.
+- After **Accept**, the Idea's status and track on the page change without a reload.
+- After `/dev-skills-ui stop` and `/dev-skills-ui` again, a check that was waiting for your answer is still there, at the same question.
 - Opening the address from another browser, without the token, is refused.

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Check Idea"
+  short_description: "Check whether an Idea's status is right"
+policy:
+  allow_implicit_invocation: false

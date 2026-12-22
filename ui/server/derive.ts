@@ -1,6 +1,7 @@
 // Derived views: pure functions over what git and gh returned, so the HTTP
 // API tests check them through the server without reaching in here.
 
+import { isClosingStatus } from './shared.ts'
 import type {
   Branch,
   Idea,
@@ -17,7 +18,7 @@ import type {
   Track,
 } from './types.ts'
 
-const IDEA_STATUSES: readonly IdeaStatus[] = [
+export const IDEA_STATUSES: readonly IdeaStatus[] = [
   'new',
   'planning',
   'grooming',
@@ -136,7 +137,7 @@ export const ideaTrack = (status: IdeaStatus, linked: readonly number[]): Track 
   const at = IDEA_TRACK.findIndex(step => step.key === shown)
   const isSpecSkipped = shown === 'has-tickets' && linked.length > 1
   const stateOf = (index: number): StepState => {
-    if (index < at || (index === at && (shown === 'done' || shown === 'shipped'))) {
+    if (index < at || (index === at && isClosingStatus(shown))) {
       return IDEA_TRACK[index]?.key === 'has-spec' && isSpecSkipped ? 'skipped' : 'done'
     }
 

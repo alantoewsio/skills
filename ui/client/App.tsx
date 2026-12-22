@@ -3,11 +3,12 @@
 // beside the picked item's detail. The homepage lists every project.
 import * as React from 'react'
 
-import { useProject, useProjects } from './api.ts'
+import { useProject, useProjects, useWaitingRuns } from './api.ts'
 import type { Project, ProjectSummary } from './api.ts'
 import { AddIdeaButton, Button, CopyCommand, FileIssueButton, FileIssueDialog, Filter, ItemList, Pager, ProjectSearch, ProjectTabs, behindText, useProjectDirectory } from './components.tsx'
 import { go, href, useRoute } from './router.ts'
 import type { Section } from './router.ts'
+import { SettingsBlock } from './settings.tsx'
 import {
   ACTIVE_IDEA,
   BranchTable,
@@ -36,6 +37,7 @@ const SECTIONS: { key: Section; label: string }[] = [
   { key: 'prs', label: 'Pull requests' },
   { key: 'issues', label: 'Issues' },
   { key: 'ideas', label: 'Ideas' },
+  { key: 'settings', label: 'Settings' },
 ]
 
 const count = (project: Project, section: Section): number | '' =>
@@ -90,7 +92,7 @@ export function App() {
         ) : project.data.missing ? (
           <MissingProject project={project.data} />
         ) : (
-          <ProjectView project={project.data} section={route.section} id={route.id} />
+          <ProjectView key={project.data.slug} project={project.data} section={route.section} id={route.id} />
         )}
       </main>
     </div>
@@ -172,6 +174,7 @@ function MissingProject({ project }: { project: Project }) {
 function ProjectView({ project, section, id }: { project: Project; section: Section; id: string | null }) {
   const [isFiling, setFiling] = React.useState(false)
   const [openPr, setOpenPr] = React.useState<PR | null>(null)
+  const waitingRuns = useWaitingRuns(project.slug)
 
   return (
     <>
@@ -201,7 +204,12 @@ function ProjectView({ project, section, id }: { project: Project; section: Sect
       )}
       {section === 'prs' && <PrSplit project={project} id={id} />}
       {section === 'issues' && <IssueSplit project={project} id={id} onOpenPr={setOpenPr} />}
-      {section === 'ideas' && <IdeaSplit project={project} id={id} onOpenPr={setOpenPr} />}
+      {section === 'ideas' && <IdeaSplit project={project} id={id} waitingRuns={waitingRuns} onOpenPr={setOpenPr} />}
+      {section === 'settings' && (
+        <div className="a-pad">
+          <SettingsBlock key={project.slug} project={project} />
+        </div>
+      )}
       <FileIssueDialog project={project} open={isFiling} onOpenChange={setFiling} />
       <PrDialog project={project} pr={openPr} onClose={() => setOpenPr(null)} />
     </>
@@ -306,7 +314,13 @@ const matchesIdeaFilter = (status: string, filter: IdeaFilter): boolean =>
   filter === 'all' ||
   (filter === 'active' ? ACTIVE_IDEA.has(status) : filter === 'rejected' ? status === 'rejected' || status === 'merged' : status === filter)
 
-function IdeaSplit({ project, id, onOpenPr }: { project: Project; id: string | null; onOpenPr: (pr: PR) => void }) {
+function IdeaSplit({ project, id, waitingRuns, onOpenPr }: {
+  project: Project
+  id: string | null
+  // The Ideas with a Skill run that waits for an answer.
+  waitingRuns: ReadonlySet<number>
+  onOpenPr: (pr: PR) => void
+}) {
   const [filter, setFilter] = React.useState<IdeaFilter>('active')
   const ideas = project.ideas.filter(idea => matchesIdeaFilter(idea.status, filter))
   const idea = project.ideas.find(one => String(one.id) === id) ?? ideas[0]
@@ -339,7 +353,7 @@ function IdeaSplit({ project, id, onOpenPr }: { project: Project; id: string | n
             items={ideas.map(one => ({ ...one, value: String(one.id) }))}
             value={idea ? String(idea.id) : null}
             onChange={value => value && go(project.slug, 'ideas', value)}
-            render={one => <IdeaRow idea={one} />}
+            render={one => <IdeaRow idea={one} isRunWaiting={waitingRuns.has(one.id)} />}
             empty="No Ideas match."
           />
         </>

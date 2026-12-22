@@ -1,0 +1,273 @@
+// Claude Code as a harness: the user's own `claude`, in print mode.
+//
+// It gets no shell. Its built-in tools are cut down to reading files, in the
+// project and the plugin only, and commands go through our own tool
+// (command-tool.ts), which holds the turn's list. Claude Code's permission
+// rules match a command by its start and let some commands through unasked,
+// so they are not what holds it here.
+
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { isAllowed, shown, TOOL_NAME } from './commands.ts'
+import type { Command } from './commands.ts'
+import type { Deps } from './deps.ts'
+import { isModel } from './harness.ts'
+import type { Harness, TurnEnd, TurnEvents, TurnRequest } from './harness.ts'
+import { harnessEnv } from './programs.ts'
+import type { Billing, RunStep } from './types.ts'
+
+const COMMAND_TOOL = fileURLToPath(new URL('./command-tool.ts', import.meta.url))
+const SERVER = 'dev-skills'
+const RUN_TOOL = `mcp__${SERVER}__${TOOL_NAME}`
+const FILE_TOOLS = ['Read', 'Glob', 'Grep']
+
+const billingOf = (status: Record<string, unknown>): Billing => {
+  // A Console login reads as `claude.ai` too, but names the key it made.
+  if (typeof status.apiKeySource === 'string' || status.authMethod === 'api_key' || status.authMethod === 'api_key_helper') {
+    return 'api-key'
+  }
+
+  return status.authMethod === 'claude.ai' ? 'subscription' : 'other'
+}
+
+// The model the user picked in Claude itself. It is kept in their settings
+// file, which a run leaves out, so this one value is read from it and named
+// on the command line. An ANTHROPIC_MODEL variable still reaches Claude and
+// wins over that file, as it does in the user's own sessions.
+const ownModel = async (deps: Deps): Promise<string | null> => {
+  if (deps.env.ANTHROPIC_MODEL) {
+    return null
+  }
+
+  const folder = deps.env.CLAUDE_CONFIG_DIR || join(deps.env.USERPROFILE || deps.env.HOME || homedir(), '.claude')
+
+  try {
+    const { model } = JSON.parse(await deps.files.read(join(folder, 'settings.json'))) as { model?: unknown }
+
+    return isModel(model) && model !== '' ? model : null
+  } catch {
+    // No settings file: Claude's default.
+    return null
+  }
+}
+
+const argvOf = (deps: Deps, request: TurnRequest, model: string | null): string[] => [
+  'claude',
+  '--print',
+  // Neither the user's nor the project's settings, rules, hooks and MCP
+  // servers. `--restricted` also keeps the file tools inside the working folders.
+  '--restricted',
+  '--setting-sources',
+  '',
+  '--strict-mcp-config',
+  '--mcp-config',
+  JSON.stringify({
+    mcpServers: {
+      [SERVER]: {
+        type: 'stdio',
+        command: process.execPath,
+        args: [COMMAND_TOOL, '--cwd', request.cwd, '--commands', JSON.stringify(request.commands)],
+        alwaysLoad: true,
+      },
+    },
+  }),
+  '--plugin-dir',
+  deps.pluginRoot,
+  '--add-dir',
+  deps.pluginRoot,
+  '--tools',
+  [...FILE_TOOLS, ...(request.skills.length === 0 ? [] : ['Skill'])].join(','),
+  '--allowedTools',
+  [RUN_TOOL, ...request.skills.map(skill => `Skill(dev-skills:${skill})`)].join(','),
+  // What isn't allowed is refused, never asked.
+  '--permission-mode',
+  'dontAsk',
+  '--permission-prompts',
+  'none',
+  '--output-format',
+  'stream-json',
+  '--verbose',
+  '--json-schema',
+  JSON.stringify(request.schema),
+  '--append-system-prompt',
+  request.instructions,
+  ...(model === null ? [] : ['--model', model]),
+  ...(request.conversation === null ? [] : ['--resume', request.conversation]),
+]
+
+type Block = { type?: string; id?: string; name?: string; text?: string; input?: Record<string, unknown>; tool_use_id?: string; is_error?: boolean }
+type Line = {
+  type?: string
+  subtype?: string
+  session_id?: string
+  is_error?: boolean
+  result?: unknown
+  errors?: unknown
+  structured_output?: unknown
+  permission_denials?: { tool_use_id?: string }[]
+  message?: { content?: Block[] | string }
+}
+
+const stepOf = (block: Block, commands: readonly Command[]): RunStep | null => {
+  const { id = '', input = {} } = block
+
+  if (block.type === 'text') {
+    return (block.text ?? '').trim() === '' ? null : { id, kind: 'note', text: (block.text ?? '').trim(), isRefused: false }
+  }
+
+  // Its structured reply arrives as a tool call too.
+  if (block.type !== 'tool_use' || block.name === 'StructuredOutput') {
+    return null
+  }
+
+  if (block.name === RUN_TOOL) {
+    const argv = Array.isArray(input.argv) ? input.argv : [JSON.stringify(input)]
+
+    return { id, kind: 'command', text: shown(argv), isRefused: !isAllowed(commands, argv) }
+  }
+
+  const what = [input.file_path, input.pattern, input.path, input.skill].filter(one => typeof one === 'string').join(' in ')
+
+  return { id, kind: 'tool', text: `${block.name} ${what}`.trim(), isRefused: false }
+}
+
+const errorOf = (last: Line | null, stderr: string, code: number): string => {
+  const said = [last?.result, ...(Array.isArray(last?.errors) ? last.errors : [])].filter(one => typeof one === 'string' && one.trim() !== '')
+
+  return said.join('\n') || stderr.trim() || (last?.subtype ? `Claude stopped: ${last.subtype.replaceAll('_', ' ')}.` : `Claude ended without a reply (exit code ${code}).`)
+}
+
+// Reads the lines Claude prints, one JSON object each.
+const createReader = (commands: readonly Command[], events: TurnEvents) => {
+  const steps = new Map<string, RunStep>()
+  let last: Line | null = null
+  let conversation = ''
+  let texts = 0
+
+  const refuse = (id: string | undefined) => {
+    const step = steps.get(id ?? '')
+
+    if (step !== undefined && !step.isRefused) {
+      const refused = { ...step, isRefused: true }
+
+      steps.set(step.id, refused)
+      events.onStep(refused)
+    }
+  }
+
+  return {
+    onLine: (text: string) => {
+      let line: Line
+
+      try {
+        line = JSON.parse(text) as Line
+      } catch {
+        return
+      }
+
+      if (typeof line.session_id === 'string' && line.session_id !== conversation) {
+        conversation = line.session_id
+        events.onConversation(conversation)
+      }
+
+      if (line.type === 'assistant' && Array.isArray(line.message?.content)) {
+        for (const block of line.message.content) {
+          const step = stepOf(block, commands)
+
+          if (step !== null) {
+            texts += 1
+            const known = { ...step, id: step.id || `text-${texts}` }
+
+            steps.set(known.id, known)
+            events.onStep(known)
+          }
+        }
+      }
+
+      if (line.type === 'result') {
+        last = line
+        line.permission_denials?.forEach(denied => refuse(denied.tool_use_id))
+      }
+    },
+    end: (code: number, stderr: string): TurnEnd =>
+      last !== null && last.is_error !== true && last.structured_output !== undefined
+        ? { reply: last.structured_output }
+        : last !== null && last.is_error !== true && last.subtype === 'success'
+          ? { reply: null }
+          : { error: errorOf(last, stderr, code) },
+  }
+}
+
+export const claude: Harness = {
+  id: 'claude',
+  status: async deps => {
+    const about = {
+      id: 'claude',
+      name: 'Claude',
+      loginCommand: 'claude auth login',
+      planName: 'Claude subscription',
+      apiKeyHelp: 'If a variable such as ANTHROPIC_API_KEY holds the key, unset it and restart the UI from a new session.',
+    } as const
+    // Without the user's setting files, as a Skill run starts it: an API key
+    // set in one of them is not what a run would be billed to.
+    const result = await deps.run(['claude', '--setting-sources', '', 'auth', 'status'], { cwd: deps.dataDir, env: harnessEnv(deps.env) })
+
+    if (result.isNotFound) {
+      return { ...about, state: 'not-installed', billing: null }
+    }
+
+    // Signed out, it exits with 1 and still prints its status. The account
+    // details in it (email, organization) go no further.
+    let status: Record<string, unknown> | null = null
+
+    try {
+      status = JSON.parse(result.stdout) as Record<string, unknown> | null
+    } catch {
+      // Not a status: a version without the command, or a failure.
+    }
+
+    return status?.loggedIn === true
+      ? { ...about, state: 'signed-in', billing: billingOf(status) }
+      : { ...about, state: status?.loggedIn === false ? 'signed-out' : 'unknown', billing: null }
+  },
+  turn: (deps, request, events) => {
+    const reader = createReader(request.commands, events)
+    const { input } = request
+    let isStopped = false
+    let stopProgram: (() => Promise<void>) | null = null
+
+    const run = async (): Promise<TurnEnd> => {
+      const model = request.model ?? (await ownModel(deps))
+
+      if (isStopped) {
+        return { error: 'Stopped.' }
+      }
+
+      const program = deps.stream(argvOf(deps, request, model), {
+        cwd: request.cwd,
+        env: harnessEnv(deps.env),
+        // On stdin, so what the user or an Issue wrote is never on a command line.
+        input: 'skill' in input ? `/dev-skills:${input.skill} ${input.args}` : input.text,
+        onLine: reader.onLine,
+      })
+
+      stopProgram = program.stop
+      const { code, stderr } = await program.done
+
+      return reader.end(code, stderr)
+    }
+
+    const done = run()
+
+    return {
+      done,
+      stop: async () => {
+        isStopped = true
+        await stopProgram?.()
+        await done
+      },
+    }
+  },
+}

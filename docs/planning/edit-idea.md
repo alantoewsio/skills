@@ -25,7 +25,8 @@ For the other status moves:
 | To `has-tickets` | [to-tickets-idea](https://aihero.dev/skills-to-tickets-idea) |
 | To `development` | [implement-idea](https://aihero.dev/skills-implement-idea) or [implement-spec-idea](https://aihero.dev/skills-implement-spec-idea) |
 | To `done` or `shipped` | [sync-shipped](https://aihero.dev/skills-sync-shipped), once the work is merged or released |
-| Any status that is simply wrong | A correction through [set-idea-status](https://aihero.dev/skills-set-idea-status), with your evidence and your yes |
+| A status you doubt | [check-idea](https://aihero.dev/skills-check-idea), which finds the evidence and proposes the right one |
+| A status you know is wrong | A correction through [set-idea-status](https://aihero.dev/skills-set-idea-status), with your evidence and your yes |
 
 ## Prerequisites
 

@@ -5,6 +5,7 @@
 import childProcess from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
+import { basename } from "node:path";
 
 const file = process.env.SYNC_SHIPPED_FAKE;
 const state = JSON.parse(readFileSync(file, "utf8"));
@@ -110,10 +111,14 @@ function git(argv) {
   return answer(1, "", `the fake git has no answer for: ${argv.join(" ")}`);
 }
 
+// The script starts programs by their full path: each is answered by its
+// name, and recorded as it was named.
 childProcess.spawnSync = (command, argv, options = {}) => {
   if (options.shell) throw new Error("commands must not run through a shell");
-  state.ran.push([command, ...argv]);
-  const result = command === "gh" ? gh(argv) : command === "git" ? git(argv) : answer(1, "", `unexpected command ${command}`);
+  const name = basename(command).replace(/\.exe$/i, "");
+  state.ran.push([name, ...argv]);
+  state.spawned = [...(state.spawned ?? []), command];
+  const result = name === "gh" ? gh(argv) : name === "git" ? git(argv) : answer(1, "", `unexpected command ${command}`);
   save();
   return result;
 };

@@ -1,0 +1,894 @@
+// Skill runs: starting one, following its turns, and ending it. Each Idea has
+// one saved run, its latest, in a file of its own in the data folder. A run is
+// saved after every change, so a reload, a second tab or the next server reads
+// the same one.
+
+import { createHash, randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+
+import type { Command } from './commands.ts'
+import type { Deps } from './deps.ts'
+import type { Harness, RunningTurn, TurnEnd, TurnRequest } from './harness.ts'
+import { harnessOf, harnessStatuses } from './harness-list.ts'
+import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
+import type { FoundIdea } from './project.ts'
+import type { Entry } from './registry.ts'
+import { INSTRUCTIONS, parseReply, replySchema } from './reply.ts'
+import { parseRun } from './saved-run.ts'
+import { ANSWER_LENGTH } from './shared.ts'
+import { readSettings } from './settings.ts'
+import { isAsChanged, isRunnable, singleStatus, SKILLS } from './skills.ts'
+import type { SkillTarget } from './skills.ts'
+import type { Answer, Change, Drafts, HarnessId, IdeaState, RunnableSkill, RunRead, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Written } from './types.ts'
+
+const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
+const STEPS_KEPT = 500
+const STEP_TEXT_KEPT = 1_000
+
+export const isEnded = (run: SkillRun): boolean => FINAL.includes(run.state)
+
+export type StartRequest = {
+  skill: RunnableSkill
+  idea: number
+  // The user has agreed to a run that is not billed to their subscription.
+  isBillingAccepted: boolean
+}
+
+// Exactly these fields: a request that carries anything else, such as a
+// prompt or a command, is refused rather than partly read.
+export const parseStart = (raw: unknown): StartRequest | null => {
+  if (typeof raw !== 'object' || raw === null) {
+    return null
+  }
+
+  const { skill, idea, isBillingAccepted = false, ...rest } = raw as Record<string, unknown>
+
+  return Object.keys(rest).length === 0 && isRunnable(skill) && Number.isSafeInteger(idea) && (idea as number) > 0 && typeof isBillingAccepted === 'boolean'
+    ? { skill, idea: idea as number, isBillingAccepted }
+    : null
+}
+
+export type DraftRequest = { id: string; round: number; answers: Drafts }
+// A request that starts a turn. `isBillingAccepted` is as in StartRequest,
+// and holds for the rest of the run.
+type Billed = { isBillingAccepted: boolean }
+export type AnswerRequest = { id: string; round: number; answers: Answer[] } & Billed
+export type AsideRequest = DraftRequest & { text: string } & Billed
+export type RetryRequest = { id: string; round: number } & Billed
+
+// The user's yes to billing, and the rest of the request; null when the yes
+// isn't a yes or a no.
+const billedOf = (raw: unknown): { isBillingAccepted: boolean; rest: Record<string, unknown> } | null => {
+  if (typeof raw !== 'object' || raw === null) {
+    return null
+  }
+
+  const { isBillingAccepted = false, ...rest } = raw as Record<string, unknown>
+
+  return typeof isBillingAccepted === 'boolean' ? { isBillingAccepted, rest } : null
+}
+
+// What the user typed, trimmed; null when it is empty or too long.
+const parseText = (raw: unknown): string | null => (typeof raw === 'string' && raw.trim() !== '' && raw.length <= ANSWER_LENGTH ? raw.trim() : null)
+
+const parseAnswer = (raw: unknown): Answer | null => {
+  if (typeof raw !== 'object' || raw === null) {
+    return null
+  }
+
+  const { kind, ...rest } = raw as Record<string, unknown>
+  const fields = Object.keys(rest).join()
+
+  if (kind === 'accepted') {
+    return fields === '' ? { kind } : null
+  }
+
+  if (kind === 'choice') {
+    return fields === 'choice' && Number.isSafeInteger(rest.choice) && (rest.choice as number) >= 0 ? { kind, choice: rest.choice as number } : null
+  }
+
+  const text = fields === 'text' ? parseText(rest.text) : null
+
+  return kind === 'text' && text !== null ? { kind, text } : null
+}
+
+// The Round it is about, and what is given for each question so far. What an
+// acceptance means is read from the saved question, never from the request.
+export const parseDrafts = (raw: unknown): DraftRequest | null => {
+  if (typeof raw !== 'object' || raw === null) {
+    return null
+  }
+
+  const { id, round, answers, ...rest } = raw as Record<string, unknown>
+
+  if (Object.keys(rest).length > 0 || typeof id !== 'string' || !Number.isSafeInteger(round) || !Array.isArray(answers)) {
+    return null
+  }
+
+  const drafts = answers.map(parseAnswer)
+
+  return drafts.some((draft, index) => draft === null && answers[index] !== null) ? null : { id, round: round as number, answers: drafts }
+}
+
+// The same, with no question left out.
+export const parseAnswers = (raw: unknown): AnswerRequest | null => {
+  const billed = billedOf(raw)
+  const given = billed === null ? null : parseDrafts(billed.rest)
+
+  return billed === null || given === null || given.answers.includes(null) ? null : { ...given, answers: given.answers as Answer[], isBillingAccepted: billed.isBillingAccepted }
+}
+
+// The same as drafts, with what the user says instead of finishing.
+export const parseAside = (raw: unknown): AsideRequest | null => {
+  const billed = billedOf(raw)
+
+  if (billed === null) {
+    return null
+  }
+
+  const { text: typed, ...rest } = billed.rest
+  const text = parseText(typed)
+  const given = parseDrafts(rest)
+
+  return text === null || given === null ? null : { ...given, text, isBillingAccepted: billed.isBillingAccepted }
+}
+
+// The turn to try again. Loosely read, as stop and decline are: it names a
+// run and a Round, and nothing in it reaches the agent.
+export const parseRetry = (raw: unknown): RetryRequest | null => {
+  const billed = billedOf(raw ?? {})
+
+  return billed === null ? null : { id: String(billed.rest.id), round: Number(billed.rest.round), isBillingAccepted: billed.isBillingAccepted }
+}
+
+// One per question, each something that question offers.
+const isFor = (questions: readonly Question[], answers: Drafts): boolean =>
+  answers.length === questions.length && answers.every((one, index) => one?.kind !== 'choice' || one.choice < (questions[index]?.choices.length ?? 0))
+
+const inWords = ({ statuses, isOpen, linked }: IdeaState): string =>
+  `status ${statuses.join(' and ') || 'none'}, ${isOpen ? 'open' : 'closed'}, linking ${linked.map(n => `#${n}`).join(', ') || 'nothing'}`
+
+// What a turn is given: the skill's command, or the user's answers. It is
+// made from what is saved with the turn, and the commands it unlocks. Those
+// are named here as well as in the run tool, because Claude, continuing a
+// conversation, was seen to go by the list it knew from an earlier turn. The
+// agent's own questions and choices are named by number, not quoted: they may hold an
+// Issue's text, and Claude Code reads a file that a message names with an @.
+const inputOf = (run: SkillRun, turn: RunTurn, target: SkillTarget, writeCommands: readonly Command[]): TurnRequest['input'] => {
+  const { answers, aside, change, isOutdated, before } = turn
+
+  if (aside !== null) {
+    return {
+      text: [
+        `The user hasn't answered your questions yet. First they say:\n\n${aside.text}\n`,
+        'Nothing may be written in this turn, and this is never a yes to a change. Reply to it in message.',
+        'Your questions stay open, and the user keeps the answers they have picked but not sent. To leave the questions as they are, set isFinished to false and questions to an empty list: in this turn that is allowed. When what they say changes what you need to ask, give every question that is still to be answered, the unchanged ones word for word.',
+      ].join('\n'),
+    }
+  }
+
+  if (answers === null) {
+    return { skill: SKILLS[run.skill].skill, args: SKILLS[run.skill].args(target) }
+  }
+
+  return {
+    text: [
+      "The user's answers:",
+      ...answers.map((answer, index) => {
+        const which = answers.length === 1 ? 'your question' : `question ${index + 1}`
+
+        return answer.kind === 'accepted'
+          ? `- To ${which}: yes, to the answer you recommended.`
+          : answer.kind === 'choice'
+            ? `- To ${which}: not the answer you recommended, but number ${answer.choice + 1} of the other choices you gave with it.`
+            : `- To ${which}, in their own words:\n\n${answer.text}\n`
+      }),
+      change !== null
+        ? `That is a yes to moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to}, and this turn may make that one change. For it, the run tool also runs these commands now, exactly as written, and no other that writes:\n\n${writeCommands.map(command => JSON.stringify(command)).join('\n')}\n\nYou may also call the Skill tool with "set-idea-status". Go on as the skill says, reading the Idea again first.`
+        : isOutdated
+          ? `Nothing may be written in this turn. The Idea is no longer as it was when you proposed the change. It now has: ${inWords(before)}. Judge it again, and end with a new proposal, or finish when its status is right now.`
+          : 'Nothing may be written in this turn. An answer in their own words, or another choice, is never a yes to a change: if one is right, propose it, even if you proposed it before.',
+    ].join('\n'),
+  }
+}
+
+// "Neither A nor B", or "None of A, B and C", of the harnesses by name.
+const noneOf = (names: readonly string[]): string =>
+  names.length === 2 ? `Neither ${names[0]} nor ${names[1]}` : `None of ${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`
+
+const isSameIdea = (one: IdeaState, other: IdeaState): boolean =>
+  one.isOpen === other.isOpen && String([...one.statuses].sort()) === String([...other.statuses].sort()) && String([...one.linked].sort()) === String([...other.linked].sort())
+
+// The Idea's state alone, as a turn saves it.
+const stateOf = ({ statuses, isOpen, linked }: FoundIdea): IdeaState => ({ statuses, isOpen, linked })
+
+// The answer that a question keeps from the Round a reply left open: only the
+// very same question does, so an acceptance never moves to another change.
+const draftFor = (question: Question, open: RunTurn | undefined): Answer | null => {
+  const at = open?.reply?.questions.findIndex(one => JSON.stringify(one) === JSON.stringify(question)) ?? -1
+
+  return open?.drafts[at] ?? null
+}
+
+// Projects are kept by folder, as in settings.ts: a slug is given out again.
+const folderOf = (dataDir: string, entry: Entry): string => {
+  const folder = entry.path.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
+
+  return join(dataDir, 'skill-runs', createHash('sha256').update(folder).digest('hex').slice(0, 16))
+}
+
+const pathOf = (dataDir: string, entry: Entry, idea: number): string => join(folderOf(dataDir, entry), `idea-${idea}.json`)
+
+// `turn` is null for the moment between saving the turn and starting it.
+type Live = { run: SkillRun; turn: RunningTurn | null; isStopping: boolean }
+
+// What the next turn answers and may do.
+type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change'> & { writeCommands: Command[] }
+
+export const createRuns = (deps: Deps) => {
+  // The turns this server has a program working on, by the run's file.
+  const live = new Map<string, Live>()
+  const queues = new Map<string, Promise<unknown>>()
+  const saves = new Map<string, Promise<unknown>>()
+  // The server is stopping, so no turn starts any more.
+  let isClosing = false
+  const now = () => deps.now().toISOString()
+
+  // What starts, answers or ends an Idea's run goes one at a time, so of two
+  // clicks at once the second finds what the first did.
+  const inOrder = <T>(path: string, work: () => Promise<T>): Promise<T> => {
+    const mine = (queues.get(path) ?? Promise.resolve()).then(work)
+    const settled = mine.catch(() => undefined)
+
+    queues.set(path, settled)
+    void settled.then(() => queues.get(path) === settled && queues.delete(path))
+
+    return mine
+  }
+
+  // Saves of one run go out in order, so the newest is what stays.
+  const save = (path: string, run: SkillRun): Promise<void> => {
+    const text = `${JSON.stringify({ version: 1, run }, null, 2)}\n`
+    const mine = (saves.get(path) ?? Promise.resolve()).then(() => deps.files.write(path, text))
+
+    saves.set(
+      path,
+      mine.catch(() => undefined),
+    )
+
+    return mine
+  }
+
+  // A file that is there but can't be used is told apart from none at all.
+  const readSaved = async (path: string, idea: number): Promise<SkillRun | null | 'damaged'> => {
+    try {
+      return parseRun(JSON.parse(await deps.files.read(path)), idea) ?? 'damaged'
+    } catch {
+      return (await deps.files.exists(path)) ? 'damaged' : null
+    }
+  }
+
+  const load = async (entry: Entry, idea: number): Promise<RunRead> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+    const working = live.get(path)
+
+    if (working !== undefined) {
+      return { run: working.run, problem: null }
+    }
+
+    await saves.get(path)
+    const run = await readSaved(path, idea)
+
+    if (run === 'damaged') {
+      return { run: null, problem: `The last check of #${idea} was saved in ${path}, and that file can't be read. A new check replaces it.` }
+    }
+
+    // Its program ended with the server that started it.
+    return { run: run?.state === 'working' && !live.has(path) ? { ...run, state: 'interrupted' } : run, problem: null }
+  }
+
+  // A damaged run counts as none: there is nothing left to go on with.
+  const read = async (entry: Entry, idea: number): Promise<SkillRun | null> => (await load(entry, idea)).run
+
+  const endTurn = (run: SkillRun, turn: RunTurn, state: RunState) => {
+    turn.endedAt = now()
+    run.state = state
+    run.endedAt = FINAL.includes(state) ? turn.endedAt : null
+  }
+
+  const targetOf = async (entry: Entry, idea: number): Promise<SkillTarget> => ({
+    idea,
+    repo: `${entry.owner}/${entry.repo}`,
+    releasesRepo: await releasesRepo(deps, entry.path),
+    pluginRoot: deps.pluginRoot,
+  })
+
+  // The Idea as it is now, or why it can't be told.
+  const look = async (entry: Entry, idea: number): Promise<IdeaState | string> => {
+    try {
+      const found = await loadIdea(deps, entry, idea)
+
+      return found === null ? `#${idea} isn't an Idea any more` : found.isMergedAway ? `#${idea} was merged into another Idea` : stateOf(found)
+    } catch (error) {
+      return `#${idea} couldn't be read (${error instanceof Error ? error.message : String(error)})`
+    }
+  }
+
+  // The user is told what GitHub says, never what the agent says it did.
+  const writtenOf = (change: Change, found: IdeaState | string): Written =>
+    typeof found === 'string' ? { idea: null, error: found, isAsAccepted: false } : { idea: found, error: null, isAsAccepted: isAsChanged(change, found) }
+
+  // What the page reads. When the server stopped during a turn that could
+  // write, the Idea is read first, to tell what was written.
+  const open = async (entry: Entry, idea: number): Promise<RunRead> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+    const isUntold = ({ run }: RunRead) => {
+      const turn = run?.turns.at(-1)
+
+      return run?.state === 'interrupted' && turn?.change != null && (turn.written === null || turn.written.error !== null)
+    }
+    const found = await load(entry, idea)
+
+    if (!isUntold(found)) {
+      return found
+    }
+
+    return inOrder(path, async () => {
+      const again = await load(entry, idea)
+      const turn = again.run?.turns.at(-1)
+
+      if (again.run !== null && turn?.change != null && isUntold(again)) {
+        turn.written = writtenOf(turn.change, await look(entry, idea))
+        turn.endedAt = now()
+        await save(path, again.run).catch(() => undefined)
+      }
+
+      return again
+    })
+  }
+
+  // Ends a turn with what its program gave back.
+  const settle = async (working: Live, turn: RunTurn, end: TurnEnd, entry: Entry, target: SkillTarget): Promise<void> => {
+    const { run } = working
+    // The Round that the user's reply left open, if one started this turn.
+    const open = turn.aside === null ? undefined : run.turns[turn.aside.round - 1]
+    const reply = 'error' in end ? null : parseReply(end.reply, SKILLS[run.skill].change(target), open !== undefined)
+    const proposed = reply === null || typeof reply === 'string' ? null : (reply.questions.find(question => question.change !== null)?.change ?? null)
+    const found = turn.change !== null || proposed !== null ? await look(entry, run.idea) : null
+
+    // Stopped meanwhile: `stop` says how the run ended.
+    if (working.isStopping) {
+      return
+    }
+
+    if (turn.change !== null && found !== null) {
+      turn.written = writtenOf(turn.change, found)
+    }
+
+    if ('error' in end) {
+      turn.error = { source: 'harness', message: end.error }
+
+      return endTurn(run, turn, 'failed')
+    }
+
+    const problem =
+      typeof reply === 'string'
+        ? reply
+        : proposed === null || found === null
+          ? null
+          : typeof found === 'string'
+            ? `it proposes a change, and ${found}`
+            : singleStatus(found) === proposed.from
+              ? null
+              : `it proposes a move from ${proposed.from ?? 'no single status'}, and #${run.idea} has ${found.statuses.join(' and ') || 'no status'}`
+
+    if (problem !== null || reply === null || typeof reply === 'string') {
+      turn.error = { source: 'reply', message: `The agent's reply can't be used: ${problem}.` }
+
+      return endTurn(run, turn, 'failed')
+    }
+
+    if (open !== undefined && !reply.isFinished && reply.questions.length === 0) {
+      // Its proposal still rests on the Idea as it was when it was asked.
+      reply.questions = open.reply?.questions ?? []
+      turn.before = open.before
+    }
+
+    turn.reply = reply
+    turn.drafts = reply.questions.map(question => draftFor(question, open))
+    endTurn(run, turn, reply.isFinished ? 'finished' : 'waiting')
+  }
+
+  // Starts the run's next turn and returns once it is saved as working.
+  const startTurn = async (path: string, run: SkillRun, entry: Entry, target: SkillTarget, { writeCommands, ...plan }: Plan): Promise<void> => {
+    if (isClosing) {
+      throw new Error('The dev-skills UI is stopping, so nothing was started.')
+    }
+
+    const skill = SKILLS[run.skill]
+    const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null }
+    const working: Live = { run, turn: null, isStopping: false }
+
+    run.turns.push(turn)
+    run.state = 'working'
+    live.set(path, working)
+
+    const release = () => {
+      if (live.get(path) === working) {
+        live.delete(path)
+      }
+    }
+
+    try {
+      await save(path, run)
+    } catch (error) {
+      release()
+
+      throw error
+    }
+
+    // Saved as working, so the next server offers to try it again.
+    if (isClosing) {
+      return release()
+    }
+
+    const onStep = (step: RunStep) => {
+      const text = step.text.length > STEP_TEXT_KEPT ? `${step.text.slice(0, STEP_TEXT_KEPT)}…` : step.text
+      const at = turn.steps.findIndex(one => one.id === step.id)
+
+      if (at !== -1) {
+        turn.steps[at] = { ...step, text }
+      } else if (turn.steps.length < STEPS_KEPT) {
+        turn.steps.push({ ...step, text })
+      }
+
+      void save(path, run).catch(() => undefined)
+    }
+
+    working.turn = harnessOf(run.harness).turn(
+      deps,
+      {
+        cwd: entry.path,
+        model: run.model,
+        conversation: run.conversation,
+        input: inputOf(run, turn, target, writeCommands),
+        instructions: INSTRUCTIONS,
+        schema: replySchema(skill.change(target)),
+        commands: [...skill.readCommands(target), ...writeCommands],
+        skills: turn.change === null ? [] : skill.writeSkills,
+      },
+      {
+        onConversation: id => {
+          run.conversation = id
+          void save(path, run).catch(() => undefined)
+        },
+        onStep,
+      },
+    )
+
+    void working.turn.done
+      .catch((error: unknown): TurnEnd => ({ error: error instanceof Error ? error.message : String(error) }))
+      .then(async end => {
+        // When it was stopped, `stop` settles and saves it.
+        if (!working.isStopping) {
+          await settle(working, turn, end, entry, target)
+        }
+
+        if (!working.isStopping) {
+          await save(path, run).catch(() => undefined)
+        }
+
+        release()
+      })
+  }
+
+  // Whether the harness can take a turn now, as its status tells it. A turn
+  // that would be billed to an API key, or may be, waits for the user's yes,
+  // which holds for the rest of the run. Asked before every turn, since a
+  // key can appear between them.
+  const readiness = async (harness: Harness, isBillingAccepted: boolean): Promise<StartProblem | null> => {
+    const status = await harness.status(deps)
+
+    if (status.state === 'not-installed') {
+      return { reason: 'not-ready', error: `There is no ${status.name} program on this machine's PATH. Settings says what to do.` }
+    }
+
+    if (status.state === 'signed-out') {
+      return { reason: 'not-ready', error: `${status.name} isn't signed in. Run ${status.loginCommand} in a terminal, then try again.` }
+    }
+
+    if (!isBillingAccepted && status.billing === 'api-key') {
+      return { reason: 'billing', error: `${status.name} has an API key, so this run would be billed to it and not to your subscription.` }
+    }
+
+    if (!isBillingAccepted && status.state === 'unknown') {
+      return { reason: 'billing', error: `${status.name} didn't say how it is signed in, so this run may be billed to an API key.` }
+    }
+
+    return null
+  }
+
+  // The harness the settings name, or else the one installed. With both
+  // installed and none named, the user picks one in Settings. A run keeps
+  // the harness it started with, whatever the settings say later.
+  const chosenHarness = async (named: HarnessId | null): Promise<Harness | StartProblem> => {
+    if (named !== null) {
+      return harnessOf(named)
+    }
+
+    const statuses = await harnessStatuses(deps)
+    const installed = statuses.filter(status => status.state !== 'not-installed')
+
+    if (installed.length === 1 && installed[0] !== undefined) {
+      return harnessOf(installed[0].id)
+    }
+
+    return installed.length === 0
+      ? { reason: 'not-ready', error: `${noneOf(statuses.map(status => status.name))} is on this machine's PATH. Settings says what to do.` }
+      : { reason: 'not-ready', error: `${installed.map(status => status.name).join(' and ')} are both installed. Choose the one Skill runs use in Settings.` }
+  }
+
+  // The same for a run's next turn. Once it is ready, the user's yes is kept
+  // with the run.
+  const isReadyFor = async (run: SkillRun, isBillingAccepted: boolean): Promise<StartProblem | null> => {
+    const isAccepted = run.isBillingAccepted || isBillingAccepted
+    const problem = await readiness(harnessOf(run.harness), isAccepted)
+
+    if (problem === null) {
+      run.isBillingAccepted = isAccepted
+    }
+
+    return problem
+  }
+
+  const begin = async (path: string, entry: Entry, { skill, idea, isBillingAccepted }: StartRequest): Promise<SkillRun | StartProblem> => {
+    const known = await read(entry, idea)
+
+    if (known !== null && !isEnded(known)) {
+      return known
+    }
+
+    const { effective } = await readSettings(deps, entry.path)
+
+    if (!effective.enabled) {
+      return { reason: 'off', error: 'Skill runs are off. Turn them on in Settings.' }
+    }
+
+    const harness = await chosenHarness(effective.harness)
+
+    if ('reason' in harness) {
+      return harness
+    }
+
+    const unready = await readiness(harness, isBillingAccepted)
+
+    if (unready !== null) {
+      return unready
+    }
+
+    const found = await loadIdea(deps, entry, idea)
+
+    if (found === null) {
+      return { reason: 'idea', error: `#${idea} isn't an Idea.` }
+    }
+
+    if (found.isMergedAway) {
+      return { reason: 'idea', error: `#${idea} was merged into another Idea, so it has no status to check.` }
+    }
+
+    const run: SkillRun = {
+      id: randomUUID(),
+      skill,
+      idea,
+      harness: harness.id,
+      model: effective.models[harness.id],
+      isBillingAccepted,
+      conversation: null,
+      state: 'working',
+      startedAt: now(),
+      endedAt: null,
+      turns: [],
+    }
+
+    await startTurn(path, run, entry, await targetOf(entry, idea), { answers: null, aside: null, before: stateOf(found), isOutdated: false, change: null, writeCommands: [] })
+
+    return run
+  }
+
+  // The Idea's unfinished run, or a new one. Two starts at once get the same.
+  const start = (entry: Entry, request: StartRequest): Promise<SkillRun | StartProblem> => {
+    const path = pathOf(deps.dataDir, entry, request.idea)
+
+    return inOrder(path, () => begin(path, entry, request))
+  }
+
+  // The run, when `id` is still the Idea's latest.
+  const find = async (entry: Entry, idea: number, id: string): Promise<SkillRun | null> => {
+    const run = await read(entry, idea)
+
+    return run?.id === id ? run : null
+  }
+
+  // The turn whose Round `id` and `round` name, when it is the one waiting
+  // and `answers` fit its questions. `stale` when that Round is no longer the
+  // one waiting, and `incomplete` when an answer is not one it can take.
+  const findRound = async (entry: Entry, idea: number, { id, round, answers }: DraftRequest): Promise<{ run: SkillRun; asked: RunTurn } | null | 'stale' | 'incomplete'> => {
+    const run = await find(entry, idea, id)
+    const asked = run?.turns.at(-1)
+
+    return run === null || asked === undefined
+      ? null
+      : run.state !== 'waiting' || round !== run.turns.length
+        ? 'stale'
+        : isFor(asked.reply?.questions ?? [], answers)
+          ? { run, asked }
+          : 'incomplete'
+  }
+
+  // Starts the next turn with the user's answers. An accepted change is
+  // unlocked for that turn alone, and only when the Idea is still as it was
+  // when the change was proposed; otherwise the turn reads and proposes anew.
+  const answer = (entry: Entry, idea: number, request: AnswerRequest): Promise<SkillRun | StartProblem | null | 'stale' | 'incomplete'> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+
+    return inOrder(path, async () => {
+      const found = await findRound(entry, idea, request)
+
+      if (found === null || typeof found === 'string') {
+        return found
+      }
+
+      const { run, asked } = found
+      const { answers } = request
+      const questions = asked.reply?.questions ?? []
+
+      if (!(await readSettings(deps, entry.path)).effective.enabled) {
+        return { reason: 'off', error: 'Skill runs are off. Turn them on in Settings.' }
+      }
+
+      const before = await look(entry, idea)
+
+      if (typeof before === 'string') {
+        return { reason: 'idea', error: `Nothing was sent: ${before}.` }
+      }
+
+      const accepted = questions.find((question, index) => question.change !== null && answers[index]?.kind === 'accepted')?.change ?? null
+      const isOutdated = accepted !== null && !isSameIdea(asked.before, before)
+      const change = isOutdated ? null : accepted
+      const writeCommands = change === null ? [] : SKILLS[run.skill].writeCommands(change, before, await ideaLabels(deps, entry))
+      const unready = await isReadyFor(run, request.isBillingAccepted)
+
+      if (unready !== null) {
+        return unready
+      }
+
+      await startTurn(path, run, entry, await targetOf(entry, idea), { answers, aside: null, before, isOutdated, change, writeCommands })
+
+      return run
+    })
+  }
+
+  // Keeps the answers given so far with their Round. It starts nothing.
+  const draft = (entry: Entry, idea: number, request: DraftRequest): Promise<SkillRun | null | 'stale' | 'incomplete'> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+
+    return inOrder(path, async () => {
+      const found = await findRound(entry, idea, request)
+
+      if (found === null || typeof found === 'string') {
+        return found
+      }
+
+      found.asked.drafts = request.answers
+      await save(path, found.run)
+
+      return found.run
+    })
+  }
+
+  // Starts a turn that can only read, with what the user says instead of
+  // finishing the Round, which stays open with the answers given so far.
+  const reply = (entry: Entry, idea: number, request: AsideRequest): Promise<SkillRun | StartProblem | null | 'stale' | 'incomplete'> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+
+    return inOrder(path, async () => {
+      const found = await findRound(entry, idea, request)
+
+      if (found === null || typeof found === 'string') {
+        return found
+      }
+
+      const { run, asked } = found
+
+      if (!(await readSettings(deps, entry.path)).effective.enabled) {
+        return { reason: 'off', error: 'Skill runs are off. Turn them on in Settings.' }
+      }
+
+      const before = await look(entry, idea)
+
+      if (typeof before === 'string') {
+        return { reason: 'idea', error: `Nothing was sent: ${before}.` }
+      }
+
+      const target = await targetOf(entry, idea)
+      const unready = await isReadyFor(run, request.isBillingAccepted)
+
+      if (unready !== null) {
+        return unready
+      }
+
+      asked.drafts = request.answers
+      await startTurn(path, run, entry, target, { answers: null, aside: { text: request.text, round: request.round }, before, isOutdated: false, change: null, writeCommands: [] })
+
+      return run
+    })
+  }
+
+  // Goes on with a run whose last turn was cut off or failed, in the same
+  // conversation. A turn that could only read runs again. One that could write
+  // never does: when its change isn't there, its proposal is asked again and
+  // needs a new click, or, when the Idea has changed since, a new proposal.
+  // `stale` when that turn is no longer the last, or didn't end that way.
+  const retry = (entry: Entry, idea: number, { id, round, isBillingAccepted }: RetryRequest): Promise<SkillRun | StartProblem | null | 'stale'> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+
+    return inOrder(path, async () => {
+      const run = await find(entry, idea, id)
+      const turn = run?.turns.at(-1)
+
+      if (run === null || turn === undefined) {
+        return null
+      }
+
+      if ((run.state !== 'interrupted' && run.state !== 'failed') || round !== run.turns.length) {
+        return 'stale'
+      }
+
+      if (!(await readSettings(deps, entry.path)).effective.enabled) {
+        return { reason: 'off', error: 'Skill runs are off. Turn them on in Settings.' }
+      }
+
+      const before = await look(entry, idea)
+
+      if (typeof before === 'string') {
+        return { reason: 'idea', error: `Nothing was started: ${before}.` }
+      }
+
+      const { answers, change } = turn
+      const isSame = isSameIdea(turn.before, before)
+
+      if (change !== null) {
+        turn.written = writtenOf(change, before)
+      }
+
+      turn.endedAt ??= now()
+
+      const isDone = turn.written?.isAsAccepted === true
+
+      if (change !== null && (isDone || isSame)) {
+        const asked = isDone ? turn.reply : (run.turns.at(-2)?.reply ?? null)
+
+        turn.error = null
+        turn.reply = asked
+        // The answers given before, but for the yes to the change, which
+        // needs a new click.
+        turn.drafts = (asked?.questions ?? []).map((question, at) => {
+          const given = turn.answers?.[at] ?? null
+
+          return question.change !== null && given?.kind === 'accepted' ? null : given
+        })
+        run.state = isDone ? 'finished' : 'waiting'
+        run.endedAt = isDone ? now() : null
+        await save(path, run)
+
+        return run
+      }
+
+      const unready = await isReadyFor(run, isBillingAccepted)
+
+      if (unready !== null) {
+        return unready
+      }
+
+      await startTurn(path, run, entry, await targetOf(entry, idea), { answers, aside: change === null ? turn.aside : null, before, isOutdated: change !== null || turn.isOutdated, change: null, writeCommands: [] })
+
+      return run
+    })
+  }
+
+  // Ends an unfinished run, and its program with everything it started. When
+  // that turn could write, the Idea is read to tell what was written. An
+  // ended run stays as it is.
+  const stop = (entry: Entry, idea: number, id: string): Promise<SkillRun | null> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+
+    return inOrder(path, async () => {
+      const run = await find(entry, idea, id)
+
+      if (run === null || isEnded(run)) {
+        return run
+      }
+
+      const working = live.get(path)
+      const turn = run.turns.at(-1)
+
+      if (working !== undefined) {
+        working.isStopping = true
+        await working.turn?.stop()
+      }
+
+      if (turn !== undefined && turn.change !== null && turn.written === null) {
+        turn.written = writtenOf(turn.change, await look(entry, idea))
+      }
+
+      run.state = 'stopped'
+      run.endedAt = now()
+
+      if (turn !== undefined) {
+        turn.endedAt ??= run.endedAt
+      }
+
+      await save(path, run)
+
+      if (live.get(path) === working) {
+        live.delete(path)
+      }
+
+      return run
+    })
+  }
+
+  // Ends a run at the Round the user is looking at, with no further turn.
+  // `stale` when that Round is no longer the one waiting.
+  const decline = (entry: Entry, idea: number, id: string, round: number): Promise<SkillRun | null | 'stale'> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+
+    return inOrder(path, async () => {
+      const run = await find(entry, idea, id)
+
+      if (run === null) {
+        return null
+      }
+
+      if (run.state !== 'waiting' || round !== run.turns.length) {
+        return 'stale'
+      }
+
+      run.state = 'declined'
+      run.endedAt = now()
+      await save(path, run)
+
+      return run
+    })
+  }
+
+  const overview = async (entry: Entry): Promise<RunsOverview> => {
+    const files = await deps.files.list(folderOf(deps.dataDir, entry))
+    const ideas = files.flatMap(file => file.match(/idea-(\d+)\.json$/)?.[1] ?? []).map(Number)
+    const found = await Promise.all(ideas.map(async idea => ({ idea, ...(await load(entry, idea)) })))
+    const runs = found.flatMap(({ run }) => run ?? [])
+    const writes = runs.flatMap(run => run.turns).flatMap(turn => (turn.written === null || turn.endedAt === null ? [] : [turn.endedAt]))
+
+    return {
+      unfinished: runs.filter(run => !isEnded(run)).map(({ idea, state }) => ({ idea, state })),
+      damaged: found.filter(({ problem }) => problem !== null).map(({ idea }) => idea),
+      lastWriteAt: writes.sort().at(-1) ?? null,
+    }
+  }
+
+  // Ends every program at work, for a server that is stopping. Their runs
+  // stay saved as they are, so the next server finds them interrupted.
+  const close = async (): Promise<void> => {
+    isClosing = true
+    await Promise.allSettled(
+      [...live.values()].map(working => {
+        working.isStopping = true
+
+        return working.turn?.stop()
+      }),
+    )
+    await Promise.allSettled([...queues.values(), ...saves.values()])
+  }
+
+  return { read: open, overview, start, answer, draft, reply, retry, stop, decline, close, isWorking: () => live.size > 0 }
+}

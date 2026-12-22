@@ -14,7 +14,7 @@ You invoke this by typing `/sync-shipped`, and the [agent](https://www.aihero.de
 | One Idea settled | `/sync-shipped <id>` |
 | To see the changes first | `/sync-shipped`, and ask for a preview |
 
-To fix one status that is simply wrong, use [set-idea-status](https://aihero.dev/skills-set-idea-status) and ask for a correction instead.
+When one Idea's status looks wrong and you want the evidence first, use [check-idea](https://aihero.dev/skills-check-idea) instead. It covers every status, not only `done` and `shipped`.
 
 ## Prerequisites
 

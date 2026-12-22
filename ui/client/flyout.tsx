@@ -10,7 +10,7 @@ import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent,
 import { createResizableController, Resizable, ResizableHandle, ResizablePanel } from '@ui-sdk/react/resizable'
 
 import { useHarnesses, useIdeaRun, useSettings } from './api.ts'
-import { BUILD, BuildPanel, buildUnavailable, nextHarness } from './build.tsx'
+import { BUILD, BuildBand, BuildPanel, buildUnavailable, isBuildGoing, nextHarness } from './build.tsx'
 import { Button, ProjectFiles } from './components.tsx'
 import { chatGroups, openRound, roundsOf, runningLookups, summaryOf } from './grooming.ts'
 import { OpenRound, PastRound } from './questions.tsx'
@@ -465,6 +465,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           />
         </ProjectFiles>
       </div>
+      {build !== null && isBuildGoing(build) && stage !== 'build' && <BuildBand run={build} who={builder} onShow={() => setStage('build')} />}
       <TokenFooter tokens={tokens} idea={idea} />
     </div>
   )

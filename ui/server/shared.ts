@@ -8,3 +8,30 @@ export const ANSWER_LENGTH = 10_000
 
 // The statuses an Idea's Issue is closed in.
 export const isClosingStatus = (status: IdeaStatus): boolean => status === 'done' || status === 'shipped'
+
+// The largest file the user may attach to an answer or the Side chat.
+export const ATTACHMENT_MOST = 10 * 1024 * 1024
+
+// What a run can read, by extension: images, which Claude reads and Codex
+// takes as image input, and documents, which both read as files.
+const IMAGES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }
+const DOCUMENTS: Record<string, string> = { pdf: 'application/pdf', md: 'text/markdown', markdown: 'text/markdown', txt: 'text/plain', csv: 'text/csv', json: 'application/json' }
+// Source code, read as plain text.
+const CODE = 'ts tsx js jsx mjs cjs mts cts py rb go rs java kt kts swift c h cc cpp hpp cs fs php sh bash zsh ps1 bat cmd sql yaml yml toml ini cfg conf xml css scss sass less vue svelte lua r scala dart ex exs erl hs ml clj pl dockerfile gradle tf proto graphql diff patch log'.split(' ')
+
+// The type an attachment named `name` is kept as, or null when a run can't read it.
+export const attachmentType = (name: string): string | null => {
+  const extension = /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''
+
+  return IMAGES[extension] ?? DOCUMENTS[extension] ?? (CODE.includes(extension) ? 'text/plain' : null)
+}
+
+export const isImageType = (type: string): boolean => type.startsWith('image/')
+
+// Why a file can't be attached, or null when it can.
+export const attachmentProblem = (name: string, size: number): string | null =>
+  attachmentType(name) === null
+    ? `${name} can't be attached: only images (png, jpg, gif, webp) and documents (pdf, md, txt, csv, json and code files).`
+    : size > ATTACHMENT_MOST
+      ? `${name} is over 10 MB, so it wasn't attached.`
+      : null

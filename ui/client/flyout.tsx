@@ -11,13 +11,14 @@ import { createResizableController, Resizable, ResizableHandle, ResizablePanel }
 
 import { useHarnesses, useIdeaRun } from './api.ts'
 import { Button, ProjectFiles } from './components.tsx'
+import { ComposerFilesContext } from './composer.tsx'
 import { chatGroups, openRound, roundsOf, summaryOf } from './grooming.ts'
 import { OpenRound, PastRound } from './questions.tsx'
 import { href } from './router.ts'
 import { SideChat } from './side-chat.tsx'
 import { SharedUnderstanding } from './summary.tsx'
 import { TokenFooter } from './token-footer.tsx'
-import type { Project, SkillRun, StartProblem } from '../server/types.ts'
+import type { Attachment, Project, SkillRun, StartProblem } from '../server/types.ts'
 
 export const GROOM = 'groom'
 
@@ -216,7 +217,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   isStarting: boolean
   onClose: () => void
 }) {
-  const { run: latest, tokens, isLoaded, start, stop, retry, answer, draft } = useIdeaRun(project.slug, idea, GROOM)
+  const { run: latest, tokens, isLoaded, start, stop, retry, answer, draft, attach, attachmentHref } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
   const [isPending, setPending] = React.useState(false)
@@ -260,6 +261,8 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   const line = run === null ? null : stateLine(run, who)
   const canRetry = run?.state === 'interrupted' || run?.state === 'failed'
   const summary = run === null ? null : summaryOf(run)
+  // Files pasted or dropped into an answer, or the Side chat, go with the run.
+  const composerFiles = run === null || isEndedRun(run) ? null : { attach: (file: File) => attach(run, file), hrefOf: (file: Attachment) => attachmentHref(run, file) }
 
   const roundsBody = (
     <>
@@ -326,11 +329,13 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
         <Rail reached={['rounds']} current={stage} busy={run?.state === 'working' ? ['rounds'] : []} onPick={setStage} />
         {/* Images in replies may show the project's own files. */}
         <ProjectFiles value={project.slug}>
-          <Sections
-            slug={project.slug}
-            top={{ title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }}
-            bottom={{ title: 'Side chat', body: <SideChat groups={run === null ? [] : chatGroups(run)} /> }}
-          />
+          <ComposerFilesContext value={composerFiles}>
+            <Sections
+              slug={project.slug}
+              top={{ title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }}
+              bottom={{ title: 'Side chat', body: <SideChat groups={run === null ? [] : chatGroups(run)} /> }}
+            />
+          </ComposerFilesContext>
         </ProjectFiles>
       </div>
       <TokenFooter tokens={tokens} idea={idea} />

@@ -294,12 +294,16 @@ export type IdeaState = {
 // The user's answer to one question. Only `accepted`, on a question with a
 // change, lets anything be written; `text` never does, nor does `choice`,
 // which names one of the question's `choices` by its place, from 0.
-export type Answer = { kind: 'accepted' } | { kind: 'choice'; choice: number } | { kind: 'text'; text: string }
+export type Answer = { kind: 'accepted' } | { kind: 'choice'; choice: number } | { kind: 'text'; text: string; attachments?: Attachment[] }
+
+// A file the user pasted or dropped into an answer or the Side chat, kept in
+// the run's own data folder under `id`, which the server gave it.
+export type Attachment = { id: string; name: string; type: string; size: number }
 
 // An answer given so far. An accepted one may keep the text the user typed
 // before ticking accept, hidden, to show again if they untick it; it is
-// never sent.
-export type Draft = Answer | { kind: 'accepted'; hidden: string }
+// never sent, and neither are the files attached with it.
+export type Draft = Answer | { kind: 'accepted'; hidden: string; attachments?: Attachment[] }
 
 // The answers to a Round so far: null for a question without one.
 export type Drafts = (Draft | null)[]
@@ -316,7 +320,7 @@ export type RunTurn = {
   // and on one that a reply without finishing started.
   answers: Answer[] | null
   // The user's reply that left a Round open, and that Round's number.
-  aside: { text: string; round: number } | null
+  aside: { text: string; round: number; attachments?: Attachment[] } | null
   // The Idea as it was just before the turn, or before the turn that asked
   // the Round this one left as it was. An answer is held against it.
   before: IdeaState

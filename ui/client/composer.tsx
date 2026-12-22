@@ -7,6 +7,9 @@
 import * as React from 'react'
 import { Marked } from 'marked'
 
+import { attachmentProblem, isImageType } from '../server/shared.ts'
+import type { Attachment } from '../server/types.ts'
+
 // ---------------------------------------------------------------- Markdown to the field's DOM
 // Raw HTML stays text. Links keep their address in data-href, never in href,
 // so nothing in the field navigates; images show as their alt text.
@@ -434,6 +437,67 @@ const toggle = (root: HTMLElement, tag: 'strong' | 'em') => {
   range.selectNodeContents(element)
 }
 
+// ---------------------------------------------------------------- Attachments
+// Where a composer keeps the files pasted or dropped into it, and where each
+// opens: the run the field belongs to gives it. Without one, a composer takes
+// no files.
+export type ComposerFiles = {
+  attach: (file: File) => Promise<Attachment | { error: string }>
+  hrefOf: (attachment: Attachment) => string
+}
+
+export const ComposerFilesContext = React.createContext<ComposerFiles | null>(null)
+
+// The thumbnails above the text: each opens its file on a click or Enter,
+// and its x, shown on hover or focus, or Delete or Backspace, removes it.
+function Thumbnails({ label, attachments, files, isDisabled, onRemove }: {
+  label: string
+  attachments: Attachment[]
+  files: ComposerFiles
+  isDisabled: boolean
+  onRemove: (at: number, isByKey: boolean) => void
+}) {
+  return (
+    <ul className="composer-files" aria-label={`Attachments to ${label}`}>
+      {attachments.map((file, at) => {
+        const href = files.hrefOf(file)
+
+        return (
+          <li key={file.id} className="composer-file">
+            <a
+              className="composer-thumb"
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={file.name}
+              aria-keyshortcuts="Delete Backspace"
+              onKeyDown={event => {
+                if (!isDisabled && (event.key === 'Delete' || event.key === 'Backspace')) {
+                  event.preventDefault()
+                  onRemove(at, true)
+                }
+              }}
+            >
+              {isImageType(file.type) ? (
+                <img src={href} alt="" />
+              ) : (
+                <span className="composer-doc" aria-hidden="true">
+                  {file.id.split('.').at(-1)?.toUpperCase()}
+                </span>
+              )}
+              <span className="composer-file-name">{file.name}</span>
+            </a>
+            {/* Shown on hover or focus; the keyboard removes with Delete. */}
+            <button type="button" className="composer-remove" tabIndex={-1} disabled={isDisabled} aria-label={`Remove ${file.name}`} onClick={() => onRemove(at, false)}>
+              ×
+            </button>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 // ---------------------------------------------------------------- The component
 const LINES = { min: 1, max: 10 }
 
@@ -451,12 +515,72 @@ export type ComposerProps = {
   isDisabled?: boolean
   isHidden?: boolean
   className?: string
+  // The files pasted or dropped so far, shown as thumbnails above the text.
+  // Given with `onAttachmentsChange`, inside a ComposerFilesContext, the
+  // field takes files; otherwise only text.
+  attachments?: Attachment[]
+  onAttachmentsChange?: (attachments: Attachment[]) => void
 }
 
-export const Composer = React.forwardRef<HTMLDivElement, ComposerProps>(function Composer({ label, placeholder, value, onChange, onSend, maxLength, isDisabled = false, isHidden = false, className }, ref) {
+export const Composer = React.forwardRef<HTMLDivElement, ComposerProps>(function Composer(
+  { label, placeholder, value, onChange, onSend, maxLength, isDisabled = false, isHidden = false, className, attachments, onAttachmentsChange },
+  ref,
+) {
   const box = React.useRef<HTMLDivElement | null>(null)
+  const thumbs = React.useRef<HTMLDivElement | null>(null)
   const shown = React.useRef<string | null>(null)
   const [isEmpty, setEmpty] = React.useState(value.trim() === '')
+  const context = React.useContext(ComposerFilesContext)
+  const files = attachments !== undefined && onAttachmentsChange !== undefined ? context : null
+  // The files as last given or kept, for uploads that end after a render.
+  const kept = React.useRef(attachments ?? [])
+  const [pending, setPending] = React.useState(0)
+  const [refused, setRefused] = React.useState<string | null>(null)
+
+  kept.current = attachments ?? []
+
+  // Each file is kept in turn; one that can't be is told, the rest still go.
+  const take = async (list: readonly File[]) => {
+    if (files === null || onAttachmentsChange === undefined || isDisabled) {
+      return
+    }
+
+    setRefused(null)
+    for (const file of list) {
+      const problem = attachmentProblem(file.name, file.size)
+
+      if (problem !== null) {
+        setRefused(problem)
+        continue
+      }
+
+      setPending(count => count + 1)
+      const result = await files.attach(file)
+
+      setPending(count => count - 1)
+      if ('error' in result) {
+        setRefused(result.error)
+      } else {
+        kept.current = [...kept.current, result]
+        onAttachmentsChange(kept.current)
+      }
+    }
+  }
+
+  const remove = (at: number, isByKey: boolean) => {
+    const next = kept.current.filter((_, index) => index !== at)
+
+    kept.current = next
+    onAttachmentsChange?.(next)
+    // A thumbnail removed from the keyboard hands focus to the next, or the text.
+    if (isByKey) {
+      requestAnimationFrame(() => {
+        const left = thumbs.current?.querySelectorAll<HTMLElement>('.composer-thumb') ?? []
+
+        ;(left[Math.min(at, left.length - 1)] ?? box.current)?.focus()
+      })
+    }
+  }
 
   React.useImperativeHandle(ref, () => box.current!, [])
 
@@ -530,10 +654,18 @@ export const Composer = React.forwardRef<HTMLDivElement, ComposerProps>(function
   // Pasted Markdown is formatted at once: one line inline, more as blocks.
   const onPaste = (event: React.ClipboardEvent<HTMLDivElement>) => {
     const root = event.currentTarget
-    const text = event.clipboardData.getData('text/plain')
-    const range = selectionIn(root)
+    const pasted = Array.from(event.clipboardData.files ?? [])
 
     event.preventDefault()
+    // Images and documents become attachments.
+    if (pasted.length > 0) {
+      void take(pasted)
+
+      return
+    }
+
+    const text = event.clipboardData.getData('text/plain')
+    const range = selectionIn(root)
     if (text === '' || range === null) {
       return
     }
@@ -563,7 +695,7 @@ export const Composer = React.forwardRef<HTMLDivElement, ComposerProps>(function
     }
   }
 
-  return (
+  const field = (
     <div
       ref={box}
       className={`composer md ${className ?? ''}`}
@@ -583,7 +715,31 @@ export const Composer = React.forwardRef<HTMLDivElement, ComposerProps>(function
       onKeyDown={onKeyDown}
       onPaste={onPaste}
       onBeforeInput={onBeforeInput}
-      onDrop={event => event.preventDefault()}
+      onDrop={event => {
+        event.preventDefault()
+        void take(Array.from(event.dataTransfer.files ?? []))
+      }}
     />
+  )
+
+  if (files === null) {
+    return field
+  }
+
+  return (
+    <div className="composer-wrap" ref={thumbs} hidden={isHidden}>
+      {kept.current.length > 0 && <Thumbnails label={label} attachments={kept.current} files={files} isDisabled={isDisabled} onRemove={remove} />}
+      {field}
+      {pending > 0 && (
+        <p className="muted small composer-note" role="status">
+          Attaching…
+        </p>
+      )}
+      {refused !== null && (
+        <p className="composer-refused small" role="alert">
+          {refused}
+        </p>
+      )}
+    </div>
   )
 })

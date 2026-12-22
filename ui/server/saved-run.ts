@@ -32,11 +32,15 @@ const shaped =
   value =>
     isObject(value) && Object.entries(checks).every(([name, check]) => check(value[name]))
 
-const isAnswer: Check = value =>
-  isObject(value) && (value.kind === 'accepted' || (value.kind === 'text' && isText(value.text)) || (value.kind === 'choice' && Number.isSafeInteger(value.choice)))
+const isAttachment = shaped({ id: isText, name: isText, type: isText, size: Number.isSafeInteger })
+// Files given with text; a file saved before they were kept has none.
+const hasFiles: Check = value => isObject(value) && (value.attachments === undefined || listOf(isAttachment)(value.attachments))
 
-// A draft may be an acceptance that keeps the text typed before it.
-const isDraft: Check = value => isAnswer(value) && (!isObject(value) || !('hidden' in value) || (value.kind === 'accepted' && isText(value.hidden)))
+const isAnswer: Check = value =>
+  isObject(value) && (value.kind === 'accepted' || (value.kind === 'text' && isText(value.text) && hasFiles(value)) || (value.kind === 'choice' && Number.isSafeInteger(value.choice)))
+
+// A draft may be an acceptance that keeps the text and files given before it.
+const isDraft: Check = value => isAnswer(value) && (!isObject(value) || !('hidden' in value) || (value.kind === 'accepted' && isText(value.hidden) && hasFiles(value)))
 
 const isIdeaState = shaped({ statuses: listOf(isStatus), isOpen: isFlag, linked: listOf(Number.isSafeInteger) })
 
@@ -47,7 +51,7 @@ const isTurnOf = (idea: number): Check => {
     startedAt: isDate,
     endedAt: orNull(isDate),
     answers: orNull(listOf(isAnswer)),
-    aside: orNull(shaped({ text: isText, round: value => Number.isSafeInteger(value) && (value as number) > 0 })),
+    aside: orNull(value => shaped({ text: isText, round: one => Number.isSafeInteger(one) && (one as number) > 0 })(value) && hasFiles(value)),
     drafts: listOf(orNull(isDraft)),
     before: isIdeaState,
     isOutdated: isFlag,

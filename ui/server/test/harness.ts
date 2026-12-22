@@ -55,7 +55,7 @@ const normal = (path: string) => path.replaceAll('\\', '/')
 // The fake starts with `answers` (the first that answers wins), any files,
 // a gh/git that answers everything else with empty success, and no codex.
 export const fake = async (
-  options: { answers?: Answer[]; files?: Record<string, string>; now?: string; token?: string; env?: Record<string, string>; stream?: Streamer; pluginRoot?: string; skills?: SkillRegistry } = {},
+  options: { answers?: Answer[]; files?: Record<string, string>; dataDir?: string; now?: string; token?: string; env?: Record<string, string>; stream?: Streamer; pluginRoot?: string; skills?: SkillRegistry } = {},
 ): Promise<Fake> => {
   const files = new Map(Object.entries(options.files ?? {}).map(([path, text]) => [normal(path), text]))
   const ran: Fake['ran'] = []
@@ -77,6 +77,19 @@ export const fake = async (
     },
     write: async (path, text) => {
       files.set(normal(path), text)
+    },
+    // Bytes are kept as one character each.
+    readBytes: async path => {
+      const text = files.get(normal(path))
+
+      if (text === undefined) {
+        throw new Error(`ENOENT ${path}`)
+      }
+
+      return Buffer.from(text, 'latin1')
+    },
+    writeBytes: async (path, bytes) => {
+      files.set(normal(path), bytes.toString('latin1'))
     },
     // A folder exists when any file is under it, or it is marked with a
     // `.keep` file.
@@ -150,7 +163,7 @@ export const fake = async (
     },
     files: memory,
     env: options.env ?? {},
-    dataDir: DATA,
+    dataDir: options.dataDir ?? DATA,
     token: options.token ?? TOKEN,
     version: '9.9.9',
     now: () => new Date(Date.parse(options.now ?? '2026-12-17T12:00:00Z') + passed),

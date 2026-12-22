@@ -21,6 +21,12 @@ export type TurnRequest = {
   commands: readonly Command[]
   // The plugin's skills the agent may call itself in this turn.
   skills: readonly string[]
+  // Folders the agent may read besides the project and the plugin: the
+  // run's own folder of attachments, once it has any.
+  readDirs: readonly string[]
+  // The images attached to what this turn is given, by their paths in that
+  // folder, for a harness that takes images as input.
+  images: readonly string[]
 }
 
 export type TurnEvents = {

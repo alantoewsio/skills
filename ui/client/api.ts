@@ -4,7 +4,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, Answer, Drafts, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StageTokens, StartProblem, UnfinishedRun, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StageTokens, StartProblem, UnfinishedRun, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -358,6 +358,20 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     answer: (run: SkillRun, answers: Answer[], isBillingAccepted: boolean) => next('answer', { id: run.id, round: run.turns.length, answers, isBillingAccepted }),
     // What the user says instead, with the answers given so far.
     reply: (run: SkillRun, text: string, answers: Drafts, isBillingAccepted: boolean) => next('reply', { id: run.id, round: run.turns.length, text, answers, isBillingAccepted }),
+    // Keeps a file the user pasted or dropped with the run. The attachment,
+    // or why it wasn't kept, in words.
+    attach: async (run: SkillRun, file: File): Promise<Attachment | { error: string }> => {
+      try {
+        const answer = await fetch(`${path}/attachments/${run.id}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name) }, body: file })
+        const result = (await answer.json()) as { attachment: Attachment } | { error: string }
+
+        return 'attachment' in result ? result.attachment : { error: result.error }
+      } catch (failure) {
+        return { error: `${file.name} wasn't attached: ${failure instanceof Error ? failure.message : String(failure)}` }
+      }
+    },
+    // Where an attachment of the run opens.
+    attachmentHref: (run: SkillRun, attachment: Attachment) => `${path}/attachments/${run.id}/${attachment.id}`,
     // Keeps the answers given so far. Whether it is settled: saved, or no
     // longer wanted because the Round was answered or ended elsewhere.
     draft: async (run: SkillRun, answers: Drafts): Promise<boolean> => {

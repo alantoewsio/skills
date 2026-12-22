@@ -4,7 +4,7 @@
 // its latest, is unfinished. A run is saved after every change, so a reload, a
 // second tab or the next server reads the same one.
 
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 import type { Command } from './commands.ts'
@@ -15,12 +15,12 @@ import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
 import type { FoundIdea } from './project.ts'
 import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
-import { ANSWER_LENGTH } from './shared.ts'
+import { ANSWER_LENGTH, ATTACHMENT_MOST, attachmentProblem, attachmentType, isImageType } from './shared.ts'
 import { stageTokens } from './tokens.ts'
 import { readSettings } from './settings.ts'
 import { isAsChanged, isRunnable, singleStatus, SKILLS } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
-import type { Answer, Change, Draft, Drafts, HarnessId, IdeaState, RunnableSkill, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Written } from './types.ts'
+import type { Answer, Attachment, Change, Draft, Drafts, HarnessId, IdeaState, RunnableSkill, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Written } from './types.ts'
 
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 const STEPS_KEPT = 500
@@ -54,7 +54,7 @@ export type DraftRequest = { id: string; round: number; answers: Drafts }
 // and holds for the rest of the run.
 type Billed = { isBillingAccepted: boolean }
 export type AnswerRequest = { id: string; round: number; answers: Answer[] } & Billed
-export type AsideRequest = DraftRequest & { text: string } & Billed
+export type AsideRequest = DraftRequest & { text: string; attachments: Attachment[] } & Billed
 export type RetryRequest = { id: string; round: number } & Billed
 
 // The user's yes to billing, and the rest of the request; null when the yes
@@ -72,6 +72,48 @@ const billedOf = (raw: unknown): { isBillingAccepted: boolean; rest: Record<stri
 // What the user typed, trimmed; null when it is empty or too long.
 const parseText = (raw: unknown): string | null => (typeof raw === 'string' && raw.trim() !== '' && raw.length <= ANSWER_LENGTH ? raw.trim() : null)
 
+// The most files one answer or aside may carry.
+const ATTACHMENTS_MOST = 20
+
+// An attachment's id is the name the server stored it under: random, with
+// the extension that gave its type, so it never leads out of its folder.
+const ATTACHMENT_ID = /^[0-9a-f]{16}\.[a-z0-9]{1,12}$/
+
+const parseAttachment = (raw: unknown): Attachment | null => {
+  if (typeof raw !== 'object' || raw === null) {
+    return null
+  }
+
+  const { id, name, type, size, ...rest } = raw as Record<string, unknown>
+
+  return Object.keys(rest).length === 0 &&
+    typeof id === 'string' &&
+    ATTACHMENT_ID.test(id) &&
+    type === attachmentType(id) &&
+    typeof name === 'string' &&
+    name !== '' &&
+    name.length <= 200 &&
+    Number.isSafeInteger(size) &&
+    (size as number) >= 0 &&
+    (size as number) <= ATTACHMENT_MOST
+    ? { id, name, type: type as string, size: size as number }
+    : null
+}
+
+// The files given with an answer or an aside; none when the field is left out.
+const parseAttachments = (raw: unknown): Attachment[] | null => {
+  if (raw === undefined) {
+    return []
+  }
+
+  const all = Array.isArray(raw) && raw.length <= ATTACHMENTS_MOST ? raw.map(parseAttachment) : [null]
+
+  return all.every(one => one !== null) ? all : null
+}
+
+// Text and files, without the field for files when there are none.
+const withFiles = <T extends object>(answer: T, attachments: Attachment[]): T & { attachments?: Attachment[] } => (attachments.length === 0 ? answer : { ...answer, attachments })
+
 const parseAnswer = (raw: unknown): Answer | null => {
   if (typeof raw !== 'object' || raw === null) {
     return null
@@ -88,17 +130,21 @@ const parseAnswer = (raw: unknown): Answer | null => {
     return fields === 'choice' && Number.isSafeInteger(rest.choice) && (rest.choice as number) >= 0 ? { kind, choice: rest.choice as number } : null
   }
 
-  const text = fields === 'text' ? parseText(rest.text) : null
+  const { text: typed, attachments: files, ...other } = rest
+  const attachments = parseAttachments(files)
+  // Files alone are an answer too.
+  const text = attachments !== null && attachments.length > 0 && typeof typed === 'string' && typed.trim() === '' ? '' : parseText(typed)
 
-  return kind === 'text' && text !== null ? { kind, text } : null
+  return kind === 'text' && Object.keys(other).length === 0 && text !== null && attachments !== null ? withFiles({ kind: 'text' as const, text }, attachments) : null
 }
 
-// The same, or an acceptance that keeps the text typed before it, hidden.
+// The same, or an acceptance that keeps the text and files given before it, hidden.
 const parseDraft = (raw: unknown): Draft | null => {
   if (typeof raw === 'object' && raw !== null && (raw as Record<string, unknown>).kind === 'accepted' && 'hidden' in raw) {
-    const { kind, hidden, ...rest } = raw as Record<string, unknown>
+    const { kind, hidden, attachments: files, ...rest } = raw as Record<string, unknown>
+    const attachments = parseAttachments(files)
 
-    return Object.keys(rest).length === 0 && typeof hidden === 'string' && hidden.length <= ANSWER_LENGTH ? { kind: 'accepted', hidden } : null
+    return Object.keys(rest).length === 0 && typeof hidden === 'string' && hidden.length <= ANSWER_LENGTH && attachments !== null ? withFiles({ kind: 'accepted' as const, hidden }, attachments) : null
   }
 
   return parseAnswer(raw)
@@ -141,11 +187,12 @@ export const parseAside = (raw: unknown): AsideRequest | null => {
     return null
   }
 
-  const { text: typed, ...rest } = billed.rest
-  const text = parseText(typed)
+  const { text: typed, attachments: files, ...rest } = billed.rest
+  const attachments = parseAttachments(files)
+  const text = attachments !== null && attachments.length > 0 && typeof typed === 'string' && typed.trim() === '' ? '' : parseText(typed)
   const given = parseDrafts(rest)
 
-  return text === null || given === null ? null : { ...given, text, isBillingAccepted: billed.isBillingAccepted }
+  return text === null || given === null || attachments === null ? null : { ...given, text, attachments, isBillingAccepted: billed.isBillingAccepted }
 }
 
 // The turn to try again. Loosely read, as stop and decline are: it names a
@@ -170,27 +217,33 @@ const inWords = ({ statuses, isOpen, linked }: IdeaState): string =>
 // agent's own questions and choices are named by number, not quoted: they may hold an
 // Issue's text, and Claude Code reads a file that a message names with an @.
 // A question with an id is named by it, as the agent named it.
+// The files the user attached, by their path in the run's folder.
+const filesLine = (attachments: readonly Attachment[] | undefined, folder: string): string =>
+  attachments === undefined || attachments.length === 0
+    ? ''
+    : `\nFiles they attached, in ${folder}: read each with your file tools.\n${attachments.map(file => `  - ${join(folder, file.id)} (${file.name}, ${file.type})`).join('\n')}\n`
+
 // One answer by the question it answers.
-const answerLine = (answer: Answer, which: string): string =>
+const answerLine = (answer: Answer, which: string, folder: string): string =>
   answer.kind === 'accepted'
     ? `- To ${which}: yes, to the answer you recommended.`
     : answer.kind === 'choice'
       ? `- To ${which}: not the answer you recommended, but number ${answer.choice + 1} of the other choices you gave with it.`
-      : `- To ${which}, in their own words:\n\n${answer.text}\n`
+      : `- To ${which}, in their own words:\n\n${answer.text === '' ? '(nothing but files)' : answer.text}\n${filesLine(answer.attachments, folder)}`
 
 // A Round's answers in words. When every question has an id, as a groom
 // Round's do, the answers that are not a yes come by id, then the yeses in
 // one line: "accept the rest" when every other question was accepted, the
 // accepted ids otherwise, or "yes to all" when nothing else was given.
-const answersInWords = (answers: readonly Answer[], asked: readonly Question[]): string[] => {
+const answersInWords = (answers: readonly Answer[], asked: readonly Question[], folder: string): string[] => {
   const ids = answers.map((_, index) => asked[index]?.id)
 
   if (answers.length !== asked.length || ids.some(id => id === undefined)) {
-    return answers.map((answer, index) => answerLine(answer, answers.length === 1 ? 'your question' : `question ${index + 1}`))
+    return answers.map((answer, index) => answerLine(answer, answers.length === 1 ? 'your question' : `question ${index + 1}`, folder))
   }
 
-  const own = answers.flatMap((answer, index) => (answer.kind === 'text' ? [answerLine(answer, ids[index]!)] : []))
-  const chosen = answers.flatMap((answer, index) => (answer.kind === 'choice' ? [answerLine(answer, ids[index]!)] : []))
+  const own = answers.flatMap((answer, index) => (answer.kind === 'text' ? [answerLine(answer, ids[index]!, folder)] : []))
+  const chosen = answers.flatMap((answer, index) => (answer.kind === 'choice' ? [answerLine(answer, ids[index]!, folder)] : []))
   const accepted = ids.filter((_, index) => answers[index]?.kind === 'accepted')
   const yes =
     accepted.length === 0
@@ -207,13 +260,13 @@ const answersInWords = (answers: readonly Answer[], asked: readonly Question[]):
 // "Q1", "Q1 and Q3", or "Q1, Q3 and Q4".
 const inList = (names: readonly string[]): string => (names.length === 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`)
 
-const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], target: SkillTarget, writeCommands: readonly Command[]): TurnRequest['input'] => {
+const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], target: SkillTarget, writeCommands: readonly Command[], folder: string): TurnRequest['input'] => {
   const { answers, aside, change, isOutdated, before } = turn
 
   if (aside !== null) {
     return {
       text: [
-        `The user hasn't answered your questions yet. First they say:\n\n${aside.text}\n`,
+        `The user hasn't answered your questions yet. First they say:\n\n${aside.text}\n${filesLine(aside.attachments, folder)}`,
         'Nothing may be written in this turn, and this is never a yes to a change. Reply to it in message.',
         'Your questions stay open, and the user keeps the answers they have picked but not sent. To leave the questions as they are, set isFinished to false and questions to an empty list: in this turn that is allowed. When what they say changes what you need to ask, give every question that is still to be answered, the unchanged ones word for word.',
       ].join('\n'),
@@ -227,7 +280,7 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], t
   return {
     text: [
       "The user's answers:",
-      ...answersInWords(answers, asked),
+      ...answersInWords(answers, asked, folder),
       change !== null
         ? `That is a yes to moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to}, and this turn may make that one change. For it, the run tool also runs these commands now, exactly as written, and no other that writes:\n\n${writeCommands.map(command => JSON.stringify(command)).join('\n')}\n\nYou may also call the Skill tool with "set-idea-status". Go on as the skill says, reading the Idea again first.`
         : isOutdated
@@ -273,6 +326,19 @@ const folderOf = (dataDir: string, entry: Entry): string => {
 }
 
 const pathOf = (dataDir: string, entry: Entry, idea: number): string => join(folderOf(dataDir, entry), `idea-${idea}.json`)
+
+// A run's own folder for the files the user attaches: in the data folder,
+// never the project. The run reads it, and nothing else of the data folder.
+const filesOf = (dataDir: string, entry: Entry, idea: number, run: string): string => join(folderOf(dataDir, entry), 'attachments', `idea-${idea}`, run)
+
+// Every file a turn is sent with.
+const sentFiles = (turn: Pick<RunTurn, 'answers' | 'aside'>): Attachment[] => [
+  ...(turn.answers ?? []).flatMap(answer => (answer.kind === 'text' ? (answer.attachments ?? []) : [])),
+  ...(turn.aside?.attachments ?? []),
+]
+
+// A run's id, as the browser names it in a path.
+const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 // `turn` is null for the moment between saving the turn and starting it.
 type Live = { run: SkillRun; turn: RunningTurn | null; isStopping: boolean }
@@ -488,6 +554,9 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
     const skill = entryOf(run)
     const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null }
+    const folder = filesOf(deps.dataDir, entry, run.idea, run.id)
+    // The run's folder opens to its reading once the user has attached something.
+    const hasFiles = await deps.files.exists(folder)
     const working: Live = { run, turn: null, isStopping: false }
 
     run.turns.push(turn)
@@ -533,7 +602,9 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         model: run.model,
         conversation: run.conversation,
         // The answers are to the last Round asked before this turn.
-        input: inputOf(skill, turn, run.turns.slice(0, -1).findLast(one => one.reply !== null)?.reply?.questions ?? [], target, writeCommands),
+        input: inputOf(skill, turn, run.turns.slice(0, -1).findLast(one => one.reply !== null)?.reply?.questions ?? [], target, writeCommands, folder),
+        readDirs: hasFiles ? [folder] : [],
+        images: sentFiles(turn).flatMap(file => (isImageType(file.type) ? [join(folder, file.id)] : [])),
         instructions: skill.reply.instructions,
         schema: skill.reply.schema(skill.change(target)),
         commands: [...skill.readCommands(target), ...writeCommands],
@@ -735,17 +806,78 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // The turn whose Round `id` and `round` name, when it is the one waiting
   // and `answers` fit its questions. `stale` when that Round is no longer the
   // one waiting, and `incomplete` when an answer is not one it can take.
-  const findRound = async (entry: Entry, idea: number, { id, round, answers }: DraftRequest): Promise<{ run: SkillRun; asked: RunTurn } | null | 'stale' | 'incomplete'> => {
+  const findRound = async (entry: Entry, idea: number, { id, round, answers }: DraftRequest, extra: readonly Attachment[] = []): Promise<{ run: SkillRun; asked: RunTurn } | null | 'stale' | 'incomplete'> => {
     const run = await find(entry, idea, id)
     const asked = run?.turns.at(-1)
 
-    return run === null || asked === undefined
-      ? null
-      : run.state !== 'waiting' || round !== run.turns.length
-        ? 'stale'
-        : isFor(asked.reply?.questions ?? [], answers)
-          ? { run, asked }
-          : 'incomplete'
+    if (run === null || asked === undefined) {
+      return null
+    }
+
+    if (run.state !== 'waiting' || round !== run.turns.length) {
+      return 'stale'
+    }
+
+    return isFor(asked.reply?.questions ?? [], answers) && (await areStored(entry, run, [...answers.flatMap(one => (one !== null && 'attachments' in one ? (one.attachments ?? []) : [])), ...extra]))
+      ? { run, asked }
+      : 'incomplete'
+  }
+
+  // Whether every file named was attached to this run.
+  const areStored = async (entry: Entry, run: SkillRun, files: readonly Attachment[]): Promise<boolean> => {
+    const folder = filesOf(deps.dataDir, entry, run.idea, run.id)
+    const found = await Promise.all(files.map(file => deps.files.exists(join(folder, file.id))))
+
+    return found.every(Boolean)
+  }
+
+  // Keeps a file the user attached to the Idea's run that is going on, in
+  // that run's folder. Why not, when it can't be: a type a run can't read, or
+  // too big (`problem`), or the run is gone (null) or has ended ('stale').
+  const attach = (entry: Entry, idea: number, id: string, name: string, bytes: Buffer): Promise<Attachment | { problem: string; isTooBig: boolean } | null | 'stale'> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+
+    return inOrder(path, async () => {
+      const run = RUN_ID.test(id) ? await find(entry, idea, id) : null
+      const problem = attachmentProblem(name, bytes.length)
+      const type = attachmentType(name)
+
+      if (run === null) {
+        return null
+      }
+
+      if (isEnded(run)) {
+        return 'stale'
+      }
+
+      if (problem !== null || type === null) {
+        return { problem: problem ?? '', isTooBig: type !== null }
+      }
+
+      const extension = /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''
+      const file: Attachment = { id: `${randomBytes(8).toString('hex')}.${extension}`, name, type, size: bytes.length }
+
+      await deps.files.writeBytes(join(filesOf(deps.dataDir, entry, idea, run.id), file.id), bytes)
+
+      return file
+    })
+  }
+
+  // A file attached to the Idea's latest run, or to a run it went on from.
+  const attachment = async (entry: Entry, idea: number, id: string, file: string): Promise<{ body: Buffer; type: string } | null> => {
+    const found = await load(entry, idea)
+    const runs = found.run === null ? [] : [found.run, ...found.earlier]
+    const type = ATTACHMENT_ID.test(file) ? attachmentType(file) : null
+
+    if (type === null || !RUN_ID.test(id) || !runs.some(one => one.id === id)) {
+      return null
+    }
+
+    try {
+      return { body: await deps.files.readBytes(join(filesOf(deps.dataDir, entry, idea, id), file)), type }
+    } catch {
+      return null
+    }
   }
 
   // Starts the next turn with the user's answers. An accepted change is
@@ -815,7 +947,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     const path = pathOf(deps.dataDir, entry, idea)
 
     return inOrder(path, async () => {
-      const found = await findRound(entry, idea, request)
+      const found = await findRound(entry, idea, request, request.attachments)
 
       if (found === null || typeof found === 'string') {
         return found
@@ -841,7 +973,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       }
 
       asked.drafts = request.answers
-      await startTurn(path, run, entry, target, { answers: null, aside: { text: request.text, round: request.round }, before, isOutdated: false, change: null, writeCommands: [] })
+      await startTurn(path, run, entry, target, { answers: null, aside: withFiles({ text: request.text, round: request.round }, request.attachments), before, isOutdated: false, change: null, writeCommands: [] })
 
       return run
     })
@@ -1000,5 +1132,5 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     return found.run === null ? found : { ...found, tokens: stageTokens([...found.earlier, found.run], skill => skills[skill]?.stage) }
   }
 
-  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, close, isWorking: () => live.size > 0 }
+  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, attach, attachment, close, isWorking: () => live.size > 0 }
 }

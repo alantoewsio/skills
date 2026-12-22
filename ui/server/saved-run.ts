@@ -88,11 +88,16 @@ const isTurnOf = (idea: number): Check => {
           value === undefined ||
           value === null ||
           listOf(shaped({ key: isText, title: isText, body: isText, blockedBy: listOf(isText), wave: value => Number.isSafeInteger(value) && (value as number) > 0 }))(value),
+        spec: value => value === undefined || value === null || shaped({ title: isText, body: isText })(value),
         questions: listOf(isQuestion),
       }),
     ),
     error: orNull(shaped({ source: isText, message: isText })),
-    step: value => value === undefined || value === 'tickets' || value === 'create-tickets',
+    step: value => value === undefined || value === 'tickets' || value === 'create-tickets' || value === 'spec' || value === 'create-spec',
+    docs: value =>
+      value === undefined ||
+      value === null ||
+      shaped({ files: listOf(isText), pr: orNull(shaped({ number: Number.isSafeInteger, url: isText })), isMerged: isFlag, error: orNull(isText) })(value),
     // Neither is in a file saved before they were kept.
     tokens: value => value === undefined || isTokens(value),
     stage: value => value === undefined || STAGES.some(one => one === value),

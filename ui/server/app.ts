@@ -281,17 +281,31 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
       }
 
-      // A groom run's later stages: Break into tickets, and Approve on its board.
-      if (method === 'POST' && (verb === 'tickets' || verb === 'create-tickets')) {
+      // A groom run's later stages: Write the spec and Break into tickets, and Approve on each.
+      if (method === 'POST' && (verb === 'tickets' || verb === 'create-tickets' || verb === 'spec' || verb === 'create-spec')) {
         const given = parseStep(await readBody(request))
 
         if (given === null) {
           return reply(400, { error: 'This step names the run and its Round, and whether you agree to a run billed to an API key.' })
         }
 
-        const run = verb === 'tickets' ? await runs.tickets(entry, idea, given) : await runs.createTickets(entry, idea, given)
+        const steps = { tickets: runs.tickets, 'create-tickets': runs.createTickets, spec: runs.spec, 'create-spec': runs.createSpec }
+        const run = await steps[verb](entry, idea, given)
 
         return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+      }
+
+      // Retry merge on a published spec's glossary and ADR pull request.
+      if (method === 'POST' && verb === 'merge-docs') {
+        const input = ((await readBody(request)) ?? {}) as { id?: unknown; round?: unknown }
+
+        if (typeof input.id !== 'string' || !Number.isSafeInteger(input.round)) {
+          return reply(400, { error: 'Retry merge names the run and its Round.' })
+        }
+
+        const run = await runs.mergeDocs(entry, idea, { id: input.id, round: input.round as number })
+
+        return run === null || run === 'stale' ? noLonger(run) : reply(200, { run })
       }
 
       if (method === 'POST' && (verb === 'stop' || verb === 'decline')) {

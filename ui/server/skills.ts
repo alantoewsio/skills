@@ -11,7 +11,7 @@ import { CHECK_REPLY, GROOM_REPLY } from './reply.ts'
 import type { ChangeFormat, ReplyFormat } from './reply.ts'
 import { IDEA_STATUSES } from './derive.ts'
 import { isClosingStatus } from './shared.ts'
-import type { IdeaState, IdeaStatus, ProposedTicket, RunStage, StatusChange } from './types.ts'
+import type { IdeaState, IdeaStatus, ProposedTicket, RunStage, SpecDraft, StatusChange } from './types.ts'
 
 export type SkillTarget = {
   idea: number
@@ -115,7 +115,7 @@ const statusCommands = ({ idea, to }: StatusChange, { statuses, isOpen }: IdeaSt
   ]
 }
 
-// The triage label to-tickets gives every ticket it publishes. A repo
+// The triage label to-spec and to-tickets give everything they publish. A repo
 // without it gets the same command without the label.
 const READY = 'ready-for-agent'
 
@@ -144,15 +144,36 @@ export const ticketCommands = (
       [...base, ...parent, ...blocked],
     ])
   })
-  const numbers = ordered.map(() => '#<n>').join(', ')
-  const { title, body } = idea.base
-  const line = /^Linked:.*$/m
-  const linkedBody = line.test(body)
-    ? body.split(line).map(literal).join(`Linked: ${numbers}`)
-    : `Linked: ${numbers}\n${literal(body)}`
-  const link = idea.linked.length === 0 ? [['gh', 'issue', 'edit', String(change.idea), '--title', literal(title), '--body', linkedBody]] : []
+  const link = idea.linked.length === 0 ? [linkCommand(change.idea, idea.base, ordered.length)] : []
 
   return [...creates, ...statusCommands(change, idea, labels), ...link]
+}
+
+// The tracker doc's edit that sets an Idea's Linked line to `count` Issues,
+// their numbers left open, keeping the rest of its title and body as read.
+const linkCommand = (id: number, { title, body }: { title: string; body: string }, count: number): Command => {
+  const numbers = Array.from({ length: count }, () => '#<n>').join(', ')
+  const line = /^Linked:.*$/m
+  const linkedBody = line.test(body) ? body.split(line).map(literal).join(`Linked: ${numbers}`) : `Linked: ${numbers}\n${literal(body)}`
+
+  return ['gh', 'issue', 'edit', String(id), '--title', literal(title), '--body', linkedBody]
+}
+
+// What approving a spec draft lets one turn of a groom run write: the
+// tracker doc's commands that publish the spec from the file `bodyFile`
+// names, with the triage label to-spec gives it, then the move to
+// `has-spec`, then the Idea's link to the spec. The number the spec gets is
+// the only word left open.
+export const specCommands = (
+  spec: SpecDraft,
+  bodyFile: string,
+  change: StatusChange,
+  idea: IdeaState & { base: { title: string; body: string } },
+  labels: readonly string[],
+): Command[] => {
+  const base = ['gh', 'issue', 'create', '--title', literal(spec.title), '--body-file', literal(bodyFile)]
+
+  return [[...base, '--label', READY], base, ...statusCommands(change, idea, labels), linkCommand(change.idea, idea.base, 1)]
 }
 
 // A status change of the Idea the run is about. Whether the Idea really has

@@ -5,7 +5,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, Answer, Drafts, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StageTokens, StartProblem, UnfinishedRun, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Drafts, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StageTokens, StartProblem, TurnStep, UnfinishedRun, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -315,7 +315,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     }
   }
 
-  const tell = async (verb: 'stop' | 'decline', body: Record<string, unknown>): Promise<boolean> => {
+  const tell = async (verb: 'stop' | 'decline' | 'merge-docs', body: Record<string, unknown>): Promise<boolean> => {
     const { problem } = await send(`${path}/${verb}`, body)
 
     if (problem !== undefined) {
@@ -329,7 +329,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
 
   // Starts the run's next turn. The problem when the server asks the user
   // about billing first; any other is shown at once, as `tell` does.
-  const next = async (verb: 'answer' | 'reply' | 'tickets' | 'create-tickets', body: Record<string, unknown>): Promise<StartProblem | null> => {
+  const next = async (verb: 'answer' | 'reply' | TurnStep, body: Record<string, unknown>): Promise<StartProblem | null> => {
     const { problem } = await send(`${path}/${verb}`, body)
 
     if (problem !== undefined && 'reason' in problem && problem.reason === 'billing') {
@@ -357,14 +357,17 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     // Tries a turn that was cut off or failed again. The problem, when nothing was started.
     retry: async (run: SkillRun, isBillingAccepted: boolean) => (await send(`${path}/retry`, { id: run.id, round: run.turns.length, isBillingAccepted })).problem ?? null,
     decline: (run: SkillRun) => tell('decline', { id: run.id, round: run.turns.length }),
+    // Retry merge on a published spec's glossary and ADR pull request.
+    mergeDocs: (run: SkillRun) => tell('merge-docs', { id: run.id, round: run.turns.length }),
     // One answer per question of the Round on screen. The billing question,
     // when the server asks it first.
     answer: (run: SkillRun, answers: Answer[], isBillingAccepted: boolean) => next('answer', { id: run.id, round: run.turns.length, answers, isBillingAccepted }),
     // What the user says instead, with the answers given so far.
     reply: (run: SkillRun, text: string, answers: Drafts, isBillingAccepted: boolean) => next('reply', { id: run.id, round: run.turns.length, text, answers, isBillingAccepted }),
-    // A groom run's stage step at the Round on screen: Break into tickets,
-    // or Approve on its board. The billing question, when the server asks it first.
-    step: (run: SkillRun, verb: 'tickets' | 'create-tickets', isBillingAccepted: boolean) => next(verb, { id: run.id, round: run.turns.length, isBillingAccepted }),
+    // A groom run's stage step at the Round on screen: Write the spec or
+    // Break into tickets, or Approve on the draft or the board. The billing
+    // question, when the server asks it first.
+    step: (run: SkillRun, verb: TurnStep, isBillingAccepted: boolean) => next(verb, { id: run.id, round: run.turns.length, isBillingAccepted }),
     // What the user says in the Side chat: sent at once with the open
     // Round's drafts, or queued by the server while a turn works. Whether it
     // was taken, or the billing question when the server asks it first.

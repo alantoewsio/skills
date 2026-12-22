@@ -2,7 +2,7 @@
 // names its own in skills.ts; this file holds Check's and grooming's. The server adds the
 // format when it starts a turn; no skill knows about it.
 
-import type { Change, ProposedTicket, Question, RunReply } from './types.ts'
+import type { Change, ProposedTicket, Question, RunReply, SpecDraft } from './types.ts'
 
 // What a skill's proposals look like as data, and how to check one.
 export type ChangeFormat = {
@@ -208,8 +208,23 @@ const groomSchema = (change: ChangeFormat): Record<string, unknown> => ({
         additionalProperties: false,
       },
     },
+    spec: {
+      anyOf: [
+        { type: 'null' },
+        {
+          type: 'object',
+          properties: {
+            title: { ...text, description: "The spec Issue's title, in plain words, on one line." },
+            body: { ...text, description: "The spec's body in full, in Markdown, as it will be published." },
+          },
+          required: ['title', 'body'],
+          additionalProperties: false,
+        },
+      ],
+      description: 'When you write the spec (to-spec): the draft, in place of a Round. Null in every other reply, and in a Side chat reply that revises nothing.',
+    },
   },
-  required: ['info', 'isFinished', 'summary', 'questions', 'tickets'],
+  required: ['info', 'isFinished', 'summary', 'questions', 'tickets', 'spec'],
   additionalProperties: false,
 })
 
@@ -220,6 +235,7 @@ export const GROOM_INSTRUCTIONS = [
   '- Never write, in info or anywhere else: tool narration (what you are about to read, run or check), sub-agent hand-backs and their ids, harness notices and system reminders, permission retries or refused commands, and filler such as greetings, thanks or offers to help. Say what you found, not how you found it.',
   '- When grilling is done, put the shared understanding in summary, in place of a Round: the whole picture, settled point by point, in Markdown, with no questions and isFinished false. The user revises it through the Side chat; when they do, reply with the whole revised summary. In every other reply, summary is null.',
   '- When you break the work into tickets (to-tickets), put the proposed tickets in tickets, in place of quizzing the user in a Round: each with a key (T1, T2 and so on), its title, its whole body as it will be published, and the keys of the tickets that block it. Ask no questions with it, and set isFinished false. The page shows them as a board; the user revises it through the Side chat, and then you reply with the whole revised list. Publish nothing until a message says the user approved them. In every other reply, tickets is null.',
+  '- When you write the spec (to-spec), put the draft in spec, in place of quizzing the user in a Round: the title of its Issue and its whole body as it will be published. Ask no questions with it, and set isFinished false. The page shows it rendered; the user revises it through the Side chat, and then you reply with the whole revised draft. Publish nothing until a message says the user approved it. In every other reply, spec is null.',
   '- When the grooming is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one, or give a summary.',
   "- Write only what a message or the run tool's commands allow in that turn. When the run's first turn lists commands that change the Idea's status, the user's click on Groom allowed that one move: make it with set-idea-status, as the skill says.",
   '- To change a glossary (GLOSSARY.md) or an ADR, propose the edit as the change of a question: the path of the file from the project root, the exact text it replaces, which must be in the file once (empty for a new file), and the text that replaces it. The user sees it as a diff; accepting it writes it, and the next message says so. Read the file again before proposing another edit of it. Write no file yourself; where the skill says to write anything else, go on without it.',
@@ -305,6 +321,12 @@ const parseTickets = (raw: unknown): ProposedTicket[] | string => {
   return placed.some(one => one.wave === null) ? 'its tickets block each other in a cycle' : (placed as ProposedTicket[])
 }
 
+// The spec draft; or what is wrong with it. Its title is one line.
+const parseSpec = (raw: unknown): SpecDraft | string =>
+  isObject(raw) && isText(raw.title) && raw.title.trim() !== '' && !/[\r\n]/.test(raw.title.trim()) && isText(raw.body) && raw.body.trim() !== ''
+    ? { title: raw.title.trim(), body: raw.body }
+    : 'its spec draft has no title or no body'
+
 // With `isRoundOpen` (a reply to the Side chat), asking nothing leaves the
 // open Round, or the shared understanding, as it is.
 const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolean): RunReply | string => {
@@ -321,6 +343,16 @@ const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolea
 
   if (isText(tickets)) {
     return tickets
+  }
+
+  const spec = raw.spec === undefined || raw.spec === null ? null : parseSpec(raw.spec)
+
+  if (isText(spec)) {
+    return spec
+  }
+
+  if (spec !== null && (summary !== null || tickets !== null || raw.isFinished || raw.questions.length > 0)) {
+    return 'it gives a spec draft and still asks something, sums up, gives tickets, or is finished'
   }
 
   if (tickets !== null && (summary !== null || raw.isFinished || raw.questions.length > 0)) {
@@ -344,11 +376,11 @@ const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolea
     return 'it gives two questions the same id'
   }
 
-  if (summary === null && tickets === null && raw.isFinished === questions.length > 0 && !(isRoundOpen && !raw.isFinished)) {
+  if (summary === null && tickets === null && spec === null && raw.isFinished === questions.length > 0 && !(isRoundOpen && !raw.isFinished)) {
     return raw.isFinished ? 'it says it is finished and still asks something' : 'it is neither finished nor asking anything'
   }
 
-  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info, summary, tickets }
+  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info, summary, tickets, ...(spec === null ? {} : { spec }) }
 }
 
 // ---------------------------------------------------------------- Lookups

@@ -391,6 +391,8 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .stage h3 { margin: 4px 0 6px; font-size: 14px; }
 .stage-summary { border-color: var(--idea); }
 .stage-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.stage-spec .doc { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.stage-spec .doc h4 { margin: 2px 0 6px; font-size: 15px; }
 /* Tickets stage: the board by dependency wave. */
 .waves { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(150px, 1fr); gap: 8px; overflow-x: auto; }
 .wave-head { margin: 0 0 4px; font-size: 11.5px; font-weight: 600; text-transform: uppercase; color: var(--muted); }

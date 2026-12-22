@@ -358,3 +358,9 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .chat-entries { padding: 0 0 6px 10px; } .chat-entry { font-size: 13px; }
 .badge-open { cursor: pointer; } .badge-open:hover { border-color: var(--text); color: var(--text); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+
+/* Stage panels in the grooming flyout; the Shared understanding card leads the Rounds. */
+.stage { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.stage h3 { margin: 4px 0 6px; font-size: 14px; }
+.stage-summary { border-color: var(--idea); }
+.stage-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }

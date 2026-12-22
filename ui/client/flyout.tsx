@@ -16,6 +16,7 @@ import { OpenRound, PastRound } from './questions.tsx'
 import { href } from './router.ts'
 import { SideChat } from './side-chat.tsx'
 import { SharedUnderstanding } from './summary.tsx'
+import { hasTickets, isTicketsBusy, TicketsPanel } from './tickets.tsx'
 import type { Project, SkillRun, StartProblem } from '../server/types.ts'
 
 export const GROOM = 'groom'
@@ -215,7 +216,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   isStarting: boolean
   onClose: () => void
 }) {
-  const { run: latest, isLoaded, start, stop, retry, answer, draft } = useIdeaRun(project.slug, idea, GROOM)
+  const { run: latest, isLoaded, start, stop, retry, answer, draft, reply, step } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
   const [isPending, setPending] = React.useState(false)
@@ -259,6 +260,16 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   const line = run === null ? null : stateLine(run, who)
   const canRetry = run?.state === 'interrupted' || run?.state === 'failed'
   const summary = run === null ? null : summaryOf(run)
+  // At the shared understanding or a board, with no Round open: a next stage can start.
+  const isAtStage = run?.state === 'waiting' && open === undefined
+  const reached: Stage[] = run !== null && hasTickets(run) ? ['rounds', 'tickets'] : ['rounds']
+  const busy: Stage[] = run?.state !== 'working' ? [] : isTicketsBusy(run) ? ['tickets'] : ['rounds']
+  const breakIntoTickets = () => {
+    if (run !== null) {
+      setStage('tickets')
+      void during(isBillingAccepted => step(run, 'tickets', isBillingAccepted))
+    }
+  }
 
   const roundsBody = (
     <>
@@ -275,7 +286,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           )}
         </div>
       )}
-      {summary !== null && <SharedUnderstanding summary={summary} isBusy={run?.state === 'working'} />}
+      {summary !== null && <SharedUnderstanding summary={summary} isBusy={run?.state === 'working'} next={isAtStage ? { tickets: breakIntoTickets } : {}} />}
       {run === null && !isOther && trouble === null && <p className="muted">{isLoaded ? 'Starting the grooming…' : 'Reading the run…'}</p>}
       {rounds.filter(round => round.sent !== null).map(round => (
         <PastRound key={round.n} round={round} />
@@ -308,6 +319,37 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
     </>
   )
 
+  const ticketsBody =
+    run === null ? null : (
+      <>
+        {trouble !== null && (
+          <div className="notice" role="alert">
+            {trouble.error}
+            {trouble.anyway !== undefined && (
+              <div className="run-actions">
+                <Button className="btn btn-small" disabled={isPending} onClick={trouble.anyway}>
+                  Go on anyway
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+        <TicketsPanel
+          run={run}
+          who={who}
+          isPending={isPending}
+          onApprove={() => void during(isBillingAccepted => step(run, 'create-tickets', isBillingAccepted))}
+          onRevise={text => void during(isBillingAccepted => reply(run, text, [], isBillingAccepted))}
+        />
+        {canRetry && (
+          <Button className="btn btn-small btn-primary" disabled={isPending} onClick={() => void during(isBillingAccepted => retry(run, isBillingAccepted))}>
+            Retry
+          </Button>
+        )}
+      </>
+    )
+  const isTickets = stage === 'tickets' && run !== null
+
   return (
     <div className="fly">
       <header className="fly-head">
@@ -322,10 +364,14 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
         </div>
       </header>
       <div className="fly-body">
-        <Rail reached={['rounds']} current={stage} busy={run?.state === 'working' ? ['rounds'] : []} onPick={setStage} />
+        <Rail reached={reached} current={stage} busy={busy} onPick={setStage} />
         <Sections
           slug={project.slug}
-          top={{ title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }}
+          top={
+            isTickets
+              ? { title: 'Tickets', body: ticketsBody }
+              : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }
+          }
           bottom={{ title: 'Side chat', body: <SideChat groups={run === null ? [] : chatGroups(run)} /> }}
         />
       </div>

@@ -265,7 +265,22 @@ export type RunReply = {
   // Grooming's end: the shared understanding, in Markdown, given in place of
   // a Round. A later reply's summary revises it; null or absent keeps it.
   summary?: string | null
+  // Grooming's proposed tickets, given in place of a Round when the run
+  // breaks the work into tickets: the board the user approves or revises.
+  // A later reply's board replaces it; null or absent keeps it.
+  tickets?: ProposedTicket[] | null
 }
+
+// One ticket of a proposed board. `key` (T1, T2 ...) names it on the board
+// until it is published; `blockedBy` names the keys that block it, and
+// `wave` is worked out from them by the server: 1 for a ticket nothing
+// blocks, else one more than its latest blocker.
+export type ProposedTicket = { key: string; title: string; body: string; blockedBy: string[]; wave: number }
+
+// A turn that runs one step of a groom run's later stages, rather than a
+// Round: `tickets` breaks the work into a board, and `create-tickets`
+// publishes the board the user approved.
+export type TurnStep = 'tickets' | 'create-tickets'
 
 // One thing the agent did: a command, a file it read, or a line it wrote.
 export type RunStep = { id: string; kind: 'command' | 'tool' | 'note'; text: string; isRefused: boolean }
@@ -325,6 +340,8 @@ export type RunTurn = {
   // The answers given so far to this reply's questions, one per question.
   drafts: Drafts
   error: RunError | null
+  // The stage step this turn runs; absent for a Round's turn.
+  step?: TurnStep
 }
 
 // A Skill run as it is saved and as the page reads it.

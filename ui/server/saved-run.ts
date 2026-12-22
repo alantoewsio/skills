@@ -60,6 +60,10 @@ const isTurnOf = (idea: number): Check => {
         isFinished: isFlag,
         info: value => value === undefined || isText(value),
         summary: value => value === undefined || value === null || isText(value),
+        tickets: value =>
+          value === undefined ||
+          value === null ||
+          listOf(shaped({ key: isText, title: isText, body: isText, blockedBy: listOf(isText), wave: value => Number.isSafeInteger(value) && (value as number) > 0 }))(value),
         questions: listOf(
           shaped({
             id: value => value === undefined || isText(value),
@@ -73,6 +77,7 @@ const isTurnOf = (idea: number): Check => {
       }),
     ),
     error: orNull(shaped({ source: isText, message: isText })),
+    step: value => value === undefined || value === 'tickets' || value === 'create-tickets',
   })
 }
 

@@ -7,6 +7,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
+import { asListed } from './commands.ts'
 import type { Command } from './commands.ts'
 import type { Deps } from './deps.ts'
 import type { Harness, RunningTurn, TurnEnd, TurnRequest } from './harness.ts'
@@ -15,11 +16,11 @@ import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
 import type { FoundIdea } from './project.ts'
 import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
-import { ANSWER_LENGTH } from './shared.ts'
+import { ANSWER_LENGTH, boardOf } from './shared.ts'
 import { readSettings } from './settings.ts'
-import { isAsChanged, isRunnable, singleStatus, SKILLS } from './skills.ts'
+import { isAsChanged, isRunnable, singleStatus, SKILLS, ticketCommands } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
-import type { Answer, Change, Draft, Drafts, HarnessId, IdeaState, RunnableSkill, RunRead, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Written } from './types.ts'
+import type { Answer, Change, Draft, Drafts, HarnessId, IdeaState, RunnableSkill, RunRead, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, TurnStep, Written } from './types.ts'
 
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 const STEPS_KEPT = 500
@@ -55,6 +56,7 @@ type Billed = { isBillingAccepted: boolean }
 export type AnswerRequest = { id: string; round: number; answers: Answer[] } & Billed
 export type AsideRequest = DraftRequest & { text: string } & Billed
 export type RetryRequest = { id: string; round: number } & Billed
+export type StepRequest = { id: string; round: number } & Billed
 
 // The user's yes to billing, and the rest of the request; null when the yes
 // isn't a yes or a no.
@@ -155,6 +157,23 @@ export const parseRetry = (raw: unknown): RetryRequest | null => {
   return billed === null ? null : { id: String(billed.rest.id), round: Number(billed.rest.round), isBillingAccepted: billed.isBillingAccepted }
 }
 
+// A stage step of a groom run, such as Break into tickets or Approve: the
+// run and the Round it was clicked at, and nothing else.
+export const parseStep = (raw: unknown): StepRequest | null => {
+  const billed = billedOf(raw)
+
+  if (billed === null) {
+    return null
+  }
+
+  const { id, round, ...rest } = billed.rest
+
+  return Object.keys(rest).length === 0 && typeof id === 'string' && Number.isSafeInteger(round) ? { id, round: round as number, isBillingAccepted: billed.isBillingAccepted } : null
+}
+
+// The skill a groom run's tickets step runs, as the terminal would.
+const TICKETS_SKILL = 'to-tickets-idea'
+
 // One per question, each something that question offers.
 const isFor = (questions: readonly Question[], answers: Drafts): boolean =>
   answers.length === questions.length && answers.every((one, index) => one?.kind !== 'choice' || one.choice < (questions[index]?.choices.length ?? 0))
@@ -207,7 +226,25 @@ const answersInWords = (answers: readonly Answer[], asked: readonly Question[]):
 const inList = (names: readonly string[]): string => (names.length === 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`)
 
 const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], target: SkillTarget, writeCommands: readonly Command[]): TurnRequest['input'] => {
-  const { answers, aside, change, isOutdated, before } = turn
+  const { answers, aside, change, isOutdated, before, step } = turn
+
+  if (step === 'tickets') {
+    return { skill: TICKETS_SKILL, args: String(target.idea) }
+  }
+
+  if (step === 'create-tickets') {
+    return {
+      text:
+        change === null
+          ? 'Nothing may be written in this turn: the Idea is no longer as it was when the tickets were proposed. Publish nothing; give the tickets again in tickets.'
+          : [
+              `The user approves the tickets as you proposed them on the board, with no change. That is a yes to publishing them, blockers first, then moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to} and linking them as ${TICKETS_SKILL} says, and this turn may make those changes and no other.`,
+              "Each ticket's body is in the file its command names, by its key: publish it from that file, as it is. Give --blocked-by the numbers its blockers got when you published them, and the Idea's Linked line the numbers of every ticket you published, in the same order. Where a repo has no ready-for-agent label, use the same command without it.",
+              `For it, the run tool also runs these commands now, exactly as written but for those numbers, and no other that writes:\n\n${writeCommands.map(asListed).join('\n')}\n`,
+              'You may also call the Skill tool with "set-idea-status". When every ticket is published and the Idea moved, set isFinished to true, with what was published in info. If something fails, say what in info and publish nothing more.',
+            ].join('\n'),
+    }
+  }
 
   if (aside !== null) {
     return {
@@ -228,7 +265,7 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], t
       "The user's answers:",
       ...answersInWords(answers, asked),
       change !== null
-        ? `That is a yes to moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to}, and this turn may make that one change. For it, the run tool also runs these commands now, exactly as written, and no other that writes:\n\n${writeCommands.map(command => JSON.stringify(command)).join('\n')}\n\nYou may also call the Skill tool with "set-idea-status". Go on as the skill says, reading the Idea again first.`
+        ? `That is a yes to moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to}, and this turn may make that one change. For it, the run tool also runs these commands now, exactly as written, and no other that writes:\n\n${writeCommands.map(asListed).join('\n')}\n\nYou may also call the Skill tool with "set-idea-status". Go on as the skill says, reading the Idea again first.`
         : isOutdated
           ? `Nothing may be written in this turn. The Idea is no longer as it was when you proposed the change. It now has: ${inWords(before)}. Judge it again, and end with a new proposal, or finish when its status is right now.`
           : 'Nothing may be written in this turn. An answer in their own words, or another choice, is never a yes to a change: if one is right, propose it, even if you proposed it before.',
@@ -277,7 +314,7 @@ const pathOf = (dataDir: string, entry: Entry, idea: number): string => join(fol
 type Live = { run: SkillRun; turn: RunningTurn | null; isStopping: boolean }
 
 // What the next turn answers and may do.
-type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change'> & { writeCommands: Command[] }
+type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'step'> & { writeCommands: Command[] }
 
 // The chain a saved file holds, as the server keeps it.
 type Chain = { run: SkillRun; earlier: SkillRun[] }
@@ -432,7 +469,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     // The Round that the user's reply left open, if one started this turn.
     const open = turn.aside === null ? undefined : run.turns[turn.aside.round - 1]
     const { reply: format, change: changeFormat } = entryOf(run)
-    const reply = 'error' in end ? null : format.parse(end.reply, changeFormat(target), open !== undefined)
+    // Publishing a board may end with nothing more to ask.
+    const reply = 'error' in end ? null : format.parse(end.reply, changeFormat(target), open !== undefined || turn.step === 'create-tickets')
     const proposed = reply === null || typeof reply === 'string' ? null : (reply.questions.find(question => question.change !== null)?.change ?? null)
     const found = turn.change !== null || proposed !== null ? await look(entry, run.idea) : null
 
@@ -480,13 +518,15 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   }
 
   // Starts the run's next turn and returns once it is saved as working.
-  const startTurn = async (path: string, run: SkillRun, entry: Entry, target: SkillTarget, { writeCommands, ...plan }: Plan): Promise<void> => {
+  const startTurn = async (path: string, run: SkillRun, entry: Entry, target: SkillTarget, { writeCommands, step, ...plan }: Plan): Promise<void> => {
     if (isClosing) {
       throw new Error('The dev-skills UI is stopping, so nothing was started.')
     }
 
     const skill = entryOf(run)
-    const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null }
+    const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null, ...(step === undefined ? {} : { step }) }
+    // Publishing tickets moves the Idea through set-idea-status, as the skill says.
+    const writeSkills = turn.change === null ? [] : [...new Set([...skill.writeSkills, ...(step === 'create-tickets' ? ['set-idea-status'] : [])])]
     const working: Live = { run, turn: null, isStopping: false }
 
     run.turns.push(turn)
@@ -536,7 +576,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         instructions: skill.reply.instructions,
         schema: skill.reply.schema(skill.change(target)),
         commands: [...skill.readCommands(target), ...writeCommands],
-        skills: [...skill.readSkills, ...(turn.change === null ? [] : skill.writeSkills)],
+        skills: [...skill.readSkills, ...writeSkills],
       },
       {
         onConversation: id => {
@@ -883,7 +923,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
       const isDone = turn.written?.isAsAccepted === true
 
-      if (change !== null && (isDone || isSame)) {
+      // An approved board is never published twice: it is shown again.
+      if (change !== null && (isDone || isSame || turn.step === 'create-tickets')) {
         const asked = isDone ? turn.reply : (run.turns.at(-2)?.reply ?? null)
 
         turn.error = null
@@ -908,11 +949,108 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return unready
       }
 
-      await startTurn(path, run, entry, await targetOf(entry, idea), { answers, aside: change === null ? turn.aside : null, before, isOutdated: change !== null || turn.isOutdated, change: null, writeCommands: [] })
+      await startTurn(path, run, entry, await targetOf(entry, idea), {
+        answers,
+        aside: change === null ? turn.aside : null,
+        before,
+        isOutdated: change !== null || turn.isOutdated,
+        change: null,
+        writeCommands: [],
+        ...(change === null && turn.step !== undefined ? { step: turn.step } : {}),
+      })
 
       return run
     })
   }
+
+  // The groom run waiting at the Round `id` and `round` name, with no
+  // question open: at its shared understanding, or at a board. `stale` when
+  // it is not.
+  const findStage = async (entry: Entry, idea: number, { id, round }: StepRequest): Promise<SkillRun | null | 'stale'> => {
+    const found = await findRound(entry, idea, { id, round, answers: [] })
+
+    return found === null || typeof found === 'string' ? (found === 'incomplete' ? 'stale' : found) : found.run.skill === 'groom' ? found.run : 'stale'
+  }
+
+  // Starts a turn that runs one stage step, once the harness is ready.
+  const stepTurn = async (entry: Entry, idea: number, request: StepRequest, plan: (run: SkillRun, before: FoundIdea) => Promise<Omit<Plan, 'before'> | 'stale'>) => {
+    const path = pathOf(deps.dataDir, entry, idea)
+
+    return inOrder(path, async (): Promise<SkillRun | StartProblem | null | 'stale'> => {
+      const run = await findStage(entry, idea, request)
+
+      if (run === null || run === 'stale') {
+        return run
+      }
+
+      if (!(await readSettings(deps, entry.path)).effective.enabled) {
+        return { reason: 'off', error: 'Skill runs are off. Turn them on in Settings.' }
+      }
+
+      let found: FoundIdea | null
+
+      try {
+        found = await loadIdea(deps, entry, idea)
+      } catch (error) {
+        return { reason: 'idea', error: `Nothing was sent: #${idea} couldn't be read (${error instanceof Error ? error.message : String(error)}).` }
+      }
+
+      if (found === null || found.isMergedAway) {
+        return { reason: 'idea', error: `Nothing was sent: #${idea} isn't an Idea any more.` }
+      }
+
+      const planned = await plan(run, found)
+
+      if (planned === 'stale') {
+        return planned
+      }
+
+      const unready = await isReadyFor(run, request.isBillingAccepted)
+
+      if (unready !== null) {
+        return unready
+      }
+
+      await startTurn(path, run, entry, await targetOf(entry, idea), { ...planned, before: stateOf(found) })
+
+      return run
+    })
+  }
+
+  // Break into tickets: the next turn of the grooming conversation runs
+  // /to-tickets-idea, which proposes a board and writes nothing.
+  const tickets = (entry: Entry, idea: number, request: StepRequest) =>
+    stepTurn(entry, idea, request, async () => ({ answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'tickets' as TurnStep }))
+
+  // Approve on a board: one turn may publish exactly the tickets the user
+  // saw, each body from a file the server writes, move the Idea to
+  // has-tickets and link them. `stale` when there is no board to approve.
+  const createTickets = (entry: Entry, idea: number, request: StepRequest) =>
+    stepTurn(entry, idea, request, async (run, found) => {
+      const board = boardOf(run)
+
+      if (board === null) {
+        return 'stale'
+      }
+
+      const folder = join(folderOf(deps.dataDir, entry), `idea-${idea}-tickets`)
+      const fileOf = (ticket: { key: string }) => join(folder, `${ticket.key}.md`).replaceAll('\\', '/')
+
+      for (const ticket of board.tickets) {
+        await deps.files.write(fileOf(ticket), ticket.body)
+      }
+
+      const change: Change = { kind: 'idea-status', idea, from: singleStatus(found), to: 'has-tickets' }
+
+      return {
+        answers: null,
+        aside: null,
+        isOutdated: false,
+        change,
+        writeCommands: ticketCommands(board.tickets, fileOf, change, found, await ideaLabels(deps, entry)),
+        step: 'create-tickets' as TurnStep,
+      }
+    })
 
   // Ends an unfinished run, and its program with everything it started. When
   // that turn could write, the Idea is read to tell what was written. An
@@ -988,5 +1126,5 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     await Promise.allSettled([...queues.values(), ...saves.values()])
   }
 
-  return { read: open, overview, start, answer, draft, reply, retry, stop, decline, close, isWorking: () => live.size > 0 }
+  return { read: open, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, close, isWorking: () => live.size > 0 }
 }

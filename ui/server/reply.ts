@@ -2,7 +2,7 @@
 // names its own in skills.ts; this file holds Check's and grooming's. The server adds the
 // format when it starts a turn; no skill knows about it.
 
-import type { Change, Question, RunReply } from './types.ts'
+import type { Change, ProposedTicket, Question, RunReply } from './types.ts'
 
 // What a skill's proposals look like as data, and how to check one.
 export type ChangeFormat = {
@@ -135,6 +135,7 @@ export const CHECK_REPLY: ReplyFormat = { instructions: INSTRUCTIONS, schema: re
 // Grooming's questions carry an id that stays theirs across Rounds, so the
 // page never parses the agent's Markdown into questions.
 const QUESTION_ID = /^Q[1-9]\d*$/
+const TICKET_KEY = /^T[1-9]\d*$/
 
 const groomSchema = (): Record<string, unknown> => ({
   type: 'object',
@@ -161,8 +162,23 @@ const groomSchema = (): Record<string, unknown> => ({
         additionalProperties: false,
       },
     },
+    tickets: {
+      type: ['array', 'null'],
+      description: 'When you break the work into tickets: the proposed tickets, blockers first, in place of a Round. Null in every other reply, and in a Side chat reply that revises nothing.',
+      items: {
+        type: 'object',
+        properties: {
+          key: { ...text, pattern: TICKET_KEY.source, description: 'T1, T2 and so on: the ticket on the board, until it is published.' },
+          title: { ...text, description: 'The ticket\'s title, in plain words.' },
+          body: { ...text, description: 'The ticket\'s body in full, in Markdown, as it will be published, without its blocking edges.' },
+          blockedBy: { type: 'array', items: text, description: 'The keys of the tickets that block it.' },
+        },
+        required: ['key', 'title', 'body', 'blockedBy'],
+        additionalProperties: false,
+      },
+    },
   },
-  required: ['info', 'isFinished', 'summary', 'questions'],
+  required: ['info', 'isFinished', 'summary', 'questions', 'tickets'],
   additionalProperties: false,
 })
 
@@ -172,6 +188,7 @@ export const GROOM_INSTRUCTIONS = [
   '- Put everything else you would say to the user in info, as Markdown: framing, what you found in the code or the tracker, recaps of what is settled, glossary and ADR notes, and your answer to what they say in the Side chat. Leave info empty when there is nothing to say.',
   '- Never write, in info or anywhere else: tool narration (what you are about to read, run or check), sub-agent hand-backs and their ids, harness notices and system reminders, permission retries or refused commands, and filler such as greetings, thanks or offers to help. Say what you found, not how you found it.',
   '- When grilling is done, put the shared understanding in summary, in place of a Round: the whole picture, settled point by point, in Markdown, with no questions and isFinished false. The user revises it through the Side chat; when they do, reply with the whole revised summary. In every other reply, summary is null.',
+  '- When you break the work into tickets (to-tickets), put the proposed tickets in tickets, in place of quizzing the user in a Round: each with a key (T1, T2 and so on), its title, its whole body as it will be published, and the keys of the tickets that block it. Ask no questions with it, and set isFinished false. The page shows them as a board; the user revises it through the Side chat, and then you reply with the whole revised list. Publish nothing until a message says the user approved them. In every other reply, tickets is null.',
   '- When the grooming is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one, or give a summary.',
   '- Nothing may be written in this run: no status change, no file edit. Where the skill says to write something, go on without it.',
   "- Commands run only through the run tool, and only the ones it lists. When one is refused, don't look for another way: go on without it, or say what is missing.",
@@ -190,6 +207,66 @@ const parseGroomQuestion = (raw: unknown): Question | string => {
     : { id, title: title.trim(), text: asked, recommended, choices, change: null }
 }
 
+// The proposed tickets with their waves; or what is wrong with them. A
+// blocker must be on the board, and no ticket may wait on itself, however
+// far round.
+const parseTickets = (raw: unknown): ProposedTicket[] | string => {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return 'its tickets are not a list of tickets'
+  }
+
+  const given = raw.map(one =>
+    isObject(one) && isText(one.key) && TICKET_KEY.test(one.key) && isText(one.title) && one.title.trim() !== '' && !/[\r\n]/.test(one.title) && isText(one.body) && Array.isArray(one.blockedBy) && one.blockedBy.every(isText)
+      ? { key: one.key, title: one.title.trim(), body: one.body, blockedBy: [...new Set(one.blockedBy as string[])] }
+      : null,
+  )
+
+  if (given.some(one => one === null)) {
+    return 'one of its tickets is incomplete'
+  }
+
+  const tickets = given as Omit<ProposedTicket, 'wave'>[]
+  const keys = tickets.map(one => one.key)
+
+  if (new Set(keys).size !== keys.length) {
+    return 'it gives two tickets the same key'
+  }
+
+  if (tickets.some(one => one.blockedBy.some(key => !keys.includes(key)))) {
+    return 'a ticket is blocked by one that is not on the board'
+  }
+
+  const waves = new Map<string, number>()
+  const waveOf = (key: string, seen: readonly string[]): number | null => {
+    if (seen.includes(key)) {
+      return null
+    }
+
+    const known = waves.get(key)
+
+    if (known !== undefined) {
+      return known
+    }
+
+    const blockers = tickets.find(one => one.key === key)?.blockedBy ?? []
+    const before = blockers.map(blocker => waveOf(blocker, [...seen, key]))
+
+    if (before.some(wave => wave === null)) {
+      return null
+    }
+
+    const wave = 1 + Math.max(0, ...(before as number[]))
+
+    waves.set(key, wave)
+
+    return wave
+  }
+
+  const placed = tickets.map(one => ({ ...one, wave: waveOf(one.key, []) }))
+
+  return placed.some(one => one.wave === null) ? 'its tickets block each other in a cycle' : (placed as ProposedTicket[])
+}
+
 // With `isRoundOpen` (a reply to the Side chat), asking nothing leaves the
 // open Round, or the shared understanding, as it is.
 const parseGroomReply = (raw: unknown, _change: ChangeFormat, isRoundOpen: boolean): RunReply | string => {
@@ -202,6 +279,15 @@ const parseGroomReply = (raw: unknown, _change: ChangeFormat, isRoundOpen: boole
   }
 
   const summary = isText(raw.summary) ? raw.summary : null
+  const tickets = raw.tickets === undefined || raw.tickets === null ? null : parseTickets(raw.tickets)
+
+  if (isText(tickets)) {
+    return tickets
+  }
+
+  if (tickets !== null && (summary !== null || raw.isFinished || raw.questions.length > 0)) {
+    return 'it gives tickets and still asks something, sums up, or is finished'
+  }
 
   if (summary !== null && (summary.trim() === '' || raw.isFinished || raw.questions.length > 0)) {
     return summary.trim() === '' ? 'its summary is empty' : 'it gives a summary and still asks something, or is finished'
@@ -220,11 +306,11 @@ const parseGroomReply = (raw: unknown, _change: ChangeFormat, isRoundOpen: boole
     return 'it gives two questions the same id'
   }
 
-  if (summary === null && raw.isFinished === questions.length > 0 && !(isRoundOpen && !raw.isFinished)) {
+  if (summary === null && tickets === null && raw.isFinished === questions.length > 0 && !(isRoundOpen && !raw.isFinished)) {
     return raw.isFinished ? 'it says it is finished and still asks something' : 'it is neither finished nor asking anything'
   }
 
-  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info, summary }
+  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info, summary, tickets }
 }
 
 // Grooming's reply format. It proposes no change, so its change format goes unused.

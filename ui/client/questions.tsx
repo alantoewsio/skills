@@ -235,7 +235,7 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
       {question.choices.length > 0 && (
         <div className="qcard-chips" role="group" aria-label={`Other answers to ${id}`}>
           {question.choices.map(choice => (
-            <Button key={choice} className="btn btn-small chip" disabled={isDisabled} onClick={() => onChange({ accepted: false, text: choice })}>
+            <Button key={choice} className="btn btn-small chip" disabled={isDisabled} onClick={() => onChange({ ...given, accepted: false, text: choice })}>
               <Markdown isInline text={choice} />
             </Button>
           ))}
@@ -251,6 +251,8 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
         isHidden={given.accepted}
         isDisabled={isDisabled || given.accepted}
         onChange={text => onChange({ ...given, text })}
+        attachments={given.attachments ?? []}
+        onAttachmentsChange={attachments => onChange({ ...given, attachments })}
       />
       <div className="qcard-foot">
         <Button className="btn btn-small" aria-label={`Close ${id}`} onClick={onClose}>

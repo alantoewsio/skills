@@ -302,7 +302,20 @@ export type RunReply = {
   // breaks the work into tickets: the board the user approves or revises.
   // A later reply's board replaces it; null or absent keeps it.
   tickets?: ProposedTicket[] | null
+  // Grooming's spec draft, given in place of a Round when the run writes the
+  // spec: what the user approves or revises before it is published. A later
+  // reply's draft replaces it; null or absent keeps it.
+  spec?: SpecDraft | null
 }
+
+// A spec as it will be published: its Issue's title and its whole body.
+export type SpecDraft = { title: string; body: string }
+
+// The pull request that lands a grooming's accepted glossary and ADR edits,
+// made by the server once the spec is published: the files it holds, the
+// pull request once it is open, whether it merged, and why not when it
+// didn't. A merge is never forced.
+export type DocsLanding = { files: string[]; pr: { number: number; url: string } | null; isMerged: boolean; error: string | null }
 
 // One ticket of a proposed board. `key` (T1, T2 ...) names it on the board
 // until it is published; `blockedBy` names the keys that block it, and
@@ -312,8 +325,9 @@ export type ProposedTicket = { key: string; title: string; body: string; blocked
 
 // A turn that runs one step of a groom run's later stages, rather than a
 // Round: `tickets` breaks the work into a board, and `create-tickets`
-// publishes the board the user approved.
-export type TurnStep = 'tickets' | 'create-tickets'
+// publishes the board the user approved; `spec` writes the spec draft, and
+// `create-spec` publishes the draft the user approved.
+export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec'
 // The stages of an Idea's work, as the flyout's rail shows them.
 export type RunStage = 'rounds' | 'prototype' | 'spec' | 'tickets' | 'build' | 'uat'
 
@@ -341,12 +355,16 @@ export type IdeaState = {
 // The user's answer to one question. Only `accepted`, on a question with a
 // change, lets anything be written; `text` never does, nor does `choice`,
 // which names one of the question's `choices` by its place, from 0.
-export type Answer = { kind: 'accepted' } | { kind: 'choice'; choice: number } | { kind: 'text'; text: string }
+export type Answer = { kind: 'accepted' } | { kind: 'choice'; choice: number } | { kind: 'text'; text: string; attachments?: Attachment[] }
+
+// A file the user pasted or dropped into an answer or the Side chat, kept in
+// the run's own data folder under `id`, which the server gave it.
+export type Attachment = { id: string; name: string; type: string; size: number }
 
 // An answer given so far. An accepted one may keep the text the user typed
 // before ticking accept, hidden, to show again if they untick it; it is
-// never sent.
-export type Draft = Answer | { kind: 'accepted'; hidden: string }
+// never sent, and neither are the files attached with it.
+export type Draft = Answer | { kind: 'accepted'; hidden: string; attachments?: Attachment[] }
 
 // The answers to a Round so far: null for a question without one.
 export type Drafts = (Draft | null)[]
@@ -363,7 +381,7 @@ export type RunTurn = {
   // and on one that a reply without finishing started.
   answers: Answer[] | null
   // The user's reply that left a Round open, and that Round's number.
-  aside: { text: string; round: number } | null
+  aside: { text: string; round: number; attachments?: Attachment[] } | null
   // The Idea as it was just before the turn, or before the turn that asked
   // the Round this one left as it was. An answer is held against it.
   before: IdeaState
@@ -394,6 +412,9 @@ export type RunTurn = {
   withdrawn?: Question[]
   // The stage step this turn runs; absent for a Round's turn.
   step?: TurnStep
+  // After a `create-spec` turn that published the spec: the pull request of
+  // the grooming's glossary and ADR edits; null when there were none.
+  docs?: DocsLanding | null
   // What the turn used, sub-agents included, as far as the harness told it.
   // Not in a file saved before it was kept.
   tokens?: Tokens
@@ -448,7 +469,7 @@ export type SkillRun = {
   // each with the number of the turn it was said during. Each is sent, in
   // order, once a turn ends with a Round open. None in a file saved before
   // it was kept.
-  queued?: { text: string; round: number }[]
+  queued?: { text: string; round: number; attachments?: Attachment[] }[]
 }
 
 // Why a run didn't start. `off` leads to Settings; `billing` asks the user,

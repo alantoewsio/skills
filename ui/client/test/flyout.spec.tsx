@@ -2,7 +2,7 @@
 // question rows and how they open and close, the accept box, Submit and the
 // Side chat, as the Interaction specs on Idea #8 describe them.
 import * as React from 'react'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -801,4 +801,112 @@ test('a question a Lookup added is marked new; a withdrawn one stays greyed and 
   await u.click(submit())
   await waitFor(() => expect(api.to('answer')).toHaveLength(1))
   expect(api.to('answer')[0]).toMatchObject({ answers: [{ kind: 'accepted' }, { kind: 'accepted' }, { kind: 'accepted' }] })
+})
+
+// ---------------------------------------------------------------- Attachments
+const png = (name = 'mock.png') => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], name, { type: 'image/png' })
+const pasteFiles = (field: HTMLElement, ...files: File[]) => fireEvent.paste(field, { clipboardData: { files, types: ['Files'], getData: () => '' } })
+const thumbnails = () => screen.queryAllByRole('link', { name: /\.(png|md|txt)$/ })
+
+test('pasted or dropped files show as thumbnails above the text, each opening the file, and are sent with the answer', async () => {
+  mount()
+  const field = await answerField('Q3')
+  const u = user()
+
+  await u.type(field, 'Like this')
+  pasteFiles(field, png())
+  fireEvent.drop(field, { dataTransfer: { files: [new File(['# Notes'], 'notes.md', { type: 'text/markdown' })], types: ['Files'] } })
+  await waitFor(() => expect(thumbnails()).toHaveLength(2))
+
+  const [image, notes] = thumbnails()
+  const list = screen.getByRole('list', { name: 'Attachments to Your answer to Q3' })
+
+  // Above the text, before it in the tab order.
+  expect(list.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(image).toHaveAttribute('href', `/_/api/projects/app/ideas/42/run/attachments/run-1/${'1'.padStart(16, '0')}.png`)
+  expect(image).toHaveAttribute('target', '_blank')
+  expect(image?.querySelector('img')).toHaveAttribute('src', image?.getAttribute('href'))
+  expect(notes).toHaveTextContent('notes.md')
+  expect(field).toHaveTextContent(/^Like this$/)
+
+  await u.click(accept('Q1'))
+  await u.click(accept('Q2'))
+  await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
+  await waitFor(() => expect(api.to('answer')).toHaveLength(1))
+  expect(api.to('answer')[0]).toMatchObject({
+    answers: [{ kind: 'accepted' }, { kind: 'accepted' }, { kind: 'text', text: 'Like this', attachments: [{ name: 'mock.png', type: 'image/png', size: 4 }, { name: 'notes.md', type: 'text/markdown' }] }],
+  })
+})
+
+test('the x removes a thumbnail, and so do Delete and Backspace on a focused one, focus moving on', async () => {
+  mount()
+  const field = await answerField('Q3')
+  const u = user()
+
+  pasteFiles(field, png('one.png'), png('two.png'), png('three.png'))
+  await waitFor(() => expect(thumbnails()).toHaveLength(3))
+
+  await u.click(screen.getByRole('button', { name: 'Remove two.png' }))
+  expect(thumbnails().map(one => one.textContent)).toEqual(['one.png', 'three.png'])
+
+  thumbnails()[0]?.focus()
+  await u.keyboard('{Delete}')
+  expect(thumbnails().map(one => one.textContent)).toEqual(['three.png'])
+  expect(document.activeElement).toBe(thumbnails()[0])
+  await u.keyboard('{Backspace}')
+  expect(thumbnails()).toHaveLength(0)
+  expect(document.activeElement).toBe(field)
+
+  await act(() => vi.advanceTimersByTimeAsync(600))
+  await waitFor(() => expect(api.to('draft').at(-1)).toMatchObject({ answers: [null, null, null] }))
+})
+
+test('a file only attached counts as an answer, and a ticked accept box hides it and never sends it', async () => {
+  mount()
+  const field = await answerField('Q3')
+  const u = user()
+
+  pasteFiles(field, png())
+  await waitFor(() => expect(thumbnails()).toHaveLength(1))
+  expect(screen.getByText('2 unanswered')).toBeTruthy()
+
+  await u.click(accept('Q3'))
+  expect(thumbnails()).toHaveLength(0)
+  await act(() => vi.advanceTimersByTimeAsync(600))
+  await waitFor(() => expect(api.to('draft').at(-1)).toMatchObject({ answers: [null, null, { kind: 'accepted', hidden: '', attachments: [{ name: 'mock.png' }] }] }))
+  await u.click(accept('Q3'))
+  expect(thumbnails()).toHaveLength(1)
+  await u.click(accept('Q3'))
+
+  await u.click(accept('Q1'))
+  await u.click(accept('Q2'))
+  await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
+  await waitFor(() => expect(api.to('answer')).toHaveLength(1))
+  expect(api.to('answer')[0]).toEqual(expect.objectContaining({ answers: [{ kind: 'accepted' }, { kind: 'accepted' }, { kind: 'accepted' }] }))
+})
+
+test('a file over 10 MB, or of a type a run can\'t read, is refused with a message and never sent', async () => {
+  mount()
+  const field = await answerField('Q3')
+
+  pasteFiles(field, new File([new Uint8Array(10 * 1024 * 1024 + 1)], 'huge.png', { type: 'image/png' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent("huge.png is over 10 MB, so it wasn't attached.")
+  pasteFiles(field, new File(['MZ'], 'setup.exe'))
+  expect(await screen.findByRole('alert')).toHaveTextContent("setup.exe can't be attached: only images (png, jpg, gif, webp) and documents (pdf, md, txt, csv, json and code files).")
+  expect(thumbnails()).toHaveLength(0)
+  expect(api.sent.filter(one => one.path.includes('/attachments/'))).toHaveLength(0)
+})
+
+test('files pasted into the Side chat field show as thumbnails and go with the message', async () => {
+  mount()
+  const u = user()
+
+  await screen.findByText('Offline first')
+  await u.click(chatField())
+  pasteFiles(chatField(), png())
+  await waitFor(() => expect(within(chat()).getAllByRole('link', { name: 'mock.png' })).toHaveLength(1))
+  await u.keyboard('Like this?{Enter}')
+  await waitFor(() => expect(api.to('reply')).toHaveLength(1))
+  expect(api.to('reply')[0]).toMatchObject({ text: 'Like this?', attachments: [{ name: 'mock.png', type: 'image/png' }] })
+  expect(within(chat()).queryAllByRole('link', { name: 'mock.png' })).toHaveLength(0)
 })

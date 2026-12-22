@@ -542,9 +542,17 @@ export type UatPlan = { comment: number; url: string; steps: UatStep[]; covered:
 // and then `error` says why.
 export type UatRead = { plan: UatPlan | null; error: string | null }
 // Build and launch (ticket #86): what the UAT stage runs to try the Build.
-// The worktree's `.claude/launch.json` names it, or else a command saved for
-// the project in the UI. `argv` is run as it is, never through a shell.
-export type LaunchConfig = { source: 'launch.json' | 'settings'; name: string; argv: string[] }
+// The project's own `.claude/launch.json` names it, else a command saved for
+// the project in the UI, else the Build's worktree's `.claude/launch.json`
+// (source `build`, run only once the user confirms it). `argv` is run as it
+// is, never through a shell.
+export type LaunchConfig = {
+  source: 'launch.json' | 'settings' | 'build'
+  name: string
+  argv: string[]
+  // The words the Build's worktree declares, when they differ from `argv`.
+  build: string[] | null
+}
 
 // The program a launch started: running, or ended with its exit code (null
 // when it was stopped). `lines` are its last lines of output, oldest first.

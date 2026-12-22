@@ -53,12 +53,13 @@ afterEach(() => {
 
 test('with a launch config, Build and launch runs it, streams its output, and Stop ends it', async () => {
   const panel = await mount(fake => {
-    fake.launchConfig = { source: 'launch.json', name: 'web', argv: ['npm', 'run', 'dev'] }
+    fake.launchConfig = { source: 'launch.json', name: 'web', argv: ['npm', 'run', 'dev'], build: null }
   })
 
-  expect(await within(panel).findByText(/from \.claude\/launch\.json/)).toBeTruthy()
+  expect(await within(panel).findByText(/from the project's \.claude\/launch\.json/)).toBeTruthy()
+  expect(within(panel).getByText('npm run dev')).toBeTruthy()
   await userEvent.click(within(panel).getByRole('button', { name: 'Build and launch' }))
-  expect(posted('/ideas/42/launch')).toEqual([{ id: 'build-1' }])
+  expect(posted('/ideas/42/launch')).toEqual([{ id: 'build-1', argv: ['npm', 'run', 'dev'], isConfirmed: false }])
 
   api.print('VITE ready in 300 ms')
   await tick()
@@ -85,9 +86,41 @@ test('with no launch config, Build and launch offers to set up a launch command,
   await userEvent.click(within(dialog).getByRole('button', { name: 'Save and launch' }))
 
   expect(posted('/launch-command')).toEqual([{ command: 'npm run dev' }])
-  await waitFor(() => expect(posted('/ideas/42/launch')).toEqual([{ id: 'build-1' }]))
+  await waitFor(() => expect(posted('/ideas/42/launch')).toEqual([{ id: 'build-1', argv: ['npm', 'run', 'dev'], isConfirmed: false }]))
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Set up a launch command' })).toBeNull())
   expect(await within(panel).findByText('npm run dev')).toBeTruthy()
+})
+
+test("when the Build's worktree differs from the project's launch config, its words are shown and not run", async () => {
+  const panel = await mount(fake => {
+    fake.launchConfig = { source: 'launch.json', name: 'web', argv: ['npm', 'run', 'dev'], build: ['node', 'steal.js'] }
+  })
+
+  const notice = await within(panel).findByText(/The Build's worktree declares other words/)
+
+  expect(notice).toHaveTextContent('node steal.js')
+  expect(notice).toHaveTextContent(/not run/)
+  await userEvent.click(within(panel).getByRole('button', { name: 'Build and launch' }))
+  expect(posted('/ideas/42/launch')).toEqual([{ id: 'build-1', argv: ['npm', 'run', 'dev'], isConfirmed: false }])
+})
+
+test("a launch config only the Build declared runs only after its words are confirmed", async () => {
+  const panel = await mount(fake => {
+    fake.launchConfig = { source: 'build', name: 'web', argv: ['node', 'run "dev"'], build: null }
+  })
+
+  await within(panel).findByText(/the Build may have written it/)
+  await userEvent.click(within(panel).getByRole('button', { name: 'Build and launch' }))
+  const confirm = await screen.findByRole('alertdialog', { name: "Launch what the Build declared?" })
+
+  expect(confirm).toHaveTextContent(`node 'run "dev"'`)
+  expect(posted('/ideas/42/launch')).toEqual([])
+  await userEvent.click(within(confirm).getByRole('button', { name: 'Not now' }))
+  expect(posted('/ideas/42/launch')).toEqual([])
+
+  await userEvent.click(within(panel).getByRole('button', { name: 'Build and launch' }))
+  await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Launch these words' }))
+  await waitFor(() => expect(posted('/ideas/42/launch')).toEqual([{ id: 'build-1', argv: ['node', 'run "dev"'], isConfirmed: true }]))
 })
 
 test('Merge PR asks first, then merges, and the Idea shows as done', async () => {

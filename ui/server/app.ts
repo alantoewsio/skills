@@ -7,7 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { runAction } from './actions.ts'
 import type { Deps } from './deps.ts'
 import { harnessStatuses } from './harness-list.ts'
-import { createLaunches, launchConfig, parseCommand, saveCommand } from './launch.ts'
+import { createLaunches, launchConfig, launchRefusal, parseCommand, saveCommand } from './launch.ts'
 import { projectImage } from './project-file.ts'
 import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
@@ -304,7 +304,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       }
 
       if (method === 'POST' && verb === undefined) {
-        const input = ((await readBody(request)) ?? {}) as { id?: unknown }
+        const input = ((await readBody(request)) ?? {}) as { id?: unknown; argv?: unknown; isConfirmed?: unknown }
 
         if (build?.worktree === undefined || build.id !== input.id) {
           return reply(409, { reason: 'no-build', error: 'There is no Build worktree to launch from.' })
@@ -312,6 +312,16 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
         if (config === null) {
           return reply(409, { reason: 'no-config', error: 'The project declares no launch config: add .claude/launch.json, or save a launch command.' })
+        }
+
+        const refusal = launchRefusal(config, input.argv, input.isConfirmed)
+
+        if (refusal === 'changed') {
+          return reply(409, { reason: 'changed', error: 'The launch config changed since it was shown: look at it again before launching.', config })
+        }
+
+        if (refusal === 'confirm') {
+          return reply(409, { reason: 'confirm', error: "The Build's worktree declared this launch config: confirm its words before launching.", config })
         }
 
         return reply(200, { config, launch: launches.start(entry, idea, config, build.worktree.path) })
@@ -453,7 +463,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
       // The UAT stage: Merge PR, and Send checks to Build.
       if (method === 'POST' && verb === 'merge') {
-        const input = ((await readBody(request)) ?? {}) as { id?: unknown }
+        const input = ((await readBody(request)) ?? {}) as { id?: unknown; argv?: unknown; isConfirmed?: unknown }
         const run = await runs.merge(entry, idea, String(input.id))
 
         return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })

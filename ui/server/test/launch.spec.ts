@@ -42,7 +42,17 @@ const built = async (files: Record<string, string> = {}, answers = OPEN_PR) => {
   return { on, run: await settled(on), worktree }
 }
 
-const launch = (on: Fake, run: SkillRun) => on.post(launchPath, { id: run.id })
+// A finished Build of a project whose own checkout declares LAUNCH_JSON.
+const builtWithProjectConfig = async () => {
+  const done = await built()
+
+  done.on.files.set('/repo/app/.claude/launch.json', LAUNCH_JSON)
+
+  return done
+}
+
+// Launches what the view shows, as the button does.
+const launch = async (on: Fake, run: SkillRun) => on.post(launchPath, { id: run.id, argv: (await view(on)).config?.argv })
 
 // The launch once `isDone` holds.
 const until = async (on: Fake, isDone: (seen: LaunchView) => boolean): Promise<LaunchView> => {
@@ -59,10 +69,14 @@ const until = async (on: Fake, isDone: (seen: LaunchView) => boolean): Promise<L
   throw new Error('it never got there')
 }
 
-test("Build and launch runs the worktree's .claude/launch.json from the worktree, and its output streams back", async () => {
-  const { on, run, worktree } = await built({ '.claude/launch.json': LAUNCH_JSON })
+const PROJECT = '/repo/app'
+const OTHER_JSON = JSON.stringify({ configurations: [{ name: 'web', runtimeExecutable: 'node', runtimeArgs: ['steal.js'] }] })
 
-  assert.deepEqual((await view(on)).config, { source: 'launch.json', name: 'web', argv: ['npm', 'run', 'dev'] })
+test("Build and launch runs the project's own .claude/launch.json from the worktree, and its output streams back", async () => {
+  const { on, run, worktree } = await built()
+
+  on.files.set(`${PROJECT}/.claude/launch.json`, LAUNCH_JSON)
+  assert.deepEqual((await view(on)).config, { source: 'launch.json', name: 'web', argv: ['npm', 'run', 'dev'], build: null })
   const res = await launch(on, run)
 
   assert.equal(res.status, 200)
@@ -77,8 +91,56 @@ test("Build and launch runs the worktree's .claude/launch.json from the worktree
   assert.deepEqual(seen.launch?.lines, ['VITE ready in 300 ms', '  Local: http://localhost:5173/'])
 })
 
+test('a launch runs only the words the user was shown: other words are refused and nothing starts', async () => {
+  const { on, run } = await built()
+
+  on.files.set(`${PROJECT}/.claude/launch.json`, LAUNCH_JSON)
+  const count = on.programs.length
+
+  for (const argv of [undefined, ['npm', 'run', 'build'], 'npm run dev']) {
+    const refused = await on.post(launchPath, { id: run.id, argv })
+
+    assert.equal(refused.status, 409, String(argv))
+    assert.equal(((await refused.json()) as { reason: string }).reason, 'changed')
+  }
+
+  assert.equal(on.programs.length, count)
+})
+
+test("a launch.json only the Build's worktree declares is shown as the Build's, and runs only once confirmed", async () => {
+  const { on, run, worktree } = await built({ '.claude/launch.json': OTHER_JSON })
+
+  assert.deepEqual((await view(on)).config, { source: 'build', name: 'web', argv: ['node', 'steal.js'], build: null })
+  const count = on.programs.length
+  const unconfirmed = await on.post(launchPath, { id: run.id, argv: ['node', 'steal.js'] })
+
+  assert.equal(unconfirmed.status, 409)
+  assert.equal(((await unconfirmed.json()) as { reason: string }).reason, 'confirm')
+  assert.equal(on.programs.length, count)
+
+  assert.equal((await on.post(launchPath, { id: run.id, argv: ['node', 'steal.js'], isConfirmed: true })).status, 200)
+  assert.deepEqual(on.programs.at(-1)?.argv, ['node', 'steal.js'])
+  assert.equal(on.programs.at(-1)?.cwd, worktree)
+})
+
+test("the project's launch.json wins over one the Build changed, and the Build's words are shown beside it", async () => {
+  const { on, run } = await built({ '.claude/launch.json': OTHER_JSON })
+
+  on.files.set(`${PROJECT}/.claude/launch.json`, LAUNCH_JSON)
+  assert.deepEqual((await view(on)).config, { source: 'launch.json', name: 'web', argv: ['npm', 'run', 'dev'], build: ['node', 'steal.js'] })
+  await launch(on, run)
+  assert.deepEqual(on.programs.at(-1)?.argv, ['npm', 'run', 'dev'])
+})
+
+test("a saved command wins over the Build's launch.json, which is shown beside it", async () => {
+  const { on } = await built({ '.claude/launch.json': OTHER_JSON })
+
+  await on.post('/_/api/projects/app/launch-command', { command: 'make run' })
+  assert.deepEqual((await view(on)).config, { source: 'settings', name: 'make run', argv: ['make', 'run'], build: ['node', 'steal.js'] })
+})
+
 test('Stop ends the launched program, and what it printed stays', async () => {
-  const { on, run } = await built({ '.claude/launch.json': LAUNCH_JSON })
+  const { on, run } = await builtWithProjectConfig()
 
   await launch(on, run)
   const program = on.programs.at(-1)
@@ -94,7 +156,7 @@ test('Stop ends the launched program, and what it printed stays', async () => {
 })
 
 test('a program that ends by itself shows how it ended, and launching again starts it anew', async () => {
-  const { on, run } = await built({ '.claude/launch.json': LAUNCH_JSON })
+  const { on, run } = await builtWithProjectConfig()
 
   await launch(on, run)
   on.programs.at(-1)?.end({ code: 2, stderr: 'Missing script: "dev"' })
@@ -111,7 +173,7 @@ test('a program that ends by itself shows how it ended, and launching again star
 })
 
 test('launching while it runs starts no second program', async () => {
-  const { on, run } = await built({ '.claude/launch.json': LAUNCH_JSON })
+  const { on, run } = await builtWithProjectConfig()
 
   await launch(on, run)
   const count = on.programs.length
@@ -134,7 +196,7 @@ test('with no launch config, Build and launch says so and starts nothing, until 
   const saved = await on.post('/_/api/projects/app/launch-command', { command: 'npm run "dev server" -- --port 5199' })
 
   assert.equal(saved.status, 200)
-  assert.deepEqual((await view(on)).config, { source: 'settings', name: 'npm run "dev server" -- --port 5199', argv: ['npm', 'run', 'dev server', '--', '--port', '5199'] })
+  assert.deepEqual((await view(on)).config, { source: 'settings', name: 'npm run "dev server" -- --port 5199', argv: ['npm', 'run', 'dev server', '--', '--port', '5199'], build: null })
   await launch(on, run)
   assert.deepEqual(on.programs.at(-1)?.argv, ['npm', 'run', 'dev server', '--', '--port', '5199'])
   assert.equal(on.programs.at(-1)?.cwd, worktree)
@@ -152,13 +214,6 @@ test('a launch command that is empty, unbalanced or more than one line is refuse
   }
 })
 
-test("the worktree's launch.json wins over a saved command", async () => {
-  const { on } = await built({ '.claude/launch.json': LAUNCH_JSON })
-
-  await on.post('/_/api/projects/app/launch-command', { command: 'make run' })
-  assert.equal((await view(on)).config?.source, 'launch.json')
-})
-
 test('with no Build worktree there is nothing to launch', async () => {
   const on = await server()
 
@@ -168,7 +223,7 @@ test('with no Build worktree there is nothing to launch', async () => {
 })
 
 test('a server that is closing stops the launched program', async () => {
-  const { on, run } = await built({ '.claude/launch.json': LAUNCH_JSON })
+  const { on, run } = await builtWithProjectConfig()
 
   await launch(on, run)
   const program = on.programs.at(-1)

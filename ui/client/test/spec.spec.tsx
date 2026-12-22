@@ -2,7 +2,7 @@
 // Write the spec on the Shared understanding card, the draft rendered with
 // Approve and Revise, then the spec once published, with the glossary and
 // ADR pull request merged, or failed with its reason and Retry merge.
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -40,8 +40,13 @@ const mount = (...turns: RunTurn[]) => {
 const user = () => userEvent.setup({ advanceTimers: ms => vi.advanceTimersByTime(ms) })
 const panel = () => screen.findByRole('region', { name: 'Spec' })
 const poll = () => act(() => vi.advanceTimersByTimeAsync(1500))
+// Opens the Spec stage once the run is read: the rail's Spec is enabled
+// only then, and a click before that would do nothing.
 const toSpec = async () => {
-  await user().click(await screen.findByRole('button', { name: 'Spec' }))
+  const stage = await screen.findByRole('button', { name: 'Spec' })
+
+  await waitFor(() => expect(stage).toBeEnabled())
+  await user().click(stage)
 
   return panel()
 }
@@ -73,7 +78,8 @@ test('the draft is shown rendered, with its title, Approve and Revise', async ()
   mount(...SUMMED, DRAFT)
   const shown = await toSpec()
 
-  expect(within(shown).getByRole('heading', { name: 'Offline mode' })).toBeTruthy()
+  // The draft renders once the run is read: wait for it, not for a time.
+  expect(await within(shown).findByRole('heading', { name: 'Offline mode' })).toBeTruthy()
   expect(within(shown).getByRole('heading', { name: 'Problem Statement' })).toBeTruthy()
   expect(within(shown).getByText('a network', { selector: 'strong' })).toBeTruthy()
   expect(within(shown).getByRole('button', { name: 'Approve and publish' })).toBeEnabled()

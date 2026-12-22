@@ -2,7 +2,7 @@
 // #8): Break into tickets on the Shared understanding card, the board of
 // proposed tickets by dependency wave, each card opening to its body, with
 // Approve and Revise, and the tickets once created.
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -58,9 +58,20 @@ test('Break into tickets runs the tickets step and shows the Tickets stage while
 
 test('the board shows the tickets by dependency wave, each card opening to its body', async () => {
   mount(...SUMMED, BOARD)
-  await user().click(await screen.findByRole('button', { name: 'Tickets' }))
+  const stage = await screen.findByRole('button', { name: 'Tickets' })
+
+  // The rail's Tickets is enabled once the run is read; a click before then does nothing.
+  await waitFor(() => expect(stage).toBeEnabled())
+  await user().click(stage)
   const shown = await panel()
-  const waves = within(shown).getAllByRole('group')
+  // The board renders from the run: wait for both waves, not for a time.
+  const waves = await waitFor(() => {
+    const found = within(shown).getAllByRole('group')
+
+    expect(found).toHaveLength(2)
+
+    return found
+  })
 
   expect(waves.map(wave => within(wave).getByRole('heading').textContent)).toEqual(['Wave 1', 'Wave 2'])
   expect(within(waves[1]!).getAllByRole('button').map(button => button.textContent)).toEqual(['T2 Sync queue', 'T3 Offline banner'])

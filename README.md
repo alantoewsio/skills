@@ -222,7 +222,7 @@ Daily code work.
 - **[implement-spec](./skills/engineering/implement-spec/SKILL.md)**: Implement a whole spec on one integration branch. Works the tickets as a task graph, running implementer subagents across the ready frontier for maximum concurrency, then closes out with `/code-review`.
 - **[wayfinder](./skills/engineering/wayfinder/SKILL.md)**: Plan a huge chunk of work, more than one agent session can hold, as a shared map of decision tickets on the issue tracker, and resolve them one at a time until the way to the destination is clear.
 - **[retro](./skills/engineering/retro/SKILL.md)**: Suggest improvements to the coding agent's environment (navigation, automated checks, coding standards, steering files, tooling) after a session, most severe first.
-- **[get-project-status](./skills/engineering/get-project-status/SKILL.md)**: Report where the project stands: open branches (merged ones marked safe to delete), open issues per triage role, open Ideas (`new`, being groomed with each one's exact status and next skill, in development), work waiting to be marked done or shipped, and the current release with what is waiting to ship. Read-only.
+- **[get-project-status](./skills/engineering/get-project-status/SKILL.md)**: Report where the project stands: open branches (merged ones marked safe to delete), open issues per triage role, open Ideas (`new`, being groomed with each one's exact status and next skill, in development, in uat), work waiting to be marked done or shipped, and the current release with what is waiting to ship. Read-only.
 - **[sync-shipped](./skills/engineering/sync-shipped/SKILL.md)**: Bring Ideas and Issues up to date after a merge or a release: `done` once merged to the default branch, `shipped` once in a release. Lists what it can't trace instead of guessing.
 - **[map-architecture](./skills/engineering/map-architecture/SKILL.md)**: Map a repo's architecture into a committed Architecture Model and render every relevant Architecture Diagram from it (Layer Stack, Context, Component, Service Topology, Sequence).
 - **[grill-with-docs-visual](./skills/engineering/grill-with-docs-visual/SKILL.md)**: `grill-with-docs`, plus a live Layer Stack overlay of the change, re-rendered after every round.
@@ -230,8 +230,8 @@ Daily code work.
 - **[to-tickets-visual](./skills/engineering/to-tickets-visual/SKILL.md)**: `to-tickets`, plus an Issue board linking each draft Issue to the Layer Stack blocks it touches, so you can judge how vertical the plan is.
 - **[to-spec-idea](./skills/engineering/to-spec-idea/SKILL.md)**: `to-spec` for a groomed Idea: writes the spec and links it to the Idea.
 - **[to-tickets-idea](./skills/engineering/to-tickets-idea/SKILL.md)**: `to-tickets` for a groomed Idea: publishes the tickets and links them to the Idea.
-- **[implement-idea](./skills/engineering/implement-idea/SKILL.md)**: `implement` for an Idea: marks it development while building, and done once its linked work is merged.
-- **[implement-spec-idea](./skills/engineering/implement-spec-idea/SKILL.md)**: `implement-spec` for an Idea: marks it development while building, and done once the spec is merged.
+- **[implement-idea](./skills/engineering/implement-idea/SKILL.md)**: `implement` for an Idea: marks it development while building, uat once its pull request opens, and done once its linked work is merged.
+- **[implement-spec-idea](./skills/engineering/implement-spec-idea/SKILL.md)**: `implement-spec` for an Idea: marks it development while building, uat once its pull request opens, and done once the spec is merged.
 - **[to-spec-idea-visual](./skills/engineering/to-spec-idea-visual/SKILL.md)**: `to-spec-idea`, plus the `to-spec-visual` change overlay.
 - **[to-tickets-idea-visual](./skills/engineering/to-tickets-idea-visual/SKILL.md)**: `to-tickets-idea`, plus the `to-tickets-visual` Issue board.
 

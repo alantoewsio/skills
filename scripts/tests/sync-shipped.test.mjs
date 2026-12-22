@@ -172,6 +172,19 @@ test("with no releases at all, merged Ideas stop at done", (t) => {
   assert.deepEqual(report.writes, ["gh issue close 1 --reason completed", "gh issue edit 1 --remove-label idea:development --add-label idea:done"]);
 });
 
+test("a uat Idea whose work merged moves to done; one whose pull request is still open waits", (t) => {
+  const { sync } = world(t, {
+    tags: [],
+    issues: [idea(1, "uat", "#2"), closed(2), idea(3, "uat", "#4"), { number: 4 }],
+    prs: [{ number: 11, commit: "merge", closes: [2] }],
+  });
+  const report = sync();
+
+  assert.deepEqual(report.changes, ["#1 uat > done -"]);
+  assert.deepEqual([report.untraced, report.contradictions], [[], []]);
+  assert.deepEqual(report.writes, ["gh issue close 1 --reason completed", "gh issue edit 1 --remove-label idea:uat --add-label idea:done"]);
+});
+
 test("an Idea goes from development to shipped in one run, in the release that holds all of it", (t) => {
   const { sync } = world(t, {
     issues: [idea(1, "development", "#2, #3"), closed(2), closed(3), idea(4, "development", "#2, #5"), { number: 5 }],

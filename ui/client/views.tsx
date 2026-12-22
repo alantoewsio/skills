@@ -29,7 +29,7 @@ import { href } from './router.ts'
 import { CheckRun } from './runs.tsx'
 import type { Idea, IssueView, PR, Project, TicketStatus } from '../server/types.ts'
 
-export const ACTIVE_IDEA = new Set(['new', 'grooming', 'has-spec', 'has-tickets', 'planning', 'development'])
+export const ACTIVE_IDEA = new Set(['new', 'grooming', 'has-spec', 'has-tickets', 'planning', 'development', 'uat'])
 export const openPrs = (project: Project) => project.prs.filter(pr => pr.state === 'OPEN')
 
 export type StateFilter = 'open' | 'closed' | 'all'

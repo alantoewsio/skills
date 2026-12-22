@@ -1,6 +1,6 @@
 ## What it does
 
-`implement-spec-idea` runs [implement-spec](https://aihero.dev/skills-implement-spec) exactly as written on the spec an Idea links: every ticket built by its own [subagent](https://www.aihero.dev/ai-coding-dictionary/subagent), merged onto one integration branch. Around that it moves the Idea to `development` when the build starts and to `done` once the spec is merged to the default branch. An integration branch that is still waiting for its merge leaves the Idea in `development`; [sync-shipped](https://aihero.dev/skills-sync-shipped) moves it on afterwards.
+`implement-spec-idea` runs [implement-spec](https://aihero.dev/skills-implement-spec) exactly as written on the spec an Idea links: every ticket built by its own [subagent](https://www.aihero.dev/ai-coding-dictionary/subagent), merged onto one integration branch. Around that it moves the Idea to `development` when the build starts, to `uat` once the spec is built and its pull request is ready for review, and to `done` once the spec is merged to the default branch. An Idea in `uat` waits on you to try the work; [sync-shipped](https://aihero.dev/skills-sync-shipped) moves it to `done` after the merge. An integration branch with no pull request leaves the Idea in `development`.
 
 You can start from either end. Pass the Idea's id and it builds the spec the Idea links; pass the spec and it finds the Idea whose links name it. When neither resolves to an Idea, it asks once, and with none it runs plain `implement-spec`.
 
@@ -14,12 +14,15 @@ An issue tracker configured by [setup-dev-skills](https://aihero.dev/skills-setu
 
 ## Common questions
 
+**A step failed when I tried it. How do I send it back?**
+Run `/implement-spec-idea <id>` again with what failed. It moves the Idea from `uat` back to `development`, builds the fix on the same integration branch, and returns it to `uat`.
+
 **What happens if I run plain `/implement-spec` on an Idea's spec?**
 The spec gets built, and the Idea's status stays put. That is by design: `implement-spec` knows nothing about Ideas, and only this variant moves the status.
 
 ## It's working if
 
-- [view-ideas](https://aihero.dev/skills-view-ideas) shows the Idea in `development` while the build runs and until its branch is merged.
+- [view-ideas](https://aihero.dev/skills-view-ideas) shows the Idea in `development` while the build runs, and in `uat` from when its pull request is ready until it is merged.
 
 ## Where it fits
 

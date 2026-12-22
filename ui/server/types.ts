@@ -88,6 +88,7 @@ export type IdeaStatus =
   | 'has-spec'
   | 'has-tickets'
   | 'development'
+  | 'uat'
   | 'done'
   | 'shipped'
   | 'rejected'

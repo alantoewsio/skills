@@ -18,7 +18,7 @@ An issue tracker configured by [setup-dev-skills](https://aihero.dev/skills-setu
 | --- | --- |
 | Branches | Each remote branch other than the default, with its open PR and last-commit date; merged ones marked **safe to delete**; local branches never pushed |
 | Issues | Open issues that aren't Ideas, counted per triage role, plus unlabelled |
-| Ideas | Open Ideas counted as `new`, being groomed and `development`; the top-scored `new` one; and each Idea being groomed with its exact status and next skill |
+| Ideas | Open Ideas counted as `new`, being groomed, `development` and `uat`; the top-scored `new` one; each `uat` Idea with the pull request it waits on; and each Idea being groomed with its exact status and next skill |
 | Release | The latest release or tag, the manifest version if it differs, commits since, and pending changesets |
 
 A fifth section, **Waiting to be marked**, appears on GitHub when merged or released work still carries its old status, with the count and [sync-shipped](https://aihero.dev/skills-sync-shipped) as what settles it.

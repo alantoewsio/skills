@@ -13,6 +13,9 @@ import { skillOf, STEP_SKILLS } from './skills.ts'
 import type { SkillEntry, SkillTarget } from './skills.ts'
 import type { Answer, Attachment, Drafts, EditWritten, IdeaState, PrototypesKept, RunStage, RunTurn, Question, SkillRun, TurnStep } from './types.ts'
 
+// What the next turn answers and may do.
+export type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step' | 'revise' | 'kept'> & { writeCommands: Command[] }
+
 // The flyout stage a stage step's tokens count for.
 const STEP_STAGE: Record<TurnStep, RunStage> = { tickets: 'tickets', 'create-tickets': 'tickets', spec: 'spec', 'create-spec': 'spec', 'uat-plan': 'uat', 'uat-failures': 'build', 'fix-checks': 'build', prototype: 'prototype' }
 export const stageOfStep = (step: TurnStep): RunStage => STEP_STAGE[step]

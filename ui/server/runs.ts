@@ -8,14 +8,12 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 import { afterBuildTurn, buildWorktree, countLines, LINES_EVERY_MS } from './build.ts'
-import type { Command } from './commands.ts'
 import type { Deps } from './deps.ts'
 import type { Harness, PermissionAsk, RunningTurn, TurnEnd } from './harness.ts'
 import { harnessOf, harnessStatuses } from './harness-list.ts'
 import { changesOf, revise } from './lookups.ts'
 import { serialPerKey } from './serial.ts'
-import { checksOf, checksText, failing, mergeBuild } from './merge.ts'
-import type { MergeEnd } from './merge.ts'
+import { createUatStage } from './run-uat.ts'
 import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
 import type { FoundIdea } from './project.ts'
 import { repoOf } from './registry.ts'
@@ -23,14 +21,14 @@ import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
 import { attachmentProblem, attachmentType, boardOf, isImageType, prototypeBranch, prototypeFolder, prototypesOf, specOf } from './shared.ts'
 import { addTokens, NO_TOKENS, stageTokens } from './tokens.ts'
-import { failuresInWords, readPlan } from './uat.ts'
 import { readSettings } from './settings.ts'
-import { isAsChanged, singleStatus, skillOf, SKILLS, specCommands, statusCommands, ticketCommands } from './skills.ts'
+import { isAsChanged, singleStatus, SKILLS, specCommands, ticketCommands } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
 import type { LookupRequest } from './reply.ts'
 import type { Answer, Attachment, DocsLanding, EditWritten, HarnessId, IdeaState, Lookup, PageWritten, PrototypePage, PrototypesKept, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
 import { ATTACHMENT_ID, withFiles } from './run-requests.ts'
 import type { AnswerRequest, AsideRequest, DraftRequest, PermitRequest, RetryRequest, StartRequest, StepRequest } from './run-requests.ts'
+import type { Plan } from './run-input.ts'
 import { draftFor, inputOf, isFor, isSameIdea, noneOf, stageOfStep, stateOf, whereAt } from './run-input.ts'
 import { edited, filesOf, folderOf, isDocEdit, isStatusChange, pathOf, RUN_ID, sentFiles, worktreeOf } from './run-files.ts'
 
@@ -42,9 +40,6 @@ export const isEnded = (run: SkillRun): boolean => FINAL.includes(run.state)
 
 // `turn` is null for the moment between saving the turn and starting it.
 type Live = { run: SkillRun; turn: RunningTurn | null; isStopping: boolean }
-
-// What the next turn answers and may do.
-type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step' | 'revise' | 'kept'> & { writeCommands: Command[] }
 
 // The chain a saved file holds, as the server keeps it.
 type Chain = { run: SkillRun; earlier: SkillRun[] }
@@ -1491,18 +1486,6 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     return found === null || typeof found === 'string' ? (found === 'incomplete' ? 'stale' : found) : found.run.skill === 'groom' ? found.run : 'stale'
   }
 
-  // The Build at the turn `id` and `round` name, ended with its pull request
-  // open or waiting on an answer. `stale` when it is not.
-  const findBuild = async (entry: Entry, idea: number, { id, round }: StepRequest): Promise<SkillRun | null | 'stale'> => {
-    const run = await find(entry, idea, id)
-
-    return run === null
-      ? null
-      : run.skill === 'build' && (run.state === 'finished' || run.state === 'waiting') && round === run.turns.length && run.pr != null
-        ? run
-        : 'stale'
-  }
-
   // Starts a turn that runs one stage step, once the harness is ready.
   const stepTurn = async (
     entry: Entry,
@@ -1588,48 +1571,6 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         step: 'create-tickets' as TurnStep,
       }
     })
-
-  // Generate test plan: the Build's next turn runs /to-uat-plan-idea, which
-  // publishes the plan as one comment on the Build's pull request.
-  const uatPlan = (entry: Entry, idea: number, request: StepRequest) =>
-    stepTurn(entry, idea, request, async () => ({ answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'uat-plan' as TurnStep }), findBuild)
-
-  // Send failures to Build: the steps of the plan that failed go back to the
-  // Build as a revise, and the click moves the Idea from uat to development.
-  // When its turn ends with the pull request still open, it is back in uat.
-  const uatFailures = (entry: Entry, idea: number, request: StepRequest) =>
-    stepTurn(
-      entry,
-      idea,
-      request,
-      async (run, found) => {
-        const pr = run.pr
-
-        if (pr == null) {
-          return 'stale'
-        }
-
-        const { plan, error } = await readPlan(deps, entry, pr.number)
-        const revise = plan === null ? null : failuresInWords(plan, pr.number, skillOf(entryOf(run), stateOf(found)), idea)
-
-        if (revise === null) {
-          return { reason: 'idea', error: error ?? (plan === null ? `Nothing was sent: pull request #${pr.number} has no UAT plan.` : 'No step has failed, so nothing was sent.') }
-        }
-
-        if (singleStatus(found) === 'uat') {
-          for (const command of statusCommands({ kind: 'idea-status', idea, from: 'uat', to: 'development' }, found, await ideaLabels(deps, entry))) {
-            const ran = await deps.run(command, { cwd: entry.path })
-
-            if (ran.code !== 0) {
-              return { reason: 'idea', error: `Nothing was sent: #${idea} couldn't be moved to development (${ran.stderr.trim() || command.join(' ')}).` }
-            }
-          }
-        }
-
-        return { answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'uat-failures' as TurnStep, revise }
-      },
-      findBuild,
-    )
 
   // Ends an unfinished run, and its program with everything it started. When
   // that turn could write, the Idea is read to tell what was written. An
@@ -1719,92 +1660,6 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     })
   }
 
-  // The Build run `id` names, once its pull request is open and not merged
-  // and no turn of it works: what Merge PR and Send checks to Build act on.
-  const findMergeable = async (entry: Entry, idea: number, id: string): Promise<(SkillRun & { pr: { number: number; url: string } }) | null | 'stale'> => {
-    const run = await find(entry, idea, id)
-
-    if (run === null) {
-      return null
-    }
-
-    return entryOf(run).tools === 'own' && run.state !== 'working' && run.pr != null && run.pr.mergedAt === undefined ? (run as SkillRun & { pr: { number: number; url: string } }) : 'stale'
-  }
-
-  // Merge PR: merged only when its checks pass; then the run keeps when.
-  const merge = (entry: Entry, idea: number, id: string): Promise<SkillRun | Exclude<MergeEnd, null> | null | 'stale'> => {
-    const path = pathOf(deps.dataDir, entry, idea)
-
-    return inOrder(path, async () => {
-      const run = await findMergeable(entry, idea, id)
-
-      if (run === null || run === 'stale') {
-        return run
-      }
-
-      const problem = await mergeBuild(deps, entry, run)
-
-      if (problem !== null) {
-        return problem
-      }
-
-      run.pr = { ...run.pr, mergedAt: now() }
-      await save(path, run)
-
-      return run
-    })
-  }
-
-  // Send checks to Build: a turn of the Build conversation, in its
-  // worktree, with the checks that fail now, as GitHub says. `nothing` when
-  // none fails.
-  const sendChecks = (entry: Entry, idea: number, { id, isBillingAccepted }: { id: string; isBillingAccepted: boolean }): Promise<SkillRun | StartProblem | null | 'stale' | { reason: 'nothing'; error: string }> => {
-    const path = pathOf(deps.dataDir, entry, idea)
-
-    return inOrder(path, async () => {
-      const run = await findMergeable(entry, idea, id)
-
-      if (run === null || run === 'stale') {
-        return run
-      }
-
-      if (!(await readSettings(deps, entry.path)).effective.enabled) {
-        return { reason: 'off' as const, error: 'Skill runs are off. Turn them on in Settings.' }
-      }
-
-      const read = await checksOf(deps, entry, run.pr.number)
-      const failed = 'error' in read ? [] : failing(read.checks)
-
-      if (failed.length === 0) {
-        return { reason: 'nothing' as const, error: 'error' in read ? `The checks couldn't be read: ${read.error}` : `No check fails on #${run.pr.number} now.` }
-      }
-
-      const before = await look(entry, idea)
-
-      if (typeof before === 'string') {
-        return { reason: 'idea' as const, error: `Nothing was sent: ${before}.` }
-      }
-
-      const unready = await isReadyFor(run, isBillingAccepted)
-
-      if (unready !== null) {
-        return unready
-      }
-
-      await startTurn(path, run, entry, await targetOf(entry, idea), {
-        answers: null,
-        aside: { text: checksText(run.pr.number, failed), round: run.turns.length },
-        before,
-        isOutdated: false,
-        change: null,
-        writeCommands: [],
-        step: 'fix-checks',
-      })
-
-      return run
-    })
-  }
-
   // Ends every program at work, for a server that is stopping. Their runs
   // stay saved as they are, so the next server finds them interrupted.
   const close = async (): Promise<void> => {
@@ -1865,6 +1720,9 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
     return found.run === null ? found : { ...found, tokens: stageTokens([...found.earlier, found.run], skill => skills[skill]?.stage) }
   }
+
+  // The UAT stage's steps, over the run engine above.
+  const { uatPlan, uatFailures, merge, sendChecks } = createUatStage({ deps, inOrder, find, save, look, isReadyFor, startTurn, targetOf, entryOf, now, stepTurn })
 
   return { read: view, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, spec, createSpec, mergeDocs, prototype, prototypePage, uatPlan, uatFailures, permit, merge, sendChecks, attach, attachment, close, isWorking: () => live.size > 0 }
 }

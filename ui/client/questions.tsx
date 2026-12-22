@@ -1,7 +1,9 @@
 // A groom run's Rounds in the flyout: the open Round as compact question
 // rows that open in place, and each submitted Round as one read-only line.
 // Each widget follows its Interaction spec on Idea #8 (Question card, Bulk
-// accept toggle, Submit bar).
+// accept toggle, Submit bar, Agent indicator). Lookups revise the open Round
+// while it is answered: a question they revise or add is marked, one they
+// withdraw stays greyed.
 import * as React from 'react'
 import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from '@ui-sdk/react/alert-dialog'
 import { Checkbox, CheckboxIndicator } from '@ui-sdk/react/checkbox'
@@ -9,10 +11,10 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react
 
 import { Button, Markdown } from './components.tsx'
 import { Composer } from './composer.tsx'
-import { answerOf, answerText, draftOf, givenOf, isAnswered, NOTHING, plain, roundLine } from './grooming.ts'
+import { answerOf, answerText, draftOf, givenOf, isAnswered, NOTHING, plain, roundLine, runningLookups } from './grooming.ts'
 import type { Given, Round } from './grooming.ts'
 import { ANSWER_LENGTH } from '../server/shared.ts'
-import type { Answer, Drafts, Question } from '../server/types.ts'
+import type { Answer, Drafts, Lookup, Question } from '../server/types.ts'
 
 // How long typing pauses before the answers so far are saved.
 const TYPING_PAUSE_MS = 500
@@ -31,6 +33,98 @@ function AcceptBox({ question, at, given, isDisabled, onChange }: { question: Qu
     >
       <CheckboxIndicator aria-hidden="true">✓</CheckboxIndicator>
     </Checkbox>
+  )
+}
+
+// What a Lookup did to a question.
+function MarkBadge({ question }: { question: Question }) {
+  return question.mark === undefined ? null : <span className={`badge badge-${question.mark}`}>{question.mark}</span>
+}
+
+// The question as it was worded before a Lookup revised it: collapsed, and
+// disabled when opened, there only to be read.
+function EarlierWording({ question, id }: { question: Question; id: string }) {
+  const earlier = question.earlier ?? []
+
+  if (earlier.length === 0) {
+    return null
+  }
+
+  return (
+    <Collapsible className="qearlier">
+      <CollapsibleTrigger className="btn btn-ghost btn-small qearlier-toggle">Earlier wording</CollapsibleTrigger>
+      <CollapsiblePanel>
+        <div className="qearlier-body" role="group" aria-label={`Earlier wording of ${id}`} aria-disabled="true">
+          {earlier.map((wording, at) => (
+            <div key={at} className="qearlier-one">
+              {wording.title !== undefined && <strong>{wording.title}</strong>}
+              <Markdown text={wording.text} />
+              <div className="small">
+                <span className="muted">Recommended:</span> <Markdown className="md-inline" text={wording.recommended} />
+              </div>
+            </div>
+          ))}
+        </div>
+      </CollapsiblePanel>
+    </Collapsible>
+  )
+}
+
+// A question a Lookup withdrew: greyed, with nothing to answer, never sent.
+function WithdrawnRow({ question, at }: { question: Question; at: number }) {
+  return (
+    <li className="qrow is-withdrawn" aria-disabled="true">
+      <span className="qrow-open">
+        <span className="qrow-line">
+          <span className="qid">{question.id ?? `${at + 1}`}</span> <span className="qrow-title">{question.title ?? plain(question.text)}</span>
+          <span className="badge">withdrawn</span>
+        </span>
+        <span className="qrow-body">{plain(question.text)}</span>
+      </span>
+    </li>
+  )
+}
+
+const clock = (ms: number): string => {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+const some = (count: number, what: string): string => `${count} ${what}${count === 1 ? '' : 's'}`
+
+// The agents still at work: an animated icon, a label and a live time each.
+// Hidden when none runs. Only the count is a live region.
+export function AgentIndicator({ agents }: { agents: readonly Pick<Lookup, 'id' | 'label' | 'startedAt'>[] }) {
+  const [now, setNow] = React.useState(() => Date.now())
+
+  React.useEffect(() => {
+    if (agents.length === 0) {
+      return
+    }
+
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+
+    return () => clearInterval(timer)
+  }, [agents.length])
+
+  if (agents.length === 0) {
+    return null
+  }
+
+  return (
+    <div className="agents">
+      <span className="agents-count" aria-live="polite">
+        {some(agents.length, 'agent')} running
+      </span>
+      <ul className="agents-list" aria-label="Running agents">
+        {agents.map(agent => (
+          <li key={agent.id}>
+            <span className="pulse" aria-hidden="true" /> <span>{agent.label}</span> <span className="muted small">{clock(now - Date.parse(agent.startedAt))}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }
 
@@ -55,6 +149,7 @@ function QuestionRow({ question, at, given, isDisabled, onAccept, onOpen }: {
       <button type="button" className="qrow-open" data-row={id} aria-expanded="false" onClick={onOpen}>
         <span className="qrow-line">
           <span className="qid">{id}</span> <span className="qrow-title">{question.title ?? plain(question.text)}</span>
+          <MarkBadge question={question} />
         </span>
         <span className="qrow-body">{plain(question.text)}</span>
         <span className="qrow-rec">
@@ -101,6 +196,7 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
         <button type="button" className="qcard-title" aria-expanded="true">
           {question.title ?? plain(question.text)}
         </button>
+        <MarkBadge question={question} />
       </div>
       {/* A click on the description closes it, but not one on a link in it. */}
       <div className="qcard-text" onClick={event => !(event.target as Element).closest('a') && onClose()}>
@@ -109,6 +205,7 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
       <div className="qcard-rec">
         <span className="muted">Recommended:</span> <Markdown className="md-inline" text={question.recommended} />
       </div>
+      <EarlierWording question={question} id={id} />
       {question.choices.length > 0 && (
         <div className="qcard-chips" role="group" aria-label={`Other answers to ${id}`}>
           {question.choices.map(choice => (
@@ -142,9 +239,11 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
 
 // The open Round: a row per question, one open at a time, and Submit. The
 // answers so far are saved as the user goes; Submit waits for that save.
-export function OpenRound({ round, isPending, onDraft, onSubmit }: {
+export function OpenRound({ round, isPending, onGiven, onDraft, onSubmit }: {
   round: Round
   isPending: boolean
+  // The drafts as they are now, before the typing pause saves them.
+  onGiven?: (drafts: Drafts) => void
   // Whether it is settled: saved, or no longer wanted.
   onDraft: (drafts: Drafts) => Promise<boolean>
   onSubmit: (answers: Answer[], saved: Promise<unknown>) => void
@@ -156,6 +255,10 @@ export function OpenRound({ round, isPending, onDraft, onSubmit }: {
   const toFocus = React.useRef<string | null>(null)
   const saved = React.useRef<Promise<unknown>>(Promise.resolve())
   const isFirst = React.useRef(true)
+
+  React.useEffect(() => {
+    onGiven?.(given.map(draftOf))
+  }, [given])
 
   React.useEffect(() => {
     if (isFirst.current) {
@@ -184,6 +287,21 @@ export function OpenRound({ round, isPending, onDraft, onSubmit }: {
   const [bulk, setBulk] = React.useState<number[] | null>(null)
   const [isAsking, setAsking] = React.useState(false)
   const isSending = React.useRef(false)
+  // Each question by its key and how often it was revised. When a Lookup
+  // changes the Round, what the user gave a question it left alone stays as
+  // it is here; a revised or new one takes what the server kept for it.
+  const versions = questions.map((question, at) => `${keyOf(question, at)}#${question.earlier?.length ?? 0}`)
+  const [seen, setSeen] = React.useState(versions)
+
+  if (String(versions) !== String(seen)) {
+    const open = openAt === null ? null : seen[openAt]
+
+    setSeen(versions)
+    // The undo is by place, and the places have moved.
+    setBulk(null)
+    setGiven(versions.map((version, at) => (seen.includes(version) ? given[seen.indexOf(version)] : undefined) ?? givenOf(turn.drafts[at] ?? null, questions[at]!)))
+    setOpenAt(open === null || open === undefined || !versions.includes(open) ? null : versions.indexOf(open))
+  }
 
   const change = (at: number, next: Given) => {
     if (bulk?.includes(at)) {
@@ -213,6 +331,7 @@ export function OpenRound({ round, isPending, onDraft, onSubmit }: {
   // Go back, or Escape, puts focus on the first unanswered question's accept box.
   const backTo = () =>
     isSending.current ? null : list.current?.querySelector<HTMLElement>(`[role="checkbox"][aria-label="Accept ${keyOf(questions[open[0] ?? 0]!, open[0] ?? 0)}"]`)
+  const running = runningLookups(turn)
 
   return (
     <div className="qround" role="group" aria-label={`Round ${round.n}, ${questions.length} questions`}>
@@ -232,7 +351,11 @@ export function OpenRound({ round, isPending, onDraft, onSubmit }: {
             />
           ),
         )}
+        {(turn.withdrawn ?? []).map((question, at) => (
+          <WithdrawnRow key={`withdrawn-${keyOf(question, at)}`} question={question} at={at} />
+        ))}
       </ol>
+      <AgentIndicator agents={running} />
       <div className="qsubmit">
         <div className="qsubmit-row">
           <Button className="btn" disabled={isPending || (bulk === null && open.length === 0)} onClick={toggleBulk}>
@@ -241,7 +364,7 @@ export function OpenRound({ round, isPending, onDraft, onSubmit }: {
           <Button
             className="btn btn-primary"
             data-pending={isPending ? '' : undefined}
-            disabled={isPending}
+            disabled={isPending || running.length > 0}
             onClick={() => {
               if (open.length > 0) {
                 isSending.current = false
@@ -255,7 +378,7 @@ export function OpenRound({ round, isPending, onDraft, onSubmit }: {
           </Button>
         </div>
         <span className="muted small" aria-live="polite">
-          {open.length > 0 ? `${open.length} unanswered` : ''}
+          {running.length > 0 ? `Waiting for ${some(running.length, 'Lookup')}` : open.length > 0 ? `${open.length} unanswered` : ''}
         </span>
       </div>
       <AlertDialog

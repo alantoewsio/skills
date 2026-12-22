@@ -12,7 +12,7 @@
 
 import { join } from 'node:path'
 
-import { REFUSED, shown, SLOTS_SAID, TOOL_INPUT, TOOL_NAME, toolDescriptionForMessages } from './commands.ts'
+import { asListed, REFUSED, shown, SLOTS_SAID, TOOL_INPUT, TOOL_NAME, toolDescriptionForMessages } from './commands.ts'
 import type { ToolResult } from './commands.ts'
 import type { Deps } from './deps.ts'
 import type { Harness, TurnEnd, TurnEvents, TurnRequest } from './harness.ts'
@@ -217,7 +217,7 @@ const messageOf = async (deps: Deps, request: TurnRequest): Promise<string> => {
       `There is no Skill tool here. Where a skill or a message says to call one of the plugin's skills, read its SKILL.md with ${READ_TOOL} and follow it. The plugin's files are under ${deps.pluginRoot}.`,
       ...(skills.length === 0 ? [] : [`The skills you may use in this turn:\n${skills.join('\n')}`]),
       `In this turn the ${TOOL_NAME} tool runs only these commands, exactly as written. ${SLOTS_SAID}`,
-      ...request.commands.map(command => JSON.stringify(command)),
+      ...request.commands.map(asListed),
     ].join('\n\n'),
   )
 
@@ -266,6 +266,8 @@ const billingOf = (said: string): Billing => (/using ChatGPT/i.test(said) ? 'sub
 
 export const codex: Harness = {
   id: 'codex',
+  // app-server 0.163.0 has no branched conversation.
+  canBranch: false,
   status: async deps => {
     const about = {
       id: 'codex',

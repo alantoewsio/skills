@@ -1,7 +1,7 @@
 // What the grooming flyout shows, worked out from a groom run's data alone:
 // its Rounds, what the user has given each question so far, and the Side
 // chat's groups. Nothing here parses the agent's Markdown into questions.
-import type { Answer, Attachment, Draft, Question, RunTurn, SkillRun } from '../server/types.ts'
+import type { Answer, Attachment, Draft, Lookup, Question, RunTurn, SkillRun } from '../server/types.ts'
 
 // What the user has given one question: the accept box, and the text and
 // files in its answer field, which a ticked box hides and keeps.
@@ -59,6 +59,9 @@ export const roundsOf = (run: SkillRun): Round[] =>
     return questions.length === 0 || (next !== undefined && next.answers === null) ? [] : [{ n: roundAt(run, at), turn, questions, sent: next?.answers ?? null }]
   })
 
+// The Lookups of a turn's Round still running, which may yet change it.
+export const runningLookups = (turn: RunTurn | undefined): Lookup[] => (turn?.lookups ?? []).filter(one => one.endedAt === null)
+
 export const openRound = (run: SkillRun): Round | undefined => (run.state === 'waiting' ? roundsOf(run).find(round => round.sent === null) : undefined)
 
 const some = (count: number, what: string): string => `${count} ${what}${count === 1 ? '' : 's'}`
@@ -86,29 +89,47 @@ export const plain = (markdown: string): string =>
     .replace(/\s+/g, ' ')
     .trim()
 
-// The Side chat: what each reply said that is no question, grouped by the
-// Round it belongs to. A reply that asks no Round, such as the last, gets a
-// group of its own after the Round before it.
-export type ChatGroup = { key: string; label: string; entries: { key: string; markdown: string }[] }
+// The Side chat: what each reply said that is no question, and what the
+// user said, grouped by the Round it belongs to. A reply that asks no Round,
+// such as the last, gets a group of its own after the Round before it. What
+// the user said goes with the Round open when they said it, or, said while a
+// turn worked, with the Round that turn asks; `isQueued` until it is sent.
+export type ChatEntry = { key: string; markdown: string; who: 'agent' | 'you'; isQueued: boolean }
+
+export type ChatGroup = { key: string; label: string; entries: ChatEntry[] }
 
 export const chatGroups = (run: SkillRun): ChatGroup[] => {
   const groups: ChatGroup[] = []
 
+  const add = (key: string, label: string, entry: ChatEntry) => {
+    const group = groups.find(one => one.key === key) ?? groups[groups.push({ key, label, entries: [] }) - 1]
+
+    group?.entries.push(entry)
+  }
+
+  const yours = (n: number, key: string, text: string, isQueued: boolean) => add(`round-${n}`, `Round ${n}`, { key, markdown: text, who: 'you', isQueued })
+
   run.turns.forEach((turn, at) => {
+    const n = roundAt(run, at)
+
+    if (turn.aside !== null) {
+      yours(n, `you-${at}`, turn.aside.text, false)
+    }
+
     const info = turn.reply?.info?.trim() ?? ''
 
     if (info === '') {
       return
     }
 
-    const n = roundAt(run, at)
     const isRound = (turn.reply?.questions.length ?? 0) > 0
-    const key = isRound ? `round-${n}` : `after-${n - 1}`
-    const label = isRound ? `Round ${n}` : n === 1 ? 'Before Round 1' : `After Round ${n - 1}`
-    const group = groups.find(one => one.key === key) ?? groups[groups.push({ key, label, entries: [] }) - 1]
 
-    group?.entries.push({ key: `${at}`, markdown: info })
+    add(isRound ? `round-${n}` : `after-${n - 1}`, isRound ? `Round ${n}` : n === 1 ? 'Before Round 1' : `After Round ${n - 1}`, { key: `${at}`, markdown: info, who: 'agent', isQueued: false })
   })
+
+  for (const [at, { text, round }] of (run.queued ?? []).entries()) {
+    yours(roundAt(run, round - 1), `queued-${at}`, text, true)
+  }
 
   return groups
 }

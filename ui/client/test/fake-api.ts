@@ -2,7 +2,7 @@
 // run, kept in memory, changed by the same requests the page sends, with
 // every request recorded. A test sets what the agent replies with `reply`.
 import { attachmentProblem, attachmentType } from '../../server/shared.ts'
-import type { Project, Question, RunReply, RunTurn, SkillRun, StageTokens } from '../../server/types.ts'
+import type { Lookup, Project, Question, RunReply, RunTurn, SkillRun, StageTokens } from '../../server/types.ts'
 
 export const SLUG = 'app'
 export const IDEA = 42
@@ -38,6 +38,9 @@ export const ask = (id: string, title: string, over: Partial<Question> = {}): Qu
   change: null,
   ...over,
 })
+
+// A Lookup, running unless it has ended.
+export const lookupOf = (id: string, label: string, startedAt = AT, endedAt: string | null = null): Lookup => ({ id, label, startedAt, endedAt, error: null })
 
 export const roundOf = (info: string, ...questions: Question[]): RunReply => ({ message: '', evidence: [], isFinished: false, questions, info })
 
@@ -116,6 +119,22 @@ export const fakeApi = (initial: SkillRun | null = null) => {
       } else if (verb === 'answer') {
         run.turns.push(turnOf(given.answers ?? [], null))
         run.state = 'working'
+      } else if (verb === 'tickets' || verb === 'create-tickets') {
+        run.turns.push({ ...turnOf(null, null), step: verb, change: verb === 'tickets' ? null : { kind: 'idea-status', idea: IDEA, from: 'grooming', to: 'has-tickets' } })
+        run.state = 'working'
+      } else if (verb === 'reply') {
+        const { text, round } = body as { text: string; round: number }
+
+        if (run.state === 'working') {
+          run.queued = [...(run.queued ?? []), { text, round }]
+        } else {
+          if (last !== undefined) {
+            last.drafts = given.answers ?? []
+          }
+
+          run.turns.push({ ...turnOf(null, null), aside: { text, round } })
+          run.state = 'working'
+        }
       } else if (verb === 'stop') {
         run.state = 'stopped'
       }
@@ -152,6 +171,14 @@ export const fakeApi = (initial: SkillRun | null = null) => {
         last.endedAt = AT
         last.drafts = reply.questions.map(() => null)
         run.state = reply.isFinished ? 'finished' : 'waiting'
+      }
+    },
+    // The open Round changes, as a Lookup that ends changes it on the server.
+    change: (work: (turn: RunTurn) => void) => {
+      const last = run?.turns.at(-1)
+
+      if (last !== undefined) {
+        work(last)
       }
     },
     get run() {

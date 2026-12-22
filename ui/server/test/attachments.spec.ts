@@ -174,3 +174,23 @@ test('an attachment is named by its stored id only: one that leads out of the fo
   assert.equal((await answer({ ...image, extra: 1 })).status, 400)
   assert.equal((await answer(image)).status, 200)
 })
+
+test('files said in the Side chat while a turn works wait in the queue with the words, and go with them', async () => {
+  const { on, run } = await waiting()
+  const image = await attached(on, run, 'mock.png', PNG)
+
+  await tell(on, 'answer', { id: run.id, round: run.turns.length, answers: [{ kind: 'accepted' }, { kind: 'accepted' }] })
+  const queued = await tell(on, 'reply', { id: run.id, round: 2, text: 'And this?', attachments: [image], answers: [] })
+
+  assert.equal(queued.status, 200, await queued.clone().text())
+  assert.deepEqual(((await queued.json()) as { run: SkillRun }).run.queued, [{ text: 'And this?', round: 2, attachments: [image] }])
+
+  on.programs.at(-1)?.print(result(ROUND))
+  on.programs.at(-1)?.end()
+  for (let tries = 0; tries < 200 && on.programs.length < 3; tries += 1) {
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+
+  assert.ok(slashed(on.programs[2]?.input ?? '').includes(`/${image.id} (mock.png, image/png)`))
+  assert.equal((on.programs[2]?.argv ?? []).map(slashed).filter(arg => arg.includes('/attachments/')).length, 1)
+})

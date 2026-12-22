@@ -12,6 +12,8 @@ export type TurnRequest = {
   model: string | null
   // The conversation to continue, or null to begin one.
   conversation: string | null
+  // Run on a branched copy of `conversation`, which stays as it was.
+  isBranch?: boolean
   // A skill of the plugin with its arguments, or what the user answered.
   input: { skill: string; args: string } | { text: string }
   // The reply format, in words and as a JSON schema.
@@ -49,6 +51,8 @@ export type RunningTurn = {
 
 export type Harness = {
   id: HarnessId
+  // Whether a turn can run on a branched copy of a conversation.
+  canBranch: boolean
   status: (deps: Deps) => Promise<HarnessStatus>
   turn: (deps: Deps, request: TurnRequest, events: TurnEvents) => RunningTurn
 }

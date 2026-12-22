@@ -722,13 +722,11 @@ export const Composer = React.forwardRef<HTMLDivElement, ComposerProps>(function
     />
   )
 
-  if (files === null) {
-    return field
-  }
-
+  // One shape with or without files, so the field is never made anew when
+  // the run that takes them arrives.
   return (
     <div className="composer-wrap" ref={thumbs} hidden={isHidden}>
-      {kept.current.length > 0 && <Thumbnails label={label} attachments={kept.current} files={files} isDisabled={isDisabled} onRemove={remove} />}
+      {files !== null && kept.current.length > 0 && <Thumbnails label={label} attachments={kept.current} files={files} isDisabled={isDisabled} onRemove={remove} />}
       {field}
       {pending > 0 && (
         <p className="muted small composer-note" role="status">

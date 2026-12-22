@@ -1,7 +1,7 @@
 // What the server and the browser client both go by. The client bundles this
 // file, so it imports types only.
 
-import type { IdeaStatus } from './types.ts'
+import type { IdeaStatus, ProposedTicket, SkillRun } from './types.ts'
 
 // The longest answer, or reply, the user may type in a Skill run.
 export const ANSWER_LENGTH = 10_000
@@ -35,3 +35,22 @@ export const attachmentProblem = (name: string, size: number): string | null =>
     : size > ATTACHMENT_MOST
       ? `${name} is over 10 MB, so it wasn't attached.`
       : null
+
+// A groom run's board of proposed tickets as last revised, and the turn that
+// gave it: the newest reply's tickets. A later Round of questions sets it
+// aside, as does nothing else. Null when there is none.
+export const boardOf = (run: SkillRun): { tickets: ProposedTicket[]; at: number } | null => {
+  for (let at = run.turns.length - 1; at >= 0; at -= 1) {
+    const reply = run.turns[at]?.reply
+
+    if (reply?.tickets != null && reply.tickets.length > 0) {
+      return { tickets: reply.tickets, at }
+    }
+
+    if ((reply?.questions.length ?? 0) > 0) {
+      return null
+    }
+  }
+
+  return null
+}

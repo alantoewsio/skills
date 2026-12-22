@@ -98,6 +98,7 @@ const argvOf = (deps: Deps, request: TurnRequest, model: string | null): string[
   request.instructions,
   ...(model === null ? [] : ['--model', model]),
   ...(request.conversation === null ? [] : ['--resume', request.conversation]),
+  ...(request.conversation !== null && request.isBranch === true ? ['--fork-session'] : []),
 ]
 
 type Block = { type?: string; id?: string; name?: string; text?: string; input?: Record<string, unknown>; tool_use_id?: string; is_error?: boolean }
@@ -222,6 +223,7 @@ const createReader = (commands: readonly Command[], events: TurnEvents) => {
 
 export const claude: Harness = {
   id: 'claude',
+  canBranch: true,
   status: async deps => {
     const about = {
       id: 'claude',

@@ -15,7 +15,17 @@ const SLOTS: Record<string, string> = {
   fields: '[A-Za-z]+(?:,[A-Za-z]+)*',
   branch: '[A-Za-z0-9_](?:[A-Za-z0-9_/+#@-]|\\.(?!\\.))*',
   commit: '[0-9a-f]{7,40}',
+  // A literal "<", which `literal` writes for one: never shown as a slot.
+  lt: '<',
 }
+
+// Text that goes into a word as it is, whatever it holds: a "<" in it never
+// starts a slot.
+export const literal = (text: string): string => text.replaceAll('<', '<lt>')
+
+// One listed command as the agent is shown it, to type back word for word:
+// each literal "<" as itself, and the slots as they are.
+export const asListed = (command: Command): string => JSON.stringify(command.map(word => word.replaceAll('<lt>', '<')))
 
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -46,7 +56,7 @@ export const SLOTS_SAID = 'In them <n> is a number, <fields> is a comma-separate
 // The tool's description with the turn's list in it, for a harness that
 // describes the tool afresh each turn (Claude, command-tool.ts).
 export const toolDescription = (commands: readonly Command[]): string =>
-  [TOOL_BASE, `Only these commands run, exactly as written, with the words in this order. ${SLOTS_SAID} ${NO_OTHER}`, ...commands.map(command => JSON.stringify(command))].join('\n')
+  [TOOL_BASE, `Only these commands run, exactly as written, with the words in this order. ${SLOTS_SAID} ${NO_OTHER}`, ...commands.map(asListed)].join('\n')
 
 // For a harness whose tools are fixed when the conversation begins (Codex):
 // the list comes in each turn's message instead.

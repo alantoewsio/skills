@@ -45,6 +45,8 @@ export type Fake = {
   pass: (minutes: number) => void
   // What main.ts asks before it stops an idle server, in minutes.
   idleMinutes: () => number
+  // Whether main.ts would stop it now, by the idle hours in its settings.
+  isIdleTooLong: () => Promise<boolean>
   // What main.ts does before the server ends.
   close: () => Promise<void>
 }
@@ -184,6 +186,7 @@ export const fake = async (
       passed += minutes * 60_000
     },
     idleMinutes: () => app.idleMs() / 60_000,
+    isIdleTooLong: app.isIdleTooLong,
     close: app.close,
   }
 }

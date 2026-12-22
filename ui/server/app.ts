@@ -10,6 +10,7 @@ import { harnessStatuses } from './harness-list.ts'
 import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
 import { createRuns, parseAnswers, parseAside, parseDrafts, parseRetry, parseStart } from './runs.ts'
+import { parseServerChange, readServerSettings, writeServerSettings } from './server-settings.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
 
 export const COOKIE = 'dev_skills_ui'
@@ -160,6 +161,18 @@ export const createApp = (deps: Deps) => {
 
     if (method === 'GET' && head === 'harnesses' && slug === undefined) {
       return reply(200, await harnessStatuses(deps))
+    }
+
+    if (head === 'server-settings' && slug === undefined) {
+      if (method === 'GET') {
+        return reply(200, await readServerSettings(deps))
+      }
+
+      if (method === 'POST') {
+        const change = parseServerChange(await readBody(request))
+
+        return change === null ? reply(400, { error: 'The idle time is a whole number of hours, from 1 to 720.' }) : reply(200, await writeServerSettings(deps, change))
+      }
     }
 
     if (head !== 'projects') {
@@ -338,5 +351,9 @@ export const createApp = (deps: Deps) => {
     return now - lastActive
   }
 
-  return { handle, idleMs, close: runs.close }
+  // Whether the server has been idle for longer than its settings allow.
+  // Read each time, so a change in Settings counts from the next check.
+  const isIdleTooLong = async (): Promise<boolean> => idleMs() > (await readServerSettings(deps)).idleHours * 60 * 60 * 1000
+
+  return { handle, idleMs, isIdleTooLong, close: runs.close }
 }

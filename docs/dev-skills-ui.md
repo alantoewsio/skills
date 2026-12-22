@@ -101,7 +101,7 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 
 **Which Codex version does it work with?** It was checked with Codex CLI 0.163.0. Codex's tools are turned off one by one, so a later version may bring a new one; a check then ends with an error that names what Codex used, instead of letting it through.
 
-**When does it stop on its own?** After 30 minutes with no requests and no check working. A check that waits for your answer doesn't keep it up: it is saved, and comes back with the server.
+**When does it stop on its own?** After 24 hours with no requests and no check working. Change that under **Settings**, in **Server**: it applies to every project on the machine, from the next minute on. A check that waits for your answer doesn't keep it up: it is saved, and comes back with the server.
 
 **The port is taken.** The command says so and changes nothing. Pick another with `/dev-skills-ui port <n>`.
 

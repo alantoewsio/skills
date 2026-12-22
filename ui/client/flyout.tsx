@@ -15,6 +15,7 @@ import { chatGroups, openRound, roundsOf } from './grooming.ts'
 import { OpenRound, PastRound } from './questions.tsx'
 import { href } from './router.ts'
 import { SideChat } from './side-chat.tsx'
+import { TokenFooter } from './token-footer.tsx'
 import type { Project, SkillRun, StartProblem } from '../server/types.ts'
 
 export const GROOM = 'groom'
@@ -214,7 +215,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   isStarting: boolean
   onClose: () => void
 }) {
-  const { run: latest, isLoaded, start, stop, retry, answer, draft } = useIdeaRun(project.slug, idea, GROOM)
+  const { run: latest, tokens, isLoaded, start, stop, retry, answer, draft } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
   const [isPending, setPending] = React.useState(false)
@@ -326,6 +327,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           bottom={{ title: 'Side chat', body: <SideChat groups={run === null ? [] : chatGroups(run)} /> }}
         />
       </div>
+      <TokenFooter tokens={tokens} idea={idea} />
     </div>
   )
 }

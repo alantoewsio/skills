@@ -16,10 +16,11 @@ import type { FoundIdea } from './project.ts'
 import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
 import { ANSWER_LENGTH } from './shared.ts'
+import { stageTokens } from './tokens.ts'
 import { readSettings } from './settings.ts'
 import { isAsChanged, isRunnable, singleStatus, SKILLS } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
-import type { Answer, Change, Draft, Drafts, HarnessId, IdeaState, RunnableSkill, RunRead, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Written } from './types.ts'
+import type { Answer, Change, Draft, Drafts, HarnessId, IdeaState, RunnableSkill, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Written } from './types.ts'
 
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 const STEPS_KEPT = 500
@@ -515,6 +516,10 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
           void save(path, run).catch(() => undefined)
         },
         onStep,
+        onTokens: tokens => {
+          turn.tokens = tokens
+          void save(path, run).catch(() => undefined)
+        },
       },
     )
 
@@ -959,5 +964,12 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     await Promise.allSettled([...queues.values(), ...saves.values()])
   }
 
-  return { read: open, overview, start, answer, draft, reply, retry, stop, decline, close, isWorking: () => live.size > 0 }
+  // The page's read: the chain, and its tokens per stage.
+  const view = async (entry: Entry, idea: number): Promise<RunView> => {
+    const found = await open(entry, idea)
+
+    return found.run === null ? found : { ...found, tokens: stageTokens([...found.earlier, found.run], skill => skills[skill]?.stage) }
+  }
+
+  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, close, isWorking: () => live.size > 0 }
 }

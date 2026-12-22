@@ -4,7 +4,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, Answer, Drafts, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StartProblem, UnfinishedRun, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Drafts, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StageTokens, StartProblem, UnfinishedRun, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -245,8 +245,10 @@ export const useRunsOverview = (slug: string): RunsAtAGlance => {
 export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'check') => {
   const base = `/_/api/projects/${encodeURIComponent(slug)}`
   const path = `${base}/ideas/${idea}/run`
-  const { data, error } = useResource<{ run: SkillRun | null; problem: string | null }>(path)
+  const { data, error } = useResource<{ run: SkillRun | null; problem: string | null; tokens?: StageTokens }>(path)
   const [shown, setShown] = React.useState<SkillRun | null>(null)
+  // What the Idea's runs used per stage, as last read.
+  const [tokens, setTokens] = React.useState<StageTokens | null>(null)
   // Counts what was shown, so an answer that took longer than the next one
   // is dropped.
   const version = React.useRef(0)
@@ -259,6 +261,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
   React.useEffect(() => {
     if (data !== null) {
       show(data.run)
+      setTokens(data.tokens ?? null)
     }
   }, [data])
 
@@ -277,8 +280,12 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     const timer = setInterval(() => {
       const asked = version.current
 
-      read<{ run: SkillRun | null }>(path).then(
-        ({ run }) => version.current === asked && show(run),
+      read<{ run: SkillRun | null; tokens?: StageTokens }>(path).then(
+        ({ run, tokens: used }) => {
+          setTokens(used ?? null)
+
+          return version.current === asked && show(run)
+        },
         // The server may be restarting: the next read tells.
         () => undefined,
       )
@@ -335,6 +342,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
 
   return {
     run: shown,
+    tokens,
     isLoaded: data !== null,
     error,
     // Why the Idea's saved run can't be shown.

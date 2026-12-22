@@ -471,3 +471,20 @@ test('what a message from Codex means for the turn, before anything is done with
   assert.deepEqual(vetMessage({ method: 'turn/completed', params: {} }), {})
   assert.deepEqual(vetMessage({ method: 'item/agentMessage/delta', params: {} }), {})
 })
+
+test('a turn counts the tokens of each of its model calls, as Codex reports them, cached input apart', async () => {
+  const call = (inputTokens: number, cachedInputTokens: number, outputTokens: number, over: Record<string, unknown> = {}) => ({
+    totalTokens: inputTokens + outputTokens,
+    inputTokens,
+    cachedInputTokens,
+    outputTokens,
+    reasoningOutputTokens: 1,
+    ...over,
+  })
+  const setup = await setUp({ calls: [], usage: [call(1000, 800, 50), call(1200, 1100, 70), call(5, 0, 5, { turnId: 'another-turn' })] })
+  const done = await setup.until(one => one.state !== 'working')
+
+  assert.equal(done.state, 'finished', JSON.stringify(done.turns[0]?.error))
+  // Codex's input counts its cached tokens too.
+  assert.deepEqual(done.turns[0]?.tokens, { input: 300, output: 120, cacheRead: 1900 })
+})

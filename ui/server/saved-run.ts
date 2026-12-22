@@ -98,7 +98,8 @@ const isTurnOf = (idea: number): Check => {
     ),
     error: orNull(shaped({ source: isText, message: isText })),
     prompts: optional(listOf(shaped({ id: isText, tool: isText, text: isText, askedAt: isDate, answer: value => value === null || value === 'allowed' || value === 'denied', answeredAt: orNull(isDate) }))),
-    step: value => value === undefined || value === 'tickets' || value === 'create-tickets',
+    step: value => value === undefined || value === 'tickets' || value === 'create-tickets' || value === 'uat-plan' || value === 'uat-failures',
+    revise: optional(isText),
     // Neither is in a file saved before they were kept.
     tokens: value => value === undefined || isTokens(value),
     stage: value => value === undefined || STAGES.some(one => one === value),

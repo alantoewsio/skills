@@ -442,6 +442,8 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     },
     // Where an attachment of the run opens.
     attachmentHref: (run: SkillRun, attachment: Attachment) => `${path}/attachments/${run.id}/${attachment.id}`,
+    // Where a prototype page of the groom run opens, read-only.
+    prototypeHref: (name: string) => `${path}/prototypes/${encodeURIComponent(name)}`,
     // A groom run's stage step at the Round on screen: Write the spec or
     // Break into tickets, or Approve on the draft or the board. The billing
     // question, when the server asks it first. A Build's Generate test plan

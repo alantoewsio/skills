@@ -95,7 +95,15 @@ export const plain = (markdown: string): string =>
 // such as the last, gets a group of its own after the Round before it. What
 // the user said goes with the Round open when they said it, or, said while a
 // turn worked, with the Round that turn asks; `isQueued` until it is sent.
-export type ChatEntry = { key: string; markdown: string; who: 'agent' | 'you'; isQueued: boolean }
+// A prototype entry names the page a turn wrote, `version` being that turn,
+// and whether a later turn wrote it again; or the page it rejected.
+export type ChatEntry = {
+  key: string
+  markdown: string
+  who: 'agent' | 'you'
+  isQueued: boolean
+  prototype?: { name: string; title: string; version: number; isLatest: boolean; isRejected: boolean }
+}
 
 export type ChatGroup = { key: string; label: string; entries: ChatEntry[] }
 
@@ -118,14 +126,27 @@ export const chatGroups = (run: SkillRun): ChatGroup[] => {
     }
 
     const info = turn.reply?.info?.trim() ?? ''
+    const isRound = (turn.reply?.questions.length ?? 0) > 0
+    const [key, label] = isRound ? [`round-${n}`, `Round ${n}`] : [`after-${n - 1}`, n === 1 ? 'Before Round 1' : `After Round ${n - 1}`]
 
-    if (info === '') {
-      return
+    if (info !== '') {
+      add(key, label, { key: `${at}`, markdown: info, who: 'agent', isQueued: false })
     }
 
-    const isRound = (turn.reply?.questions.length ?? 0) > 0
+    // Each page the turn wrote, or rejected. A page that failed to be written shows nothing new.
+    for (const page of turn.pages ?? []) {
+      if (page.isWritten || page.isRejected) {
+        const isLatest = !run.turns.slice(at + 1).some(later => (later.pages ?? []).some(one => one.name === page.name && one.isWritten))
 
-    add(isRound ? `round-${n}` : `after-${n - 1}`, isRound ? `Round ${n}` : n === 1 ? 'Before Round 1' : `After Round ${n - 1}`, { key: `${at}`, markdown: info, who: 'agent', isQueued: false })
+        add(key, label, {
+          key: `page-${at}-${page.name}`,
+          markdown: page.isWritten ? page.title : `Rejected: ${page.title}`,
+          who: 'agent',
+          isQueued: false,
+          prototype: { name: page.name, title: page.title, version: at, isLatest, isRejected: !page.isWritten },
+        })
+      }
+    }
   })
 
   for (const [at, { text, round }] of (run.queued ?? []).entries()) {

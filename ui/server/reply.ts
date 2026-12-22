@@ -2,7 +2,7 @@
 // names its own in skills.ts; this file holds Check's and grooming's. The server adds the
 // format when it starts a turn; no skill knows about it.
 
-import type { Change, ProposedTicket, Question, RunReply, SpecDraft } from './types.ts'
+import type { Change, PrototypePage, ProposedTicket, Question, RunReply, SpecDraft } from './types.ts'
 
 // What a skill's proposals look like as data, and how to check one.
 export type ChangeFormat = {
@@ -163,6 +163,9 @@ export const CHECK_REPLY: ReplyFormat = { instructions: INSTRUCTIONS, schema: re
 // page never parses the agent's Markdown into questions.
 const QUESTION_ID = /^Q[1-9]\d*$/
 const TICKET_KEY = /^T[1-9]\d*$/
+// A prototype page's file name, without `.html`: never a path.
+export const PAGE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const PAGE_NAME_MOST = 60
 
 const groomSchema = (change: ChangeFormat): Record<string, unknown> => ({
   type: 'object',
@@ -223,8 +226,23 @@ const groomSchema = (change: ChangeFormat): Record<string, unknown> => ({
       ],
       description: 'When you write the spec (to-spec): the draft, in place of a Round. Null in every other reply, and in a Side chat reply that revises nothing.',
     },
+    prototypes: {
+      type: ['array', 'null'],
+      description: 'When you build prototypes, or the user asks in the Side chat for a change to one or rejects one: each page written, revised or rejected in this reply, in place of a Round. Null in every other reply.',
+      items: {
+        type: 'object',
+        properties: {
+          name: { ...text, pattern: PAGE_NAME.source, description: 'The page\'s file name without .html: lowercase words joined by hyphens, at most 60 characters. The same name revises that page.' },
+          title: { ...text, description: 'A few plain words naming the page, on one line.' },
+          html: { ...text, description: 'The whole page: one self-contained HTML document, its CSS and JavaScript inline. Empty to leave a page already written as it is, as when it is only rejected.' },
+          isRejected: { type: 'boolean', description: 'True when the user rejected the page in the Side chat. A rejected page is not kept when the spec starts.' },
+        },
+        required: ['name', 'title', 'html', 'isRejected'],
+        additionalProperties: false,
+      },
+    },
   },
-  required: ['info', 'isFinished', 'summary', 'questions', 'tickets', 'spec'],
+  required: ['info', 'isFinished', 'summary', 'questions', 'tickets', 'spec', 'prototypes'],
   additionalProperties: false,
 })
 
@@ -236,6 +254,7 @@ export const GROOM_INSTRUCTIONS = [
   '- When grilling is done, put the shared understanding in summary, in place of a Round: the whole picture, settled point by point, in Markdown, with no questions and isFinished false. The user revises it through the Side chat; when they do, reply with the whole revised summary. In every other reply, summary is null.',
   '- When you break the work into tickets (to-tickets), put the proposed tickets in tickets, in place of quizzing the user in a Round: each with a key (T1, T2 and so on), its title, its whole body as it will be published, and the keys of the tickets that block it. Ask no questions with it, and set isFinished false. The page shows them as a board; the user revises it through the Side chat, and then you reply with the whole revised list. Publish nothing until a message says the user approved them. In every other reply, tickets is null.',
   '- When you write the spec (to-spec), put the draft in spec, in place of quizzing the user in a Round: the title of its Issue and its whole body as it will be published. Ask no questions with it, and set isFinished false. The page shows it rendered; the user revises it through the Side chat, and then you reply with the whole revised draft. Publish nothing until a message says the user approved it. In every other reply, spec is null.',
+  '- When you build prototypes (prototype), put the pages in prototypes, in place of quizzing the user in a Round: each one self-contained HTML document, its CSS and JavaScript inline, that loads nothing from anywhere else and needs no server, no build and no shell. Each has a name (lowercase words joined by hyphens, which names its file) and a title. Ask no questions with them, and set isFinished false. The page shows each one as a live thumbnail and a link; the server writes the files, so write none yourself. The user asks for changes in the Side chat: reply with the whole revised page under the same name. When they reject one, give it again with isRejected true and empty html. Starting the spec keeps every page not rejected. In every other reply, prototypes is null.',
   '- When the grooming is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one, or give a summary.',
   "- Write only what a message or the run tool's commands allow in that turn. When the run's first turn lists commands that change the Idea's status, the user's click on Groom allowed that one move: make it with set-idea-status, as the skill says.",
   '- To change a glossary (GLOSSARY.md) or an ADR, propose the edit as the change of a question: the path of the file from the project root, the exact text it replaces, which must be in the file once (empty for a new file), and the text that replaces it. The user sees it as a diff; accepting it writes it, and the next message says so. Read the file again before proposing another edit of it. Write no file yourself; where the skill says to write anything else, go on without it.',
@@ -327,6 +346,29 @@ const parseSpec = (raw: unknown): SpecDraft | string =>
     ? { title: raw.title.trim(), body: raw.body }
     : 'its spec draft has no title or no body'
 
+// The prototype pages; or what is wrong with them.
+const parsePrototypes = (raw: unknown): PrototypePage[] | string => {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return 'its prototypes are not a list of pages'
+  }
+
+  const pages: PrototypePage[] = []
+
+  for (const one of raw) {
+    if (!isObject(one) || !isText(one.name) || !PAGE_NAME.test(one.name) || one.name.length > PAGE_NAME_MOST) {
+      return 'one of its prototype pages has no name, or one that is not lowercase words joined by hyphens'
+    }
+
+    if (!isText(one.title) || one.title.trim() === '' || /[\r\n]/.test(one.title.trim()) || !isText(one.html) || typeof one.isRejected !== 'boolean') {
+      return `its prototype page ${one.name} is incomplete`
+    }
+
+    pages.push({ name: one.name, title: one.title.trim(), html: one.html, isRejected: one.isRejected })
+  }
+
+  return new Set(pages.map(page => page.name)).size === pages.length ? pages : 'it gives two prototype pages the same name'
+}
+
 // With `isRoundOpen` (a reply to the Side chat), asking nothing leaves the
 // open Round, or the shared understanding, as it is.
 const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolean): RunReply | string => {
@@ -349,6 +391,16 @@ const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolea
 
   if (isText(spec)) {
     return spec
+  }
+
+  const prototypes = raw.prototypes === undefined || raw.prototypes === null ? null : parsePrototypes(raw.prototypes)
+
+  if (isText(prototypes)) {
+    return prototypes
+  }
+
+  if (prototypes !== null && (summary !== null || tickets !== null || spec !== null || raw.isFinished || raw.questions.length > 0)) {
+    return 'it gives prototype pages and still asks something, sums up, gives tickets or a spec, or is finished'
   }
 
   if (spec !== null && (summary !== null || tickets !== null || raw.isFinished || raw.questions.length > 0)) {
@@ -376,11 +428,11 @@ const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolea
     return 'it gives two questions the same id'
   }
 
-  if (summary === null && tickets === null && spec === null && raw.isFinished === questions.length > 0 && !(isRoundOpen && !raw.isFinished)) {
+  if (summary === null && tickets === null && spec === null && prototypes === null && raw.isFinished === questions.length > 0 && !(isRoundOpen && !raw.isFinished)) {
     return raw.isFinished ? 'it says it is finished and still asks something' : 'it is neither finished nor asking anything'
   }
 
-  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info, summary, tickets, ...(spec === null ? {} : { spec }) }
+  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info, summary, tickets, ...(spec === null ? {} : { spec }), ...(prototypes === null ? {} : { prototypes }) }
 }
 
 // ---------------------------------------------------------------- Lookups

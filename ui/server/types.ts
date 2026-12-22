@@ -306,7 +306,26 @@ export type RunReply = {
   // spec: what the user approves or revises before it is published. A later
   // reply's draft replaces it; null or absent keeps it.
   spec?: SpecDraft | null
+  // Grooming's prototype pages, written or revised in this reply, or marked
+  // rejected in the Side chat. The server writes each page to the groom
+  // worktree and keeps only `RunTurn.pages`: a saved reply holds no page.
+  prototypes?: PrototypePage[] | null
 }
+
+// One self-contained prototype page as a reply gives it: its file name
+// (`name`.html), its title, and its HTML in full; empty HTML leaves the page
+// as it was written, as when it is only rejected.
+export type PrototypePage = { name: string; title: string; html: string; isRejected: boolean }
+
+// A prototype page of a turn's reply, after the server wrote it: its path
+// from the worktree's root, whether its file was written this turn (not
+// when only rejected), and why it couldn't be written, if so.
+export type PageWritten = { name: string; title: string; path: string; isRejected: boolean; isWritten: boolean; error: string | null }
+
+// The prototypes kept when the spec starts: every page not rejected,
+// committed to `branch` and pushed, each with the link the spec gives it.
+// `commit` is the branch's tip; `error` says why nothing could be kept.
+export type PrototypesKept = { branch: string; pages: { name: string; title: string; url: string }[]; commit: string | null; error: string | null }
 
 // A spec as it will be published: its Issue's title and its whole body.
 export type SpecDraft = { title: string; body: string }
@@ -329,8 +348,8 @@ export type ProposedTicket = { key: string; title: string; body: string; blocked
 // `create-spec` publishes the draft the user approved; in a Build,
 // `uat-plan` writes the UAT plan, `uat-failures` sends the steps that
 // failed back to be fixed, and `fix-checks` fixes its pull request's
-// failing checks (#86).
-export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec' | 'uat-plan' | 'uat-failures' | 'fix-checks'
+// failing checks (#86); in a groom run, `prototype` builds prototype pages.
+export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec' | 'uat-plan' | 'uat-failures' | 'fix-checks' | 'prototype'
 // The stages of an Idea's work, as the flyout's rail shows them.
 export type RunStage = 'rounds' | 'prototype' | 'spec' | 'tickets' | 'build' | 'uat'
 
@@ -420,6 +439,11 @@ export type RunTurn = {
   // After a `create-spec` turn that published the spec: the pull request of
   // the grooming's glossary and ADR edits; null when there were none.
   docs?: DocsLanding | null
+  // The prototype pages this turn's reply wrote or rejected, in its order.
+  pages?: PageWritten[]
+  // On a `spec` turn: the prototypes kept on their branch before it
+  // started; null when there was none to keep.
+  kept?: PrototypesKept | null
   // What the turn used, sub-agents included, as far as the harness told it.
   // Not in a file saved before it was kept.
   tokens?: Tokens

@@ -221,6 +221,9 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
       } else if (verb === 'tickets' || verb === 'create-tickets') {
         run.turns.push({ ...turnOf(null, null), step: verb, change: verb === 'tickets' ? null : { kind: 'idea-status', idea: IDEA, from: 'grooming', to: 'has-tickets' } })
         run.state = 'working'
+      } else if (verb === 'prototype') {
+        run.turns.push({ ...turnOf(null, null), step: verb })
+        run.state = 'working'
       } else if (verb === 'uat-plan' || verb === 'uat-failures') {
         run.turns.push({ ...turnOf(null, null), step: verb, stage: verb === 'uat-plan' ? 'uat' : 'build' })
         run.state = 'working'

@@ -25,6 +25,7 @@ export const IDEA_STATUSES: readonly IdeaStatus[] = [
   'has-spec',
   'has-tickets',
   'development',
+  'uat',
   'done',
   'shipped',
   'rejected',
@@ -116,12 +117,13 @@ const IDEA_TRACK = [
   { key: 'has-spec', label: 'Has spec' },
   { key: 'has-tickets', label: 'Has tickets' },
   { key: 'development', label: 'Development' },
+  { key: 'uat', label: 'UAT' },
   { key: 'done', label: 'Done' },
   { key: 'shipped', label: 'Shipped' },
 ] as const
 
 // Where an Idea sits in New → Grooming → Has spec → Has tickets →
-// Development → Done → Shipped. Done is a finished step, not a current one:
+// Development → UAT → Done → Shipped. Done is a finished step, not a current one:
 // a project with no releases stops there. Has spec is skipped when tickets came straight from
 // grooming (a has-tickets Idea linking more than one Issue).
 export const ideaTrack = (status: IdeaStatus, linked: readonly number[]): Track => {
@@ -230,6 +232,10 @@ export const ideaCommands = (id: number, status: IdeaStatus, linked: readonly nu
       return [linked.length === 1 ? `/implement-spec-idea ${id}` : `/implement-idea ${id}`, `/reject-idea ${id}`]
     case 'development':
       return [linked.length === 1 ? `/implement-spec-idea ${id}` : `/implement-idea ${id}`]
+    // From `uat`, plan the acceptance test, or build again, which takes the
+    // Idea back to `development`.
+    case 'uat':
+      return [`/to-uat-plan-idea ${id}`, linked.length === 1 ? `/implement-spec-idea ${id}` : `/implement-idea ${id}`]
     default:
       return []
   }

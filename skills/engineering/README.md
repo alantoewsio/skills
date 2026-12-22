@@ -17,7 +17,7 @@ Reachable only when you type them (Claude Code: `disable-model-invocation: true`
 - **[implement-spec](./implement-spec/SKILL.md)**: Implement a whole spec on one integration branch. Works the tickets as a task graph, running implementer subagents across the ready frontier for maximum concurrency, then closes out with `/code-review`.
 - **[wayfinder](./wayfinder/SKILL.md)**: Plan a huge chunk of work (more than one agent session can hold) as a shared map of decision tickets on the issue tracker, resolved one at a time until the way to the destination is clear.
 - **[retro](./retro/SKILL.md)**: Suggest improvements to the coding agent's environment (navigation, automated checks, coding standards, steering files, tooling) after a session, most severe first.
-- **[get-project-status](./get-project-status/SKILL.md)**: Report where the project stands: open branches, open issues per triage role, open Ideas (`new`, being groomed with each one's exact status and next skill, in development), work waiting to be marked done or shipped, and the current release. Read-only.
+- **[get-project-status](./get-project-status/SKILL.md)**: Report where the project stands: open branches, open issues per triage role, open Ideas (`new`, being groomed with each one's exact status and next skill, in development, in uat), work waiting to be marked done or shipped, and the current release. Read-only.
 - **[sync-shipped](./sync-shipped/SKILL.md)**: Bring Ideas and Issues up to date after a merge or a release: `done` once merged to the default branch, `shipped` once in a release. Lists what it can't trace instead of guessing.
 - **[map-architecture](./map-architecture/SKILL.md)**: Map a repo's architecture into a committed Architecture Model and render every relevant Architecture Diagram from it.
 - **[grill-with-docs-visual](./grill-with-docs-visual/SKILL.md)**: `grill-with-docs`, plus a live Layer Stack overlay of the change, re-rendered after every round.
@@ -25,8 +25,10 @@ Reachable only when you type them (Claude Code: `disable-model-invocation: true`
 - **[to-tickets-visual](./to-tickets-visual/SKILL.md)**: `to-tickets`, plus an Issue board linking each draft Issue to the Layer Stack blocks it touches.
 - **[to-spec-idea](./to-spec-idea/SKILL.md)**: `to-spec` for a groomed Idea: writes the spec and links it to the Idea.
 - **[to-tickets-idea](./to-tickets-idea/SKILL.md)**: `to-tickets` for a groomed Idea: publishes the tickets and links them to the Idea.
-- **[implement-idea](./implement-idea/SKILL.md)**: `implement` for an Idea: marks it development while building, and done once its linked work is merged.
-- **[implement-spec-idea](./implement-spec-idea/SKILL.md)**: `implement-spec` for an Idea: marks it development while building, and done once the spec is merged.
+- **[implement-idea](./implement-idea/SKILL.md)**: `implement` for an Idea: marks it development while building, uat once its pull request opens, and done once its linked work is merged.
+- **[implement-spec-idea](./implement-spec-idea/SKILL.md)**: `implement-spec` for an Idea: marks it development while building, uat once its pull request opens, and done once the spec is merged.
+- **[to-uat-plan](./to-uat-plan/SKILL.md)**: Write a UAT plan for a branch or pull request: numbered steps a person tries, each with its expected result and the requirement it checks, published as one pull request comment to tick.
+- **[to-uat-plan-idea](./to-uat-plan-idea/SKILL.md)**: `to-uat-plan` for an Idea in `uat`: finds the pull request that builds it and writes its UAT plan there.
 - **[to-spec-idea-visual](./to-spec-idea-visual/SKILL.md)**: `to-spec-idea`, plus the `to-spec-visual` change overlay.
 - **[to-tickets-idea-visual](./to-tickets-idea-visual/SKILL.md)**: `to-tickets-idea`, plus the `to-tickets-visual` Issue board.
 

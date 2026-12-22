@@ -116,6 +116,8 @@ Include the `### Triage labels` sub-block, and write `docs/agents/triage-labels.
 
 When Section B ran on GitHub or GitLab, create each configured label the tracker lacks (`gh label create` / `glab label create`).
 
+On GitHub or GitLab, also create each Idea label the tracker doc's **Labels** line names that the tracker lacks (`idea:uat` among them, on a tracker set up before that status existed).
+
 Then write the docs files using the seed templates in this skill folder as a starting point:
 
 - [issue-tracker-github.md](./issue-tracker-github.md): GitHub issue tracker

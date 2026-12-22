@@ -346,7 +346,7 @@ function IssueSplit({ project, id, onOpenPr }: { project: Project; id: string | 
   )
 }
 
-type IdeaFilter = 'active' | 'done' | 'shipped' | 'rejected' | 'all'
+type IdeaFilter = 'active' | 'uat' | 'done' | 'shipped' | 'rejected' | 'all'
 
 const matchesIdeaFilter = (status: string, filter: IdeaFilter): boolean =>
   filter === 'all' ||
@@ -376,6 +376,7 @@ function IdeaSplit({ project, id, runs, onOpenPr, onGroom }: {
               onChange={setFilter}
               options={[
                 { value: 'active', label: 'Active' },
+                { value: 'uat', label: 'UAT' },
                 { value: 'done', label: 'Done' },
                 { value: 'shipped', label: 'Shipped' },
                 { value: 'rejected', label: 'Rejected' },

@@ -1,0 +1,5 @@
+interface:
+  display_name: "To UAT Plan"
+  short_description: "Write a UAT plan for a branch or pull request"
+policy:
+  allow_implicit_invocation: false

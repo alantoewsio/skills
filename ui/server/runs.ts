@@ -506,6 +506,9 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // The Lookups this server has a program working on, by the run's file and
   // the Lookup's id.
   const looking = new Map<string, Map<string, RunningTurn>>()
+  // The Lookups a restarted server is starting again, by their id, until
+  // their program is in `looking`.
+  const resuming = new Set<string>()
   // The ended runs before each file's latest, oldest first, as last read or
   // started. They never change, so a save writes them as they are.
   const chains = new Map<string, SkillRun[]>()
@@ -581,12 +584,22 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
     const { run, earlier } = chain
     const mine = looking.get(path)
+    const open = run.state === 'waiting' && !isClosing ? run.turns.at(-1) : undefined
+    const canResume = entryOf(run).reply.lookups !== undefined && harnessOf(run.harness).canBranch
 
     chains.set(path, earlier)
-    // A Lookup's program ended with the server that started it.
+    // A Lookup's program ended with the server that started it. One of the
+    // Round still open runs again (story 9), so Submit stays held until it
+    // ends; any other, or one saved without its task, ended there.
     run.turns.forEach(turn =>
       turn.lookups?.forEach(one => {
-        if (one.endedAt === null && mine?.has(one.id) !== true) {
+        if (one.endedAt !== null || mine?.has(one.id) === true || resuming.has(one.id)) {
+          return
+        }
+
+        if (turn === open && canResume && one.task !== undefined) {
+          resumeLookup(path, run, entry, one, one.task)
+        } else {
           one.endedAt = now()
           one.error = 'The server stopped before it ended.'
         }
@@ -979,7 +992,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         const requests = canLook && run.state === 'waiting' && turn.reply !== null && 'reply' in end && !working.isStopping && !isClosing ? lookups.requested(end.reply) : []
 
         if (requests.length > 0) {
-          turn.lookups = requests.map(({ label }) => ({ id: randomUUID(), label, startedAt: now(), endedAt: null, error: null }))
+          turn.lookups = requests.map(({ label, task }) => ({ id: randomUUID(), label, task, startedAt: now(), endedAt: null, error: null }))
         }
 
         if (!working.isStopping) {
@@ -1090,6 +1103,16 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         }),
       )
       .catch(() => undefined)
+  }
+
+  // Starts again a Lookup a stopped server left running. Until its program
+  // is there, `resuming` keeps a second read from starting it too.
+  const resumeLookup = (path: string, run: SkillRun, entry: Entry, lookup: Lookup, task: string): void => {
+    resuming.add(lookup.id)
+    void targetOf(entry, run.idea)
+      .then(target => startLookup(path, run, entry, target, lookup, { label: lookup.label, task }))
+      .catch(() => undefined)
+      .finally(() => resuming.delete(lookup.id))
   }
 
   // Ends the Lookups of `run` that are running, and says so in it.

@@ -56,7 +56,7 @@ const isAbsentOr =
     value === undefined || check(value)
 
 const isWording = shaped({ title: isAbsentOr(isText), text: isText, recommended: isText, choices: listOf(isText) })
-const isLookup = shaped({ id: isText, label: isText, startedAt: isDate, endedAt: orNull(isDate), error: orNull(isText), changes: isAbsentOr(isText) })
+const isLookup = shaped({ id: isText, label: isText, task: isAbsentOr(isText), startedAt: isDate, endedAt: orNull(isDate), error: orNull(isText), changes: isAbsentOr(isText) })
 
 const isTurnOf = (idea: number): Check => {
   const isStatusChange = shaped({ kind: value => value === 'idea-status', idea: value => value === idea, from: orNull(isStatus), to: isStatus })

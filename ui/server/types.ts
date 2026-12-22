@@ -288,7 +288,8 @@ export type Wording = { title?: string; text: string; recommended: string; choic
 // revise. It is running while `endedAt` is null; `error` says why one ended
 // without changing anything. `changes` says, for the run's next turn, what
 // it changed in the Round.
-export type Lookup = { id: string; label: string; startedAt: string; endedAt: string | null; error: string | null; changes?: string }
+// `task` is what it was asked, kept so a restarted server can run it again.
+export type Lookup = { id: string; label: string; task?: string; startedAt: string; endedAt: string | null; error: string | null; changes?: string }
 
 // Every reply of an agent, whatever the skill. Its questions are one Round.
 // `info`, in a reply format that has it, is the Markdown the run says that is

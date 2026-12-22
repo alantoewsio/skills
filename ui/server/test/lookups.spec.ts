@@ -179,18 +179,54 @@ test('a Lookup whose reply is unusable changes nothing, and Submit goes on', asy
   assert.equal((await tell(on, 'answer', { id: run.id, round: 1, answers: [YES, YES, YES] })).status, 200)
 })
 
-test('Stop ends the running Lookups; a restarted server shows them ended, so Submit is not held', async () => {
+test('a restarted server runs again the Lookups the last one left running, and holds Submit until they end (story 9)', async () => {
   const { on, run } = await groomed()
 
   await programsAtLeast(on, 3)
   const next = await fake({ files: Object.fromEntries(on.files), answers: answers() })
   const resumed = await read(next)
 
-  assert.ok(resumed?.turns[0]?.lookups?.every(one => one.endedAt !== null && one.error !== null))
-  assert.equal((await tell(next, 'answer', { id: run.id, round: 1, answers: [YES, YES, YES] })).status, 200)
+  assert.ok(resumed?.turns[0]?.lookups?.every(one => one.endedAt === null))
+  await programsAtLeast(next, 2)
+  next.programs.forEach((program, at) => {
+    assert.equal(value(program.argv, '--resume'), 'talk-1')
+    assert.ok(program.argv.includes('--fork-session'))
+    assert.ok(program.input.includes(LOOKUPS[at]?.task ?? '?'))
+  })
+
+  // Reading again starts no second copy.
+  await read(next)
+  assert.equal(next.programs.length, 2)
+
+  const refused = await tell(next, 'answer', { id: run.id, round: 1, answers: [YES, YES, YES] })
+
+  assert.equal(refused.status, 409)
+  assert.equal(((await refused.json()) as StartProblem).reason, 'lookups')
+
+  end(next.programs[0], { info: '', questions: [ask('Q4', 'Migrate old data', { replaces: null })], withdrawn: [] }, 'fork-1')
+  end(next.programs[1], { info: '', questions: [], withdrawn: [] }, 'fork-2')
+  const after = await looked(next)
+
+  assert.deepEqual(after.turns[0]?.reply?.questions.map(question => question.id), ['Q1', 'Q2', 'Q3', 'Q4'])
+  assert.ok(after.turns[0]?.lookups?.every(one => one.error === null))
+  assert.equal((await tell(next, 'answer', { id: run.id, round: 1, answers: [YES, YES, YES, YES] })).status, 200)
 
   await runOf(await tell(on, 'stop', { id: run.id }))
+})
+
+test('Stop ends the running Lookups, and a restarted server runs none of them again', async () => {
+  const { on, run } = await groomed()
+
+  await programsAtLeast(on, 3)
+  await runOf(await tell(on, 'stop', { id: run.id }))
   assert.ok(on.programs.slice(1).every(program => program.isStopped))
+
+  const next = await fake({ files: Object.fromEntries(on.files), answers: answers() })
+  const resumed = await read(next)
+
+  assert.ok(resumed?.turns[0]?.lookups?.every(one => one.endedAt !== null && one.error !== null))
+  await wait(20)
+  assert.equal(next.programs.length, 0)
 })
 
 // ---------------------------------------------------------------- Codex

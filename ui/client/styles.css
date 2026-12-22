@@ -405,6 +405,8 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .stage h3 { margin: 4px 0 6px; font-size: 14px; }
 .stage-summary { border-color: var(--idea); }
 .stage-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.stage-spec .doc { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.stage-spec .doc h4 { margin: 2px 0 6px; font-size: 15px; }
 /* Build: its permission prompts, each a question to allow or deny. */
 .build-prompts { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 6px; }
 .build-prompt { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }

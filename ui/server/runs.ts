@@ -18,13 +18,13 @@ import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
 import type { FoundIdea } from './project.ts'
 import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
-import { ANSWER_LENGTH, ATTACHMENT_MOST, attachmentProblem, attachmentType, boardOf, isImageType } from './shared.ts'
+import { ANSWER_LENGTH, ATTACHMENT_MOST, attachmentProblem, attachmentType, boardOf, isImageType, specOf } from './shared.ts'
 import { addTokens, NO_TOKENS, stageTokens } from './tokens.ts'
 import { readSettings } from './settings.ts'
-import { isAsChanged, isRunnable, singleStatus, skillOf, SKILLS, ticketCommands } from './skills.ts'
+import { isAsChanged, isRunnable, singleStatus, skillOf, SKILLS, specCommands, ticketCommands } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
 import type { LookupRequest } from './reply.ts'
-import type { Answer, Attachment, DocEdit, Draft, Drafts, EditWritten, HarnessId, IdeaState, Lookup, RunnableSkill, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
+import type { Answer, Attachment, DocEdit, DocsLanding, Draft, Drafts, EditWritten, HarnessId, IdeaState, Lookup, RunnableSkill, RunRead, RunStage, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
 
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 const STEPS_KEPT = 500
@@ -224,6 +224,10 @@ export const parseStep = (raw: unknown): StepRequest | null => {
 
 // The skill a groom run's tickets step runs, as the terminal would.
 const TICKETS_SKILL = 'to-tickets-idea'
+const SPEC_SKILL = 'to-spec-idea'
+
+// The flyout stage a stage step's tokens count for.
+const stageOfStep = (step: TurnStep): RunStage => (step === 'spec' || step === 'create-spec' ? 'spec' : 'tickets')
 
 // One per question, each something that question offers.
 const isFor = (questions: readonly Question[], answers: Drafts): boolean =>
@@ -298,6 +302,24 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], t
 
   if (step === 'tickets') {
     return { skill: TICKETS_SKILL, args: String(target.idea) }
+  }
+
+  if (step === 'spec') {
+    return { skill: SPEC_SKILL, args: String(target.idea) }
+  }
+
+  if (step === 'create-spec') {
+    return {
+      text:
+        change === null
+          ? 'Nothing may be written in this turn: the Idea is no longer as it was when the spec was drafted. Publish nothing; give the draft again in spec.'
+          : [
+              `The user approves the spec as you drafted it, with no change. That is a yes to publishing it, then moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to} and linking it as ${SPEC_SKILL} says, and this turn may make those changes and no other.`,
+              "The spec's body is in the file its command names: publish it from that file, as it is. Give the Idea's Linked line the number the spec got. Where a repo has no ready-for-agent label, use the same command without it.",
+              `For it, the run tool also runs these commands now, exactly as written but for that number, and no other that writes:\n\n${writeCommands.map(asListed).join('\n')}\n`,
+              'You may also call the Skill tool with "set-idea-status". When the spec is published and the Idea moved, set isFinished to false and spec to null, with what was published in info, and ask nothing: the grooming goes on from there. If something fails, say what in info and publish nothing more.',
+            ].join('\n'),
+    }
   }
 
   if (step === 'create-tickets') {
@@ -701,8 +723,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     // The Round that the user's reply left open, if one started this turn.
     const open = turn.aside === null ? undefined : run.turns[turn.aside.round - 1]
     const { reply: format, change: changeFormat } = entryOf(run)
-    // Publishing a board may end with nothing more to ask.
-    const reply = 'error' in end ? null : format.parse(end.reply, changeFormat(target), open !== undefined || turn.step === 'create-tickets')
+    // Publishing a board or a spec may end with nothing more to ask.
+    const reply = 'error' in end ? null : format.parse(end.reply, changeFormat(target), open !== undefined || turn.step === 'create-tickets' || turn.step === 'create-spec')
     const proposed = reply === null || typeof reply === 'string' ? null : (reply.questions.map(question => question.change).find(isStatusChange) ?? null)
     const found = turn.change !== null || proposed !== null ? await look(entry, run.idea) : null
     const misfit = reply === null || typeof reply === 'string' ? null : await misfitOf(entry, run, reply.questions)
@@ -749,6 +771,12 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
     turn.reply = reply
     turn.drafts = reply.questions.map(question => draftFor(question, open))
+
+    // A published spec lands the grooming's glossary and ADR edits.
+    if (turn.step === 'create-spec' && turn.written?.isAsAccepted === true) {
+      turn.docs = await landDocs(entry, run, null)
+    }
+
     endTurn(run, turn, reply.isFinished ? 'finished' : 'waiting')
   }
 
@@ -766,9 +794,9 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     // The answers are to the last Round asked before this turn, and come
     // after what that Round's Lookups changed in it.
     const asked = run.turns.findLast(one => one.reply !== null)
-    const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null, ...(step === undefined ? {} : { step, stage: 'tickets' as const }) }
-    // Publishing tickets moves the Idea through set-idea-status, as the skill says.
-    const writeSkills = turn.change === null ? [] : [...new Set([...skill.writeSkills, ...(step === 'create-tickets' ? ['set-idea-status'] : [])])]
+    const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null, ...(step === undefined ? {} : { step, stage: stageOfStep(step) }) }
+    // Publishing tickets or a spec moves the Idea through set-idea-status, as the skill says.
+    const writeSkills = turn.change === null ? [] : [...new Set([...skill.writeSkills, ...(step === 'create-tickets' || step === 'create-spec' ? ['set-idea-status'] : [])])]
     const branch = skill.branch?.(run.idea) ?? null
     const folder = filesOf(deps.dataDir, entry, run.idea, run.id)
     // The run's folder opens to its reading once the user has attached something.
@@ -1052,6 +1080,167 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     }
 
     return problem
+  }
+
+  // Write the spec: the next turn of the grooming conversation runs
+  // /to-spec-idea, which drafts the spec and publishes nothing.
+  const spec = (entry: Entry, idea: number, request: StepRequest) =>
+    stepTurn(entry, idea, request, async () => ({ answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'spec' as TurnStep }))
+
+  // Approve on a spec draft: one turn may publish exactly the draft the user
+  // saw, its body from a file the server writes, move the Idea to has-spec
+  // and link it. `stale` when there is no draft, or it was published.
+  const createSpec = (entry: Entry, idea: number, request: StepRequest) =>
+    stepTurn(entry, idea, request, async (run, found) => {
+      const draft = specOf(run)
+      const isPublished = draft !== null && run.turns.slice(draft.at + 1).some(turn => turn.step === 'create-spec' && turn.error === null && turn.reply !== null)
+
+      if (draft === null || isPublished) {
+        return 'stale'
+      }
+
+      const file = join(folderOf(deps.dataDir, entry), `idea-${idea}-spec.md`).replaceAll('\\', '/')
+
+      await deps.files.write(file, draft.spec.body)
+
+      const change: StatusChange = { kind: 'idea-status', idea, from: singleStatus(found), to: 'has-spec' }
+
+      return {
+        answers: null,
+        aside: null,
+        isOutdated: false,
+        change,
+        writeCommands: specCommands(draft.spec, file, change, found, await ideaLabels(deps, entry)),
+        step: 'create-spec' as TurnStep,
+      }
+    })
+
+  // The pull request of a groom run's accepted glossary and ADR edits, from
+  // its worktree on its branch: committed, pushed, opened, and merged when
+  // nothing stands in the way. Never forced: failing or running checks and
+  // a conflict stop it before the merge, and whatever GitHub refuses is told
+  // as it said it. `was` is the landing tried before, whose pull request is
+  // tried again. Null when no edit was written.
+  const landDocs = async (entry: Entry, run: SkillRun, was: DocsLanding | null): Promise<DocsLanding | null> => {
+    const files = was?.files ?? [...new Set(run.turns.flatMap(turn => (turn.edits ?? []).filter(edit => edit.error === null).map(edit => edit.path)))]
+
+    if (files.length === 0) {
+      return null
+    }
+
+    const branch = entryOf(run).branch?.(run.idea) ?? null
+    const place = await worktree(entry, run)
+    let pr = was?.pr ?? null
+    const told = (error: string): DocsLanding => ({ files, pr, isMerged: false, error })
+
+    if (branch === null || place === null || typeof place === 'string') {
+      return told(typeof place === 'string' ? place : 'this run has no worktree')
+    }
+
+    const at = async (argv: string[]) => {
+      const ran = await deps.run(argv, { cwd: place.path }).catch((error: unknown) => ({ code: 1, stdout: '', stderr: String(error) }))
+
+      return { ...ran, said: ran.stderr.trim() || ran.stdout.trim() || `${argv.slice(0, 3).join(' ')} failed` }
+    }
+
+    if (pr === null) {
+      const status = await at(['git', 'status', '--porcelain', '--', ...files])
+
+      if (status.code !== 0) {
+        return told(`the worktree couldn't be read (${status.said})`)
+      }
+
+      if (status.stdout.trim() !== '') {
+        const added = await at(['git', 'add', '--', ...files])
+        const committed = added.code === 0 ? await at(['git', 'commit', '-m', `Glossary and ADR edits from grooming #${run.idea}`]) : added
+
+        if (committed.code !== 0) {
+          return told(`the edits couldn't be committed (${committed.said})`)
+        }
+      }
+
+      const pushed = await at(['git', 'push', '-u', 'origin', branch])
+
+      if (pushed.code !== 0) {
+        return told(`${branch} couldn't be pushed (${pushed.said})`)
+      }
+
+      const created = await at([
+        'gh', 'pr', 'create', '--head', branch,
+        '--title', `Glossary and ADR edits from grooming #${run.idea}`,
+        '--body', `The glossary and ADR edits accepted while grooming #${run.idea}, one by one, in the dev-skills UI.`,
+      ])
+      const url = created.stdout.trim().split(/\s+/).find(word => /\/pull\/\d+$/.test(word)) ?? null
+
+      if (created.code !== 0 || url === null) {
+        return told(`the pull request couldn't be opened (${created.said})`)
+      }
+
+      pr = { number: Number(url.split('/').at(-1)), url }
+    }
+
+    const viewed = await at(['gh', 'pr', 'view', String(pr.number), '--json', 'state,mergeable,statusCheckRollup'])
+    let state: { state?: unknown; mergeable?: unknown; statusCheckRollup?: unknown }
+
+    try {
+      state = viewed.code === 0 ? (JSON.parse(viewed.stdout) as typeof state) : {}
+    } catch {
+      state = {}
+    }
+
+    if (viewed.code !== 0) {
+      return told(`the pull request couldn't be read (${viewed.said})`)
+    }
+
+    if (state.state === 'MERGED') {
+      return { files, pr, isMerged: true, error: null }
+    }
+
+    const checks = Array.isArray(state.statusCheckRollup) ? (state.statusCheckRollup as Record<string, unknown>[]) : []
+    const isFailing = checks.some(check => ['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'ERROR'].includes(String(check.conclusion ?? check.state ?? '')))
+    const isRunning = checks.some(check => (check.status !== undefined && check.status !== 'COMPLETED') || check.state === 'PENDING' || check.state === 'EXPECTED')
+
+    if (isFailing) {
+      return told('its checks failed')
+    }
+
+    if (state.mergeable === 'CONFLICTING') {
+      return told(`it has a conflict with the base branch`)
+    }
+
+    if (isRunning) {
+      return told('its checks are still running')
+    }
+
+    const merged = await at(['gh', 'pr', 'merge', String(pr.number), '--merge'])
+
+    return merged.code === 0 ? { files, pr, isMerged: true, error: null } : told(merged.said)
+  }
+
+  // Retry merge: the pull request of a published spec's glossary and ADR
+  // edits, tried again. No agent turn: the spec stays published once.
+  // `stale` when there is none that failed to merge, or the run is working.
+  const mergeDocs = (entry: Entry, idea: number, { id, round }: { id: string; round: number }): Promise<SkillRun | null | 'stale'> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+
+    return inOrder(path, async () => {
+      const run = await find(entry, idea, id)
+
+      if (run === null) {
+        return null
+      }
+
+      const turn = run.turns.findLast(one => one.step === 'create-spec' && one.docs != null)
+
+      if (run.state === 'working' || round !== run.turns.length || turn?.docs == null || turn.docs.isMerged) {
+        return 'stale'
+      }
+
+      turn.docs = await landDocs(entry, run, turn.docs)
+      await save(path, run)
+
+      return run
+    })
   }
 
   // Ends an unfinished run, and its program with everything it started. When
@@ -1474,8 +1663,10 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
       const isDone = turn.written?.isAsAccepted === true
 
-      // An approved board is never published twice: it is shown again.
-      if (change !== null && (isDone || isSame || turn.step === 'create-tickets')) {
+      // An approved board or spec is never published twice: it is shown again.
+      const isPublishing = turn.step === 'create-tickets' || turn.step === 'create-spec'
+
+      if (change !== null && (isDone || isSame || isPublishing)) {
         const asked = isDone ? turn.reply : (run.turns.at(-2)?.reply ?? null)
 
         turn.error = null
@@ -1487,8 +1678,11 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
           return question.change !== null && given?.kind === 'accepted' ? null : given
         })
-        run.state = isDone ? 'finished' : 'waiting'
-        run.endedAt = isDone ? now() : null
+        // A published spec leaves the grooming to go on.
+        const isFinished = isDone && turn.step !== 'create-spec'
+
+        run.state = isFinished ? 'finished' : 'waiting'
+        run.endedAt = isFinished ? now() : null
         await save(path, run)
 
         return run
@@ -1715,5 +1909,5 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     return found.run === null ? found : { ...found, tokens: stageTokens([...found.earlier, found.run], skill => skills[skill]?.stage) }
   }
 
-  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, permit, attach, attachment, close, isWorking: () => live.size > 0 }
+  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, spec, createSpec, mergeDocs, permit, attach, attachment, close, isWorking: () => live.size > 0 }
 }

@@ -149,6 +149,15 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
       } else if (verb === 'tickets' || verb === 'create-tickets') {
         run.turns.push({ ...turnOf(null, null), step: verb, change: verb === 'tickets' ? null : { kind: 'idea-status', idea: IDEA, from: 'grooming', to: 'has-tickets' } })
         run.state = 'working'
+      } else if (verb === 'spec' || verb === 'create-spec') {
+        run.turns.push({ ...turnOf(null, null), step: verb, change: verb === 'spec' ? null : { kind: 'idea-status', idea: IDEA, from: 'grooming', to: 'has-spec' } })
+        run.state = 'working'
+      } else if (verb === 'merge-docs') {
+        const landed = run.turns.findLast(turn => turn.docs != null)
+
+        if (landed?.docs != null) {
+          landed.docs = { ...landed.docs, isMerged: true, error: null }
+        }
       } else if (verb === 'reply') {
         const { text, round } = body as { text: string; round: number }
 

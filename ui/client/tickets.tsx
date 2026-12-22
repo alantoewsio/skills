@@ -96,7 +96,7 @@ const writtenLine = (idea: number, written: Written | null): string =>
 
 // Revise: what to change goes to the grooming conversation, as a Side chat
 // message would, and the agent answers with the revised board.
-function Revise({ isPending, onSend, onClose }: { isPending: boolean; onSend: (text: string) => void; onClose: () => void }) {
+export function Revise({ isPending, onSend, onClose }: { isPending: boolean; onSend: (text: string) => void; onClose: () => void }) {
   const [text, setText] = React.useState('')
   const field = React.useRef<HTMLTextAreaElement>(null)
 

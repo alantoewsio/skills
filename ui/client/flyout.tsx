@@ -17,6 +17,7 @@ import { chatGroups, openRound, roundsOf, runningLookups, summaryOf } from './gr
 import { OpenRound, PastRound } from './questions.tsx'
 import { href } from './router.ts'
 import { ChatField, SideChat } from './side-chat.tsx'
+import { hasSpec, isSpecBusy, isSpecPublished, SpecPanel } from './spec.tsx'
 import { SharedUnderstanding } from './summary.tsx'
 import { hasTickets, isTicketsBusy, TicketsPanel } from './tickets.tsx'
 import { TokenFooter } from './token-footer.tsx'
@@ -223,7 +224,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   isStarting: boolean
   onClose: () => void
 }) {
-  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, permit, attach, attachmentHref } = useIdeaRun(project.slug, idea, GROOM)
+  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, mergeDocs, permit, attach, attachmentHref } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
   const { data: settings } = useSettings(project.slug)
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
@@ -286,10 +287,26 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   const composerFiles = run === null || isEndedRun(run) ? null : { attach: (file: File) => attach(run, file), hrefOf: (file: Attachment) => attachmentHref(run, file) }
   // At the shared understanding or a board, with no Round open: a next stage can start.
   const isAtStage = run?.state === 'waiting' && open === undefined
-  const reached: Stage[] = run !== null && hasTickets(run) ? ['rounds', 'tickets'] : ['rounds']
+  const reached: Stage[] = run === null ? ['rounds'] : ['rounds', ...(hasSpec(run) ? ['spec' as const] : []), ...(hasTickets(run) ? ['tickets' as const] : [])]
   // Lookups still running keep the Rounds stage busy after the turn ends.
   const busy: Stage[] =
-    run === null ? [] : run.state === 'working' ? (isTicketsBusy(run) ? ['tickets'] : ['rounds']) : runningLookups(run.turns.at(-1)).length > 0 ? ['rounds'] : []
+    run === null
+      ? []
+      : run.state === 'working'
+        ? isSpecBusy(run)
+          ? ['spec']
+          : isTicketsBusy(run)
+            ? ['tickets']
+            : ['rounds']
+        : runningLookups(run.turns.at(-1)).length > 0
+          ? ['rounds']
+          : []
+  const writeSpec = () => {
+    if (run !== null) {
+      setStage('spec')
+      void during(isBillingAccepted => step(run, 'spec', isBillingAccepted))
+    }
+  }
   const breakIntoTickets = () => {
     if (run !== null) {
       setStage('tickets')
@@ -340,7 +357,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           summary={summary}
           isBusy={run?.state === 'working' || isPending}
           // Once Build has started, the groom run is over: it goes on there.
-          next={isAtStage ? { tickets: breakIntoTickets, ...(build === null ? { build: () => void during(isBillingAccepted => start(isBillingAccepted, BUILD)) } : {}) } : {}}
+          next={isAtStage ? { ...(run !== null && isSpecPublished(run) ? {} : { spec: writeSpec }), tickets: breakIntoTickets, ...(build === null ? { build: () => void during(isBillingAccepted => start(isBillingAccepted, BUILD)) } : {}) } : {}}
           unavailable={cantBuild === null || build !== null ? {} : { build: cantBuild }}
         />
       )}
@@ -379,21 +396,44 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
     </>
   )
 
+  const troubleNotice = trouble !== null && (
+    <div className="notice" role="alert">
+      {trouble.error}
+      {trouble.anyway !== undefined && (
+        <div className="run-actions">
+          <Button className="btn btn-small" disabled={isPending} onClick={trouble.anyway}>
+            Go on anyway
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+  const retryButton = run !== null && canRetry && (
+    <Button className="btn btn-small btn-primary" disabled={isPending} onClick={() => void during(isBillingAccepted => retry(run, isBillingAccepted))}>
+      Retry
+    </Button>
+  )
+
+  const specBody =
+    run === null ? null : (
+      <>
+        {troubleNotice}
+        <SpecPanel
+          run={run}
+          who={who}
+          isPending={isPending}
+          onApprove={() => void during(isBillingAccepted => step(run, 'create-spec', isBillingAccepted))}
+          onRevise={text => void sayToRun(text)}
+          onRetryMerge={() => void during(async () => (await mergeDocs(run), null))}
+        />
+        {retryButton}
+      </>
+    )
+
   const ticketsBody =
     run === null ? null : (
       <>
-        {trouble !== null && (
-          <div className="notice" role="alert">
-            {trouble.error}
-            {trouble.anyway !== undefined && (
-              <div className="run-actions">
-                <Button className="btn btn-small" disabled={isPending} onClick={trouble.anyway}>
-                  Go on anyway
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
+        {troubleNotice}
         <TicketsPanel
           run={run}
           who={who}
@@ -401,14 +441,11 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           onApprove={() => void during(isBillingAccepted => step(run, 'create-tickets', isBillingAccepted))}
           onRevise={text => void sayToRun(text)}
         />
-        {canRetry && (
-          <Button className="btn btn-small btn-primary" disabled={isPending} onClick={() => void during(isBillingAccepted => retry(run, isBillingAccepted))}>
-            Retry
-          </Button>
-        )}
+        {retryButton}
       </>
     )
   const isTickets = stage === 'tickets' && run !== null
+  const isSpec = stage === 'spec' && run !== null
 
   return (
     <div className="fly">
@@ -459,7 +496,9 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
                     }
                   : isTickets
                     ? { title: 'Tickets', body: ticketsBody }
-                  : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }
+                    : isSpec
+                      ? { title: 'Spec', body: specBody }
+                      : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }
               }
               bottom={{
                 title: 'Side chat',

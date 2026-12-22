@@ -302,7 +302,20 @@ export type RunReply = {
   // breaks the work into tickets: the board the user approves or revises.
   // A later reply's board replaces it; null or absent keeps it.
   tickets?: ProposedTicket[] | null
+  // Grooming's spec draft, given in place of a Round when the run writes the
+  // spec: what the user approves or revises before it is published. A later
+  // reply's draft replaces it; null or absent keeps it.
+  spec?: SpecDraft | null
 }
+
+// A spec as it will be published: its Issue's title and its whole body.
+export type SpecDraft = { title: string; body: string }
+
+// The pull request that lands a grooming's accepted glossary and ADR edits,
+// made by the server once the spec is published: the files it holds, the
+// pull request once it is open, whether it merged, and why not when it
+// didn't. A merge is never forced.
+export type DocsLanding = { files: string[]; pr: { number: number; url: string } | null; isMerged: boolean; error: string | null }
 
 // One ticket of a proposed board. `key` (T1, T2 ...) names it on the board
 // until it is published; `blockedBy` names the keys that block it, and
@@ -312,8 +325,9 @@ export type ProposedTicket = { key: string; title: string; body: string; blocked
 
 // A turn that runs one step of a groom run's later stages, rather than a
 // Round: `tickets` breaks the work into a board, and `create-tickets`
-// publishes the board the user approved.
-export type TurnStep = 'tickets' | 'create-tickets'
+// publishes the board the user approved; `spec` writes the spec draft, and
+// `create-spec` publishes the draft the user approved.
+export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec'
 // The stages of an Idea's work, as the flyout's rail shows them.
 export type RunStage = 'rounds' | 'prototype' | 'spec' | 'tickets' | 'build' | 'uat'
 
@@ -398,6 +412,9 @@ export type RunTurn = {
   withdrawn?: Question[]
   // The stage step this turn runs; absent for a Round's turn.
   step?: TurnStep
+  // After a `create-spec` turn that published the spec: the pull request of
+  // the grooming's glossary and ADR edits; null when there were none.
+  docs?: DocsLanding | null
   // What the turn used, sub-agents included, as far as the harness told it.
   // Not in a file saved before it was kept.
   tokens?: Tokens

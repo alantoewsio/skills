@@ -60,6 +60,7 @@ const isTurnOf = (idea: number): Check => {
         evidence: listOf(shaped({ text: isText, url: orNull(isText) })),
         isFinished: isFlag,
         info: value => value === undefined || isText(value),
+        summary: value => value === undefined || value === null || isText(value),
         questions: listOf(
           shaped({
             id: value => value === undefined || isText(value),

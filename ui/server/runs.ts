@@ -170,6 +170,43 @@ const inWords = ({ statuses, isOpen, linked }: IdeaState): string =>
 // agent's own questions and choices are named by number, not quoted: they may hold an
 // Issue's text, and Claude Code reads a file that a message names with an @.
 // A question with an id is named by it, as the agent named it.
+// One answer by the question it answers.
+const answerLine = (answer: Answer, which: string): string =>
+  answer.kind === 'accepted'
+    ? `- To ${which}: yes, to the answer you recommended.`
+    : answer.kind === 'choice'
+      ? `- To ${which}: not the answer you recommended, but number ${answer.choice + 1} of the other choices you gave with it.`
+      : `- To ${which}, in their own words:\n\n${answer.text}\n`
+
+// A Round's answers in words. When every question has an id, as a groom
+// Round's do, the answers that are not a yes come by id, then the yeses in
+// one line: "accept the rest" when every other question was accepted, the
+// accepted ids otherwise, or "yes to all" when nothing else was given.
+const answersInWords = (answers: readonly Answer[], asked: readonly Question[]): string[] => {
+  const ids = answers.map((_, index) => asked[index]?.id)
+
+  if (answers.length !== asked.length || ids.some(id => id === undefined)) {
+    return answers.map((answer, index) => answerLine(answer, answers.length === 1 ? 'your question' : `question ${index + 1}`))
+  }
+
+  const own = answers.flatMap((answer, index) => (answer.kind === 'text' ? [answerLine(answer, ids[index]!)] : []))
+  const chosen = answers.flatMap((answer, index) => (answer.kind === 'choice' ? [answerLine(answer, ids[index]!)] : []))
+  const accepted = ids.filter((_, index) => answers[index]?.kind === 'accepted')
+  const yes =
+    accepted.length === 0
+      ? []
+      : accepted.length === answers.length
+        ? ['- The user says yes to all: the answer you recommended, for every question.']
+        : chosen.length === 0
+          ? ['- Then accept the rest: the answer you recommended, for every other question.']
+          : [`- Yes, to the answer you recommended for ${inList(accepted as string[])}.`]
+
+  return [...own, ...chosen, ...yes]
+}
+
+// "Q1", "Q1 and Q3", or "Q1, Q3 and Q4".
+const inList = (names: readonly string[]): string => (names.length === 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`)
+
 const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], target: SkillTarget, writeCommands: readonly Command[]): TurnRequest['input'] => {
   const { answers, aside, change, isOutdated, before } = turn
 
@@ -190,15 +227,7 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], t
   return {
     text: [
       "The user's answers:",
-      ...answers.map((answer, index) => {
-        const which = asked[index]?.id ?? (answers.length === 1 ? 'your question' : `question ${index + 1}`)
-
-        return answer.kind === 'accepted'
-          ? `- To ${which}: yes, to the answer you recommended.`
-          : answer.kind === 'choice'
-            ? `- To ${which}: not the answer you recommended, but number ${answer.choice + 1} of the other choices you gave with it.`
-            : `- To ${which}, in their own words:\n\n${answer.text}\n`
-      }),
+      ...answersInWords(answers, asked),
       change !== null
         ? `That is a yes to moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to}, and this turn may make that one change. For it, the run tool also runs these commands now, exactly as written, and no other that writes:\n\n${writeCommands.map(command => JSON.stringify(command)).join('\n')}\n\nYou may also call the Skill tool with "set-idea-status". Go on as the skill says, reading the Idea again first.`
         : isOutdated

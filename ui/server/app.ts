@@ -8,7 +8,7 @@ import { runAction } from './actions.ts'
 import type { Deps } from './deps.ts'
 import { harnessStatuses } from './harness-list.ts'
 import { createLaunches, launchConfig, launchRefusal, parseCommand, saveCommand } from './launch.ts'
-import { projectImage } from './project-file.ts'
+import { projectFile, TEXT_TYPE } from './project-file.ts'
 import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
 import { SKILLS } from './skills.ts'
@@ -254,11 +254,21 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       return reply(200, await loadProject(deps, entry, { fetch: url.searchParams.get('fetch') === '1' }))
     }
 
-    // An image a reply shows from the project, read-only.
+    // An image a reply shows from the project, or a file it links to,
+    // read-only. Text is plain text in a sandbox: nothing in it runs.
     if (method === 'GET' && sub === 'files' && id !== undefined) {
-      const image = await projectImage(entry.path, parts.slice(3).join('/'))
+      const file = await projectFile(entry.path, parts.slice(3).join('/'))
 
-      return image === null ? reply(404, { error: 'No such image in the project.' }) : { status: 200, body: image.body, type: image.type }
+      if (file === null) {
+        return reply(404, { error: 'No such file in the project.' })
+      }
+
+      return {
+        status: 200,
+        body: file.body,
+        type: file.type,
+        ...(file.type === TEXT_TYPE ? { headers: { 'content-disposition': 'inline', 'content-security-policy': "default-src 'none'; sandbox; frame-ancestors 'none'" } } : {}),
+      }
     }
 
     if (method === 'GET' && sub === 'waiting' && id === undefined) {

@@ -1,16 +1,20 @@
-// The project's own images, for a reply's Markdown to show: read-only, from
-// inside the project folder only. The path is checked by its spelling first,
-// then links and junctions are followed before the containment check, as the
-// harness's file reader does (read-file.ts). Hidden files and folders, and
-// anything that is no image, are never served.
+// The project's own files, for a reply's Markdown to show (an image) or link
+// to (any text file): read-only, from inside the project folder only. The
+// path is checked by its spelling first, then links and junctions are
+// followed before the containment check, as the harness's file reader does
+// (read-file.ts). Hidden files and folders are never served. A file that is
+// no image is served as plain text, never as what its name says, and only
+// when it is text: one with a NUL byte in it is not.
 
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { extname, isAbsolute, resolve } from 'node:path'
 
 import { isWithin, spellingProblem } from './read-file.ts'
 
-// An image this big is no screenshot in a reply.
+// A file this big is no screenshot or doc a reply points at.
 const MOST = 10 * 1024 * 1024
+
+export const TEXT_TYPE = 'text/plain; charset=utf-8'
 
 // No SVG: opened on its own, it is a page that can carry script.
 const IMAGE_TYPES: Record<string, string> = {
@@ -21,11 +25,11 @@ const IMAGE_TYPES: Record<string, string> = {
   '.webp': 'image/webp',
 }
 
-export const projectImage = async (project: string, path: string): Promise<{ body: Buffer; type: string } | null> => {
-  const type = IMAGE_TYPES[extname(path).toLowerCase()]
+export const projectFile = async (project: string, path: string): Promise<{ body: Buffer; type: string } | null> => {
+  const type = IMAGE_TYPES[extname(path).toLowerCase()] ?? TEXT_TYPE
   const names = path.split(/[\\/]/)
 
-  if (type === undefined || path.includes('\0') || isAbsolute(path) || /^[A-Za-z]:/.test(path) || spellingProblem(path) !== null) {
+  if (path === '' || path.includes('\0') || isAbsolute(path) || /^[A-Za-z]:/.test(path) || spellingProblem(path) !== null) {
     return null
   }
 
@@ -41,7 +45,9 @@ export const projectImage = async (project: string, path: string): Promise<{ bod
       return null
     }
 
-    return { body: await readFile(real), type }
+    const body = await readFile(real)
+
+    return type === TEXT_TYPE && body.includes(0) ? null : { body, type }
   } catch {
     return null
   }

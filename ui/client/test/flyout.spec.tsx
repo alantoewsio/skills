@@ -245,7 +245,7 @@ const RICH = [
   '',
   '<img src="x" onerror="alert(1)"> <script>alert(2)</script>',
   '',
-  '[run](javascript:alert(3)) [local](file:///etc/passwd) [same site](/_/api/stop) [mail](mailto:a@example.com)',
+  '[run](javascript:alert(3)) [local](file:///etc/passwd) [same site](/_/api/stop) [mail](mailto:a@example.com) [the plan](docs/plan.md#steps) [up](../secret.md)',
   '',
   '![shot](docs/shot.png) ![web](https://example.com/web.png) ![plain](http://example.com/plain.png)',
   '![abs](/etc/shot.png) ![win](C:/Users/shot.png) ![out](../shot.png) ![data](data:image/png;base64,AAAA) ![file](file:///shot.png)',
@@ -263,7 +263,9 @@ const isSafe = (where: HTMLElement) => {
   expect(where).toHaveTextContent('<img src="x" onerror="alert(1)">')
   expect(within(where).getByRole('link', { name: 'the docs' })).toHaveAttribute('href', 'https://example.com/docs')
   expect(within(where).getByRole('link', { name: 'mail' })).toHaveAttribute('href', 'mailto:a@example.com')
-  for (const name of ['run', 'local', 'same site']) {
+  // A path inside the project leads to the file, served read-only.
+  expect(within(where).getByRole('link', { name: 'the plan' })).toHaveAttribute('href', '/_/api/projects/app/files/docs/plan.md')
+  for (const name of ['run', 'local', 'same site', 'up']) {
     expect(within(where).queryByRole('link', { name })).toBeNull()
     expect(where).toHaveTextContent(name)
   }

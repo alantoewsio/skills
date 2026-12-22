@@ -27,8 +27,9 @@ import type { Branch, Idea, LineComment, PR, PrDetail, Project, ProjectSummary, 
 // The one renderer for every piece of reply, Issue and PR text, all of it
 // written by an agent or by anyone on GitHub: raw HTML is shown as text, and
 // links and images keep only http, https and mailto addresses. A path inside
-// the project (no scheme, not absolute, never up a folder) shows that file,
-// which the server serves read-only from the project: images only.
+// the project (no scheme, not absolute, never up a folder) leads to that
+// file, which the server serves read-only from the project: an image as
+// itself, anything else as plain text.
 const escapeHtml = (text: string): string =>
   text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const isWeb = (url: string): boolean => /^https?:\/\//i.test(url)
@@ -60,15 +61,14 @@ const addressOf = (token: { type: string; href: string }, slug: string | null, i
     return ''
   }
 
-  if (token.type === 'link') {
-    return isWeb(url) || /^mailto:/i.test(url) ? url : ''
-  }
-
-  if (isWeb(url)) {
+  if (isWeb(url) || (token.type === 'link' && /^mailto:/i.test(url))) {
     return url
   }
 
-  return slug !== null && isInProject(url) ? `/_/api/projects/${encodeURIComponent(slug)}/files/${url.split('/').map(encodeURIComponent).join('/')}` : ''
+  // A link's #part or ?part is no part of the file's path.
+  const path = token.type === 'link' ? url.replace(/[#?].*$/, '') : url
+
+  return slug !== null && isInProject(path) ? `/_/api/projects/${encodeURIComponent(slug)}/files/${path.split('/').map(encodeURIComponent).join('/')}` : ''
 }
 
 export function Markdown({ text, className, isInline = false }: { text: string; className?: string; isInline?: boolean }) {

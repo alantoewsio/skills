@@ -178,7 +178,7 @@ test('a body with no record lines is all description, and record lines keep thei
   expect(composeBody('Linked: #4\nScore: 1\n\nOld.', 6, 'New.')).toBe('Linked: #4\nScore: 6\n\nNew.')
 })
 
-test('uat Ideas are listed, and built work goes back to its implement skill', async () => {
+test('uat Ideas are listed, offering their UAT plan and the implement skill that takes failures back', async () => {
   const [spec, tickets] = parseIdeas(
     JSON.stringify([
       { number: 40, title: 'csv import', body: 'Score: 6\nLinked: #41\n\nCSV in.', createdAt: '2026-12-07T10:00:00Z' },
@@ -189,6 +189,6 @@ test('uat Ideas are listed, and built work goes back to its implement skill', as
 
   expect(LISTED_STATUSES).toContain('uat')
   expect(LISTED_STATUSES).not.toContain('development')
-  expect(spec === undefined ? [] : nextSkills(spec)).toEqual(['implement-spec-idea'])
-  expect(tickets === undefined ? [] : nextSkills(tickets)).toEqual(['implement-idea'])
+  expect(spec === undefined ? [] : nextSkills(spec)).toEqual(['to-uat-plan-idea', 'implement-spec-idea'])
+  expect(tickets === undefined ? [] : nextSkills(tickets)).toEqual(['to-uat-plan-idea', 'implement-idea'])
 })

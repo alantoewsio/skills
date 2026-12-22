@@ -232,6 +232,8 @@ Daily code work.
 - **[to-tickets-idea](./skills/engineering/to-tickets-idea/SKILL.md)**: `to-tickets` for a groomed Idea: publishes the tickets and links them to the Idea.
 - **[implement-idea](./skills/engineering/implement-idea/SKILL.md)**: `implement` for an Idea: marks it development while building, uat once its pull request opens, and done once its linked work is merged.
 - **[implement-spec-idea](./skills/engineering/implement-spec-idea/SKILL.md)**: `implement-spec` for an Idea: marks it development while building, uat once its pull request opens, and done once the spec is merged.
+- **[to-uat-plan](./skills/engineering/to-uat-plan/SKILL.md)**: Write a UAT plan for a branch or pull request: numbered steps a person tries, each with its expected result and the requirement it checks, published as one pull request comment to tick.
+- **[to-uat-plan-idea](./skills/engineering/to-uat-plan-idea/SKILL.md)**: `to-uat-plan` for an Idea in `uat`: finds the pull request that builds it and writes its UAT plan there.
 - **[to-spec-idea-visual](./skills/engineering/to-spec-idea-visual/SKILL.md)**: `to-spec-idea`, plus the `to-spec-visual` change overlay.
 - **[to-tickets-idea-visual](./skills/engineering/to-tickets-idea-visual/SKILL.md)**: `to-tickets-idea`, plus the `to-tickets-visual` Issue board.
 

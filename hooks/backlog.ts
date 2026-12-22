@@ -235,10 +235,12 @@ export const nextSkills = (idea: IdeaRow): readonly string[] => {
     case 'has-spec':
       return ['to-tickets-idea', 'to-tickets-idea-visual', 'implement-idea']
     case 'has-tickets':
-    case 'uat':
-      // Tickets made from a spec are built through it. From `uat`, the build
-      // takes the Idea back to `development` to fix what acceptance found.
+      // Tickets made from a spec are built through it.
       return [idea.hasSpec ? 'implement-spec-idea' : 'implement-idea']
+    case 'uat':
+      // Plan the acceptance test, or build again: that takes the Idea back
+      // to `development` to fix what acceptance found.
+      return ['to-uat-plan-idea', idea.hasSpec ? 'implement-spec-idea' : 'implement-idea']
     default:
       return []
   }

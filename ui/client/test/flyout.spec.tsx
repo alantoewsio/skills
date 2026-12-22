@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { GroomingFlyout } from '../flyout.tsx'
 import { IdeaRow } from '../views.tsx'
-import { ask, fakeApi, IDEA, PROJECT, roundOf, runWith, turnOf } from './fake-api.ts'
+import { ask, fakeApi, IDEA, NO_TOKENS, PROJECT, roundOf, runWith, turnOf } from './fake-api.ts'
 
 const ROUND_1 = roundOf('Idea #42 **Offline mode**.', ask('Q1', 'Offline first'), ask('Q2', 'Which store', { recommended: 'SQLite' }), ask('Q3', 'Sync how'))
 const ROUND_2 = roundOf('Settled: SQLite.', ask('Q4', 'Ship when'))
@@ -309,6 +309,68 @@ test('Side chat entries render the same Markdown, just as safely', async () => {
 
   expect(within(entry).getByRole('table')).toHaveTextContent('SQLite')
   isSafe(entry)
+})
+
+test('the footer counts the tokens of every stage, cache reads apart, and hovering the total breaks it down by stage', async () => {
+  api = fakeApi(runWith(turnOf(null, ROUND_1)))
+  api.tokens = { ...NO_TOKENS, rounds: { input: 12_300, output: 4_500, cacheRead: 250_000 }, spec: { input: 700, output: 300, cacheRead: 0 } }
+  vi.stubGlobal('fetch', api.fetch)
+  render(<GroomingFlyout project={PROJECT} idea={IDEA} isStarting={false} onClose={() => undefined} />)
+
+  const footer = await screen.findByRole('contentinfo')
+
+  await waitFor(() => expect(footer).toHaveTextContent('17.8k tokens'))
+  expect(footer).toHaveTextContent('13k in')
+  expect(footer).toHaveTextContent('4.8k out')
+  expect(footer).toHaveTextContent('250k cache reads')
+  expect(footer).not.toHaveTextContent('$')
+
+  const total = within(footer).getByRole('button', { name: /17\.8k tokens/ })
+
+  await user().hover(total)
+  const breakdown = await screen.findByRole('tooltip')
+  const rows = within(breakdown).getAllByRole('row').map(one => one.textContent)
+
+  expect(rows).toEqual([
+    'StageInOutCache reads',
+    'Rounds12.3k4.5k250k',
+    'Prototype000',
+    'Spec7003000',
+    'Tickets000',
+    'Build000',
+    'UAT000',
+  ])
+})
+
+test('the footer shows the tokens so far while the run works', async () => {
+  api = fakeApi(runWith(turnOf(null, null)))
+  vi.stubGlobal('fetch', api.fetch)
+  render(<GroomingFlyout project={PROJECT} idea={IDEA} isStarting={false} onClose={() => undefined} />)
+  const footer = await screen.findByRole('contentinfo')
+
+  await waitFor(() => expect(footer).toHaveTextContent('0 tokens'))
+  api.tokens = { ...NO_TOKENS, rounds: { input: 900, output: 100, cacheRead: 0 } }
+  await act(() => vi.advanceTimersByTimeAsync(1500))
+  await waitFor(() => expect(footer).toHaveTextContent('1k tokens'))
+})
+
+test('a groom run that would be billed to an API key warns first, and starts only on Go on anyway', async () => {
+  api = fakeApi(null)
+  api.isApiKey = true
+  vi.stubGlobal('fetch', api.fetch)
+  render(<GroomingFlyout project={PROJECT} idea={IDEA} isStarting onClose={() => undefined} />)
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('billed to it')
+  expect(api.run).toBeNull()
+  await user().click(screen.getByRole('button', { name: 'Go on anyway' }))
+
+  await waitFor(() => expect(api.run).not.toBeNull())
+  const started = api.sent.filter(one => one.method === 'POST' && one.path === '/_/api/projects/app/runs').map(one => one.body)
+
+  expect(started).toEqual([
+    { skill: 'groom', idea: IDEA, isBillingAccepted: false },
+    { skill: 'groom', idea: IDEA, isBillingAccepted: true },
+  ])
 })
 
 test('Accept remaining ticks only the unanswered questions, and Undo unticks only what it ticked', async () => {

@@ -10,7 +10,7 @@ import { CHECK_REPLY, GROOM_REPLY } from './reply.ts'
 import type { ChangeFormat, ReplyFormat } from './reply.ts'
 import { IDEA_STATUSES } from './derive.ts'
 import { isClosingStatus } from './shared.ts'
-import type { Change, IdeaState, IdeaStatus } from './types.ts'
+import type { Change, IdeaState, IdeaStatus, RunStage } from './types.ts'
 
 export type SkillTarget = {
   idea: number
@@ -43,6 +43,9 @@ export type SkillEntry = {
   // it joins the chain and ends that run if it is unfinished. Started after
   // any other, it starts a new chain once the last run has ended.
   follows: readonly string[]
+  // The flyout stage its tokens count for; none for a skill outside it,
+  // such as Check. A turn may name another (`RunTurn.stage`).
+  stage?: RunStage
 }
 
 // Every skill the UI can run, by the name the browser gives it.
@@ -155,6 +158,7 @@ export const SKILLS = {
     writeCommands: () => [],
     writeSkills: [],
     follows: [],
+    stage: 'rounds',
   },
 } satisfies SkillRegistry
 

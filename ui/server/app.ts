@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { runAction } from './actions.ts'
 import type { Deps } from './deps.ts'
-import { identify, loadIdeaTickets, loadPrDetail, loadProject, NotFound, summarize } from './project.ts'
+import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
 
 export const COOKIE = 'dev_skills_ui'
@@ -167,6 +167,10 @@ export const createApp = (deps: Deps) => {
       await writeRegistry(deps.files, deps.dataDir, touch(await readRegistry(deps.files, deps.dataDir), entry.slug, now))
 
       return reply(200, await loadProject(deps, entry, { fetch: url.searchParams.get('fetch') === '1' }))
+    }
+
+    if (method === 'GET' && sub === 'waiting' && id === undefined) {
+      return reply(200, await loadWaiting(deps, entry))
     }
 
     if (method === 'GET' && sub === 'prs' && id !== undefined && /^\d+$/.test(id) && more === undefined) {

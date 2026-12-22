@@ -53,14 +53,14 @@ test("an Issue's track marks each step done, current, not yet or skipped", async
   })
   const track = (n: number) => project.issues.find(one => one.number === n)?.track
 
-  assert.equal(states(track(20)), 'Filed:done Branch:current Pull request:todo Review:todo Merged:todo Closed:todo')
-  assert.equal(states(track(21)), 'Filed:done Branch:done Pull request:current Review:todo Merged:todo Closed:todo')
-  assert.equal(states(track(22)), 'Filed:done Branch:done Pull request:done Review:current Merged:todo Closed:todo')
-  assert.equal(states(track(23)), 'Filed:done Branch:done Pull request:done Review:done Merged:current Closed:todo')
-  assert.equal(states(track(24)), 'Filed:done Branch:done Pull request:done Review:done Merged:done Closed:done')
+  assert.equal(states(track(20)), 'Filed:done Branch:current Pull request:todo Review:todo Merged:todo Closed:todo Shipped:todo')
+  assert.equal(states(track(21)), 'Filed:done Branch:done Pull request:current Review:todo Merged:todo Closed:todo Shipped:todo')
+  assert.equal(states(track(22)), 'Filed:done Branch:done Pull request:done Review:current Merged:todo Closed:todo Shipped:todo')
+  assert.equal(states(track(23)), 'Filed:done Branch:done Pull request:done Review:done Merged:current Closed:todo Shipped:todo')
+  assert.equal(states(track(24)), 'Filed:done Branch:done Pull request:done Review:done Merged:done Closed:done Shipped:todo')
   // Closed without a PR: the steps it never reached are skipped.
-  assert.equal(states(track(25)), 'Filed:done Branch:skipped Pull request:skipped Review:skipped Merged:skipped Closed:done')
-  assert.equal(states(track(26)), 'Filed:done Branch:todo Pull request:todo Review:todo Merged:todo Closed:todo')
+  assert.equal(states(track(25)), 'Filed:done Branch:skipped Pull request:skipped Review:skipped Merged:skipped Closed:done Shipped:todo')
+  assert.equal(states(track(26)), 'Filed:done Branch:todo Pull request:todo Review:todo Merged:todo Closed:todo Shipped:todo')
   assert.deepEqual(track(26)?.exit, { text: 'Closed: not planned', tone: 'muted' })
 })
 
@@ -80,10 +80,10 @@ test("an Idea's track: planning shows as Grooming, Has spec is skipped for ticke
   })
   const of = (n: number) => project.ideas.find(one => one.id === n)
 
-  assert.equal(states(of(1)?.track), 'New:done Grooming:current Has spec:todo Has tickets:todo Development:todo Done:todo')
-  assert.equal(states(of(2)?.track), 'New:done Grooming:done Has spec:skipped Has tickets:current Development:todo Done:todo')
-  assert.equal(states(of(3)?.track), 'New:done Grooming:done Has spec:done Has tickets:current Development:todo Done:todo')
-  assert.equal(states(of(4)?.track), 'New:done Grooming:done Has spec:done Has tickets:done Development:done Done:done')
+  assert.equal(states(of(1)?.track), 'New:done Grooming:current Has spec:todo Has tickets:todo Development:todo Done:todo Shipped:todo')
+  assert.equal(states(of(2)?.track), 'New:done Grooming:done Has spec:skipped Has tickets:current Development:todo Done:todo Shipped:todo')
+  assert.equal(states(of(3)?.track), 'New:done Grooming:done Has spec:done Has tickets:current Development:todo Done:todo Shipped:todo')
+  assert.equal(states(of(4)?.track), 'New:done Grooming:done Has spec:done Has tickets:done Development:done Done:done Shipped:todo')
   assert.deepEqual(of(5)?.track.exit, { text: 'Rejected', tone: 'bad' })
   assert.equal(of(6)?.status, 'merged')
   assert.deepEqual(of(6)?.track.exit, { text: 'Merged away', tone: 'muted' })
@@ -121,6 +121,28 @@ test('Ideas come sorted by Score, and their commands follow the status', async (
   assert.deepEqual(project.ideas.map(one => one.id), [2, 1])
   assert.deepEqual(project.ideas[0]?.commands, ['/implement-spec-idea 2', '/reject-idea 2'])
   assert.deepEqual(project.ideas[1]?.commands, ['/groom-idea 1', '/reject-idea 1', '/merge-ideas 1 <other ids>'])
+})
+
+test("the Shipped step: done once the Idea is shipped or the closed Issue is labelled, still to come until then", async () => {
+  const shipped = [{ name: 'shipped' }]
+  const project = await load({
+    issues: [
+      issue({ ...idea(1, 'shipped', '#20'), state: 'CLOSED', stateReason: 'COMPLETED' }),
+      issue({ number: 20, state: 'CLOSED', stateReason: 'COMPLETED', labels: shipped }),
+      issue({ number: 21, state: 'CLOSED', stateReason: 'NOT_PLANNED', labels: shipped }),
+      issue({ number: 22, labels: shipped }),
+    ],
+  })
+  const track = (n: number) => states(project.issues.find(one => one.number === n)?.track)
+  const one = project.ideas[0]
+
+  assert.equal(one?.status, 'shipped')
+  assert.equal(states(one?.track), 'New:done Grooming:done Has spec:done Has tickets:done Development:done Done:done Shipped:done')
+  assert.equal(one?.track.exit, null)
+  assert.deepEqual(one?.commands, [])
+  assert.match(track(20) ?? '', /Closed:done Shipped:done$/)
+  assert.match(track(21) ?? '', /Closed:todo Shipped:todo$/)
+  assert.match(track(22) ?? '', /Closed:todo Shipped:todo$/)
 })
 
 const released = {
@@ -180,6 +202,18 @@ test('with a releases repo, the last release is its newest published release, pr
 
   assert.deepEqual(project.release.since, { tag: 'v1.4.0', date: '2026-12-11T00:00:00Z' })
   assert.deepEqual(project.release.rows.map(row => row.issue), [3])
+})
+
+test('the releases repo comes from the tracker doc first, then from the old settings file', async () => {
+  const doc = { '/repo/app/docs/agents/issue-tracker.md': '- **Releases repo**: `acme/downloads`. This project publishes its releases there, not in this repo.\n' }
+  const latest = (repo: string, tagName: string) => when(['gh', 'release', 'list', '--repo', repo], JSON.stringify([{ tagName, publishedAt: '2026-12-11T00:00:00Z', isDraft: false }]))
+  const since = async (files: Record<string, string>) =>
+    (await load({ ...released, tag: { name: 'v0.1.0', date: '2026-10-01T00:00:00Z' } }, { files: projectFiles(files), answers: [latest('acme/downloads', 'doc'), latest('acme/app-releases', 'file')] })).release.since?.tag
+
+  assert.equal(await since(doc), 'doc')
+  assert.equal(await since(releasesConfig), 'file')
+  assert.equal(await since({ ...doc, ...releasesConfig }), 'doc')
+  assert.equal(await since({}), 'v0.1.0')
 })
 
 test('when the releases repo cannot be read, the local tag counts', async () => {

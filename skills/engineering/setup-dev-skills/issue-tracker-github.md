@@ -13,6 +13,8 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
+- **Mark as shipped**: a closed issue whose merged work is in a release carries the plain `shipped` label (`gh label create shipped` when the repo lacks it). It is not a triage role, and an issue closed as not planned never gets it. `/sync-shipped` applies it.
+- **Releases repo**: `<owner>/<repo>`. This project publishes its releases there, not in this repo.
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
@@ -53,7 +55,7 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 
 Used by the Idea skills (`/add-idea`, `/view-ideas`, `/groom-idea` and the rest, plus `set-idea-status`). An **Idea** is an issue labelled `idea`; its id is the issue number.
 
-- **Labels**: an Idea carries `idea` plus exactly one status label: `idea:new`, `idea:planning`, `idea:grooming`, `idea:has-spec`, `idea:has-tickets`, `idea:development`, `idea:done`, `idea:rejected`. Before the first Idea write of a session, list the repo's labels (`gh label list --search idea`) and create any of the nine that are missing with `gh label create <name>`.
+- **Labels**: an Idea carries `idea` plus exactly one status label: `idea:new`, `idea:planning`, `idea:grooming`, `idea:has-spec`, `idea:has-tickets`, `idea:development`, `idea:done`, `idea:shipped`, `idea:rejected`. Before the first Idea write of a session, list the repo's labels (`gh label list --search idea`) and create any of the ten that are missing with `gh label create <name>`.
 - **Record**: the title is the Idea's name. The body opens with two lines, then a blank line, then the description:
 
   ```
@@ -68,5 +70,5 @@ Used by the Idea skills (`/add-idea`, `/view-ideas`, `/groom-idea` and the rest,
 - **Read**: `gh issue view <n> --json number,title,body,labels,state,createdAt`.
 - **List by status**: `gh issue list --label idea --label idea:<status> --state all --limit 1000 --json number,title,body,createdAt`.
 - **Edit name, description, score or links**: write the title and the whole body back in one command, every body line you are not changing kept as it was: `gh issue edit <n> --title "<name>" --body "<body>"`.
-- **Set status**: `gh issue edit <n> --remove-label idea:<old> --add-label idea:<new>`. Then match the issue's state to the status: `done` → `gh issue close <n> --reason completed`; `rejected` → `gh issue close <n> --reason "not planned"`; any other status on a closed issue → `gh issue reopen <n>`.
+- **Set status**: `gh issue edit <n> --remove-label idea:<old> --add-label idea:<new>`. Then match the issue's state to the status: `done` or `shipped` → `gh issue close <n> --reason completed` (already closed is fine); `rejected` → `gh issue close <n> --reason "not planned"`; any other status on a closed issue → `gh issue reopen <n>`.
 - **Merge away**: `gh issue comment <n> --body "Merged into #<survivor>."`, then `gh issue edit <n> --remove-label idea:new`, then `gh issue close <n> --reason "not planned"`. A closed Idea with no status label was merged away; its last comment names the survivor.

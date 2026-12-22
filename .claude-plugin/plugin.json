@@ -41,6 +41,7 @@
     "./skills/engineering/pr",
     "./skills/engineering/retro",
     "./skills/engineering/get-project-status",
+    "./skills/engineering/sync-shipped",
     "./skills/engineering/wizard",
     "./skills/engineering/map-architecture",
     "./skills/engineering/architecture-visuals",

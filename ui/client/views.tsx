@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible'
 
-import { act, relTime, useIdeaTickets, usePrDetail } from './api.ts'
+import { act, relTime, useIdeaTickets, usePrDetail, useWaiting } from './api.ts'
 import {
   Button,
   CopyCommand,
@@ -105,6 +105,33 @@ export function StatusBlock({ project }: { project: Project }) {
         </a>
         . Fetched when the page opened.
       </p>
+    </div>
+  )
+}
+
+// Work that merged or was released while its status still says otherwise.
+// Nothing shows while the count is being worked out, or when it is zero.
+export function WaitingNote({ project }: { project: Project }) {
+  const { data, error } = useWaiting(project.slug)
+  const problem = error ?? data?.problem ?? null
+
+  if (problem !== null) {
+    return <p className="muted small">Work waiting to be marked done or shipped: unavailable ({problem}).</p>
+  }
+
+  const count = data?.count ?? 0
+
+  if (count === 0) {
+    return null
+  }
+
+  return (
+    <div className="next-commands">
+      <span>
+        {count} {count === 1 ? 'Idea or Issue is' : 'Ideas and Issues are'} waiting to be marked done or shipped.
+      </span>
+      <span className="muted">Copy into a session:</span>
+      <CopyCommand command="/sync-shipped" />
     </div>
   )
 }

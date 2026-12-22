@@ -14,9 +14,12 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      issues: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # sync-shipped compares commits with tags
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -35,3 +38,14 @@ jobs:
           title: "chore: version skills"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Every push: a merge makes Ideas done, a release makes them shipped,
+      # and a push that does neither changes nothing. It runs even when the
+      # version pull request could not be made: the merge still happened.
+      - name: Mark merged and released work
+        if: ${{ !cancelled() }}
+        run: |
+          git fetch origin --tags --force
+          node skills/engineering/sync-shipped/scripts/sync-shipped.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}

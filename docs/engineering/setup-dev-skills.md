@@ -21,6 +21,7 @@ It writes into the repo you run it in:
 | `issue-tracker.md` | `docs/agents/` |
 | `domain.md` | `docs/agents/` |
 | `triage-labels.md` | `docs/agents/`, only when the `triage` skill is installed |
+| `sync-shipped.mjs`, and a step in your release workflow | `.github/`, only on GitHub, when you have a release workflow and say yes |
 | An `## Agent skills` block | whichever of `CLAUDE.md` or `AGENTS.md` already exists |
 
 You commit all of it as markdown. There is no user-level or global mode. The config lives in the repo, so every repo gets its own copy.
@@ -34,6 +35,15 @@ It starts each section with the recommended answer, and skips any question its e
 | **Issue tracker** | the one matching your `git remote` | always, because this is the one real choice |
 | **Triage labels** | keep the five canonical names (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`) | only if the `triage` skill is installed |
 | **Domain docs** | single-context: one `GLOSSARY.md` plus `docs/adr/` at the root | only if it finds several bounded contexts, and then it offers a multi-context `GLOSSARY-MAP.md` |
+
+Two smaller questions come up only when the repo calls for them:
+
+| Question | When it asks | What a yes does |
+| --- | --- | --- |
+| **Releases repo**: are releases published to a separate repo? | only if it finds signs of one, and never when an earlier setting already names it | writes a **Releases repo** line in `issue-tracker.md` |
+| **Release workflow**: should it mark released work? | only on GitHub, when a workflow makes releases | copies the [sync-shipped](https://aihero.dev/skills-sync-shipped) script into `.github/scripts/` and adds a step that runs it after the release |
+
+You see the workflow change before it is written, and a no writes nothing. The step needs write access to issues and a full-history checkout, which the change includes. If your releases repo is private, the step also needs a token of yours that can read it.
 
 The tracker options:
 
@@ -60,7 +70,7 @@ No. GitHub, GitLab and local markdown under `.scratch/` all ship as ready-made t
 
 **Do I need to re-run it after updating the skills?**
 
-The direct answer after v1.1 was yes. The skill's own closing message is softer. It tells you to re-run only to switch trackers or start over. Both are defensible. The seed templates change between versions, so a `docs/agents/issue-tracker.md` from an older release can go out of date against the skills that now read it. If a downstream skill does something different from what the docs describe, re-run setup. It is cheap.
+The direct answer after v1.1 was yes. The skill's own closing message is softer. It tells you to re-run only to switch trackers or start over. Both are defensible. A re-run also refreshes the script copied into your release workflow, without adding a second step. The seed templates change between versions, so a `docs/agents/issue-tracker.md` from an older release can go out of date against the skills that now read it. If a downstream skill does something different from what the docs describe, re-run setup. It is cheap.
 
 **It wrote to `CLAUDE.md`, but I'm on Codex.**
 
@@ -75,7 +85,7 @@ It doesn't. `docs/agents/triage-labels.md` is a *mapping*: it tells `/triage` wh
 
 **Can I configure the other skills' behaviour here ([grilling](https://www.aihero.dev/ai-coding-dictionary/grilling) cadence, question format, tone)?**
 
-No. It configures three things: tracker, labels, doc layout. Users have asked to make it the place for per-user preferences. The answer is that skills stay opinionated and take no per-user config. Preferences belong in your `CLAUDE.md` as plain instructions, which every skill already reads.
+No. It configures the tracker, the labels and the doc layout, and offers the release workflow step. Users have asked to make it the place for per-user preferences. The answer is that skills stay opinionated and take no per-user config. Preferences belong in your `CLAUDE.md` as plain instructions, which every skill already reads.
 
 **Can I keep the config in `~/.claude` instead of committing it to every repo?**
 

@@ -38,7 +38,7 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .ci-success { color: var(--ok); } .ci-failure { color: var(--bad); border-color: var(--bad); } .ci-running { color: var(--warn); }
 .kind-ticket { color: var(--accent); } .kind-idea { color: var(--idea); }
 .status-new { color: var(--accent); } .status-grooming, .status-planning, .status-has-spec, .status-has-tickets { color: var(--warn); }
-.status-development { color: var(--idea); } .status-done { color: var(--ok); } .status-rejected, .status-merged { color: var(--muted); text-decoration: line-through; }
+.status-development { color: var(--idea); } .status-done, .status-shipped { color: var(--ok); } .status-rejected, .status-merged { color: var(--muted); text-decoration: line-through; }
 
 /* rows */
 .row { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -202,11 +202,10 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 /* IdeaTrack */
 .track { display: flex; align-items: center; gap: 12px; margin: 10px 0 4px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; flex-wrap: wrap; }
 .track-steps { display: flex; align-items: center; list-style: none; margin: 0; padding: 0; flex: 1; min-width: 0; flex-wrap: wrap; row-gap: 6px; }
-.track-step { display: flex; align-items: center; gap: 6px; font-size: 12.5px; white-space: nowrap; color: var(--muted); flex: 1 1 auto; }
-.track-step:first-child { flex: 0 0 auto; }
-.track-line { flex: 1 1 28px; min-width: 8px; max-width: 40px; height: 2px; background: var(--line); margin: 0 8px; border-radius: 1px; }
+.track-step { display: flex; align-items: center; gap: 6px; font-size: 12.5px; white-space: nowrap; color: var(--muted); flex: 0 0 auto; }
+.track-line { flex: none; width: 14px; height: 2px; background: var(--line); margin: 0 0 0 6px; border-radius: 1px; }
 .track-line.line-done { background: var(--ok); }
-.track-icon { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; border: 1.5px solid var(--line); }
+.track-icon { display: inline-grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 11px; border: 1.5px solid var(--line); }
 .step-done { color: var(--text); } .step-done .track-icon { background: var(--ok); border-color: var(--ok); color: #06210d; font-weight: 700; }
 .step-current { color: var(--text); font-weight: 600; } .step-current .track-icon { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 0 3px rgba(106,166,255,.18); }
 .step-skipped { color: var(--muted); text-decoration: line-through; } .step-skipped .track-icon { border-style: dashed; border-color: var(--ok); color: var(--ok); }

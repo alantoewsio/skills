@@ -25,6 +25,7 @@ const IDEA_STATUSES: readonly IdeaStatus[] = [
   'has-tickets',
   'development',
   'done',
+  'shipped',
   'rejected',
 ]
 
@@ -88,7 +89,7 @@ export const issueKind = (issue: Issue, linkedFromIdeas: ReadonlySet<number>): I
 export const closedBy = (pr: { closes: number[]; title: string; body: string }): number[] => [
   ...new Set([
     ...pr.closes,
-    ...[...`${pr.title}\n${pr.body}`.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)/gi)].map(match =>
+    ...[...`${pr.title}\n${pr.body}`.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)/gi)].map(match =>
       Number(match[1]),
     ),
   ]),
@@ -115,10 +116,12 @@ const IDEA_TRACK = [
   { key: 'has-tickets', label: 'Has tickets' },
   { key: 'development', label: 'Development' },
   { key: 'done', label: 'Done' },
+  { key: 'shipped', label: 'Shipped' },
 ] as const
 
 // Where an Idea sits in New → Grooming → Has spec → Has tickets →
-// Development → Done. Has spec is skipped when tickets came straight from
+// Development → Done → Shipped. Done is a finished step, not a current one:
+// a project with no releases stops there. Has spec is skipped when tickets came straight from
 // grooming (a has-tickets Idea linking more than one Issue).
 export const ideaTrack = (status: IdeaStatus, linked: readonly number[]): Track => {
   const shown = status === 'planning' ? 'grooming' : status
@@ -133,7 +136,7 @@ export const ideaTrack = (status: IdeaStatus, linked: readonly number[]): Track 
   const at = IDEA_TRACK.findIndex(step => step.key === shown)
   const isSpecSkipped = shown === 'has-tickets' && linked.length > 1
   const stateOf = (index: number): StepState => {
-    if (shown === 'done' || index < at) {
+    if (index < at || (index === at && (shown === 'done' || shown === 'shipped'))) {
       return IDEA_TRACK[index]?.key === 'has-spec' && isSpecSkipped ? 'skipped' : 'done'
     }
 
@@ -143,10 +146,11 @@ export const ideaTrack = (status: IdeaStatus, linked: readonly number[]): Track 
   return { steps: IDEA_TRACK.map(({ label }, index) => ({ label, state: stateOf(index) })), exit: null }
 }
 
-const ISSUE_TRACK = ['Filed', 'Branch', 'Pull request', 'Review', 'Merged', 'Closed']
+const ISSUE_TRACK = ['Filed', 'Branch', 'Pull request', 'Review', 'Merged', 'Closed', 'Shipped']
 
 // Where an Issue sits in Filed → Branch → Pull request → Review → Merged →
-// Closed. A step a closed Issue never reached is skipped; closed as not
+// Closed → Shipped. A step a closed Issue never reached is skipped, except
+// Shipped, which its label marks and which may still come; closed as not
 // planned dims the track.
 export const issueTrack = (issue: Issue, pr: PR | undefined, branches: readonly Branch[]): Track => {
   const isClosed = issue.state !== 'OPEN'
@@ -166,6 +170,7 @@ export const issueTrack = (issue: Issue, pr: PR | undefined, branches: readonly 
     pr?.reviewDecision === 'APPROVED' || pr?.state === 'MERGED',
     pr?.state === 'MERGED',
     isClosed,
+    isClosed && issue.labels.includes('shipped'),
   ]
   const firstOpen = reached.indexOf(false)
 
@@ -176,7 +181,7 @@ export const issueTrack = (issue: Issue, pr: PR | undefined, branches: readonly 
       }
 
       if (isClosed) {
-        return { label, state: 'skipped' }
+        return { label, state: label === 'Shipped' ? 'todo' : 'skipped' }
       }
 
       return { label, state: index === firstOpen ? 'current' : 'todo' }

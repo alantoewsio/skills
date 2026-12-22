@@ -4,7 +4,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary } from '../server/types.ts'
+import type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -83,6 +83,10 @@ export const usePrDetail = (slug: string, number: number | null) =>
 // An Idea's tickets, read when its page opens.
 export const useIdeaTickets = (slug: string, id: number) =>
   useResource<IdeaTickets>(`/_/api/projects/${encodeURIComponent(slug)}/ideas/${id}/tickets`)
+
+// How much work is waiting to be marked done or shipped. Read apart from the
+// project, which would otherwise wait for it.
+export const useWaiting = (slug: string) => useResource<Waiting>(`/_/api/projects/${encodeURIComponent(slug)}/waiting`)
 
 // Runs a named action, toasts what happened or why it failed, and refetches.
 export const act = async (slug: string, name: string, input: unknown): Promise<ActionResult> => {

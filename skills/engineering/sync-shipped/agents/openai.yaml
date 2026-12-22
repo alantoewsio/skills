@@ -1,0 +1,5 @@
+interface:
+  display_name: "Sync Shipped"
+  short_description: "Mark merged and released work done or shipped"
+policy:
+  allow_implicit_invocation: false

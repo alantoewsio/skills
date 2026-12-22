@@ -2,7 +2,7 @@
 
 `edit-idea` changes one Idea, named by its id: its name, its description or its Score, a vote up or down, or setting a `rejected` Idea back to `new`. You say what to change in your own words, and it shows the affected fields before and after.
 
-It moves an Idea's status in one direction only, from `rejected` back to `new`. Every other status move belongs to the skill that does the work behind it, so a status always means something actually happened.
+On its own it moves an Idea's status in one direction only, from `rejected` back to `new`. Every other status move belongs to the skill that does the work behind it, so a status always means something actually happened.
 
 ## When to reach for it
 
@@ -23,7 +23,9 @@ For the other status moves:
 | To `grooming` | [groom-idea](https://aihero.dev/skills-groom-idea) |
 | To `has-spec` | [to-spec-idea](https://aihero.dev/skills-to-spec-idea) |
 | To `has-tickets` | [to-tickets-idea](https://aihero.dev/skills-to-tickets-idea) |
-| To `development` or `done` | [implement-idea](https://aihero.dev/skills-implement-idea) or [implement-spec-idea](https://aihero.dev/skills-implement-spec-idea) |
+| To `development` | [implement-idea](https://aihero.dev/skills-implement-idea) or [implement-spec-idea](https://aihero.dev/skills-implement-spec-idea) |
+| To `done` or `shipped` | [sync-shipped](https://aihero.dev/skills-sync-shipped), once the work is merged or released |
+| Any status that is simply wrong | A correction through [set-idea-status](https://aihero.dev/skills-set-idea-status), with your evidence and your yes |
 
 ## Prerequisites
 

@@ -1,6 +1,6 @@
 // Merge PR (Idea #8, ticket #86): from the UAT stage the Build's pull
-// request is merged only when its checks pass, by the repo's default merge
-// method; then its branch and worktree go and the Idea moves to `done`.
+// request is merged only when its checks pass, only at the commit they ran
+// on, by the first merge method the repo allows; then its branch and worktree go and the Idea moves to `done`.
 // Failing checks are shown, and can go back to Build. Nothing real is
 // merged: `gh` and `git` are the fake runner.
 
@@ -22,6 +22,7 @@ const FAILING = JSON.stringify([check('test', 'fail'), check('lint', 'pass')])
 const PENDING = JSON.stringify([check('test', 'pending'), check('lint', 'pass')])
 const REPO = JSON.stringify({ viewerDefaultMergeMethod: 'SQUASH', mergeCommitAllowed: true, squashMergeAllowed: true, rebaseMergeAllowed: false })
 
+const HEAD = '5f3c2a9e0d1b4c6a8e7f9d2b1a3c5e7f9b0d2c4a'
 const checksAre = (stdout: string, code = 0): Answer => when(['gh', 'pr', 'checks', '90'], { code, stdout, stderr: '' })
 
 // A finished Build whose pull request #90 is open, with the Idea in `uat`.
@@ -33,6 +34,7 @@ const built = async (answers: Answer[] = []) => {
       when(['git', 'branch', '--show-current'], 'build/idea-42\n'),
       when(['gh', 'pr', 'list', '--head', 'build/idea-42'], JSON.stringify([{ number: 90, url: PR_URL }])),
       when(['gh', 'repo', 'view'], REPO),
+      when(['gh', 'pr', 'view', '90'], JSON.stringify({ headRefOid: HEAD })),
     ],
   })
   const run = await runOf(await start(on, { skill: 'build', idea: 42 }))
@@ -50,7 +52,7 @@ const merge = (on: Fake, run: SkillRun) => on.post('/_/api/projects/app/ideas/42
 const sendChecks = (on: Fake, run: SkillRun) => on.post('/_/api/projects/app/ideas/42/run/send-checks', { id: run.id, isBillingAccepted: false })
 const ranAt = (on: Fake, words: string[]) => on.ran.findIndex(({ argv }) => String(argv.slice(0, words.length)) === String(words))
 
-test('with passing checks, Merge PR merges by the repo default method, then deletes the branch and worktree and moves the Idea to done', async () => {
+test('with passing checks, Merge PR merges at the commit they ran on, by the first method the repo allows, then deletes the branch and worktree and moves the Idea to done', async () => {
   const { on, run, worktree } = await built([checksAre(PASSING)])
   const res = await merge(on, run)
 
@@ -60,7 +62,10 @@ test('with passing checks, Merge PR merges by the repo default method, then dele
   const merging = ranAt(on, ['gh', 'pr', 'merge', '90'])
 
   assert.ok(merging > ranAt(on, ['gh', 'pr', 'checks', '90']))
-  assert.deepEqual(on.ran[merging]?.argv, ['gh', 'pr', 'merge', '90', '--repo', 'acme/app', '--squash'])
+  // The head is read before the checks, so a push after them merges nothing.
+  assert.ok(ranAt(on, ['gh', 'pr', 'view', '90']) < ranAt(on, ['gh', 'pr', 'checks', '90']))
+  // The repo allows a merge commit: what the viewer used last (squash) does not count.
+  assert.deepEqual(on.ran[merging]?.argv, ['gh', 'pr', 'merge', '90', '--repo', 'acme/app', '--merge', '--match-head-commit', HEAD])
   // Never past a required check, and never left to merge later.
   assert.ok(!on.ran.some(({ argv }) => argv.includes('--admin') || argv.includes('--auto')))
 
@@ -80,11 +85,25 @@ test('with passing checks, Merge PR merges by the repo default method, then dele
   assert.equal((await on.post('/_/api/projects/app/ideas/42/launch', { id: run.id })).status, 409)
 })
 
-test('the merge method is the one the repo allows when its default is not allowed', async () => {
-  const { on, run } = await built([checksAre(PASSING), when(['gh', 'repo', 'view'], JSON.stringify({ viewerDefaultMergeMethod: 'MERGE', mergeCommitAllowed: false, squashMergeAllowed: false, rebaseMergeAllowed: true }))])
+test('the merge method is the first the repo allows, merge commit, then squash, then rebase', async () => {
+  for (const [allowed, flag] of [
+    [{ mergeCommitAllowed: false, squashMergeAllowed: false, rebaseMergeAllowed: true }, '--rebase'],
+    [{ mergeCommitAllowed: false, squashMergeAllowed: true, rebaseMergeAllowed: true }, '--squash'],
+  ] as const) {
+    const { on, run } = await built([checksAre(PASSING), when(['gh', 'repo', 'view'], JSON.stringify({ viewerDefaultMergeMethod: 'MERGE', ...allowed }))])
 
-  assert.equal((await merge(on, run)).status, 200)
-  assert.deepEqual(on.ran[ranAt(on, ['gh', 'pr', 'merge', '90'])]?.argv, ['gh', 'pr', 'merge', '90', '--repo', 'acme/app', '--rebase'])
+    assert.equal((await merge(on, run)).status, 200)
+    assert.deepEqual(on.ran[ranAt(on, ['gh', 'pr', 'merge', '90'])]?.argv, ['gh', 'pr', 'merge', '90', '--repo', 'acme/app', flag, '--match-head-commit', HEAD])
+  }
+})
+
+test("when the pull request's head commit can't be read, Merge PR merges nothing", async () => {
+  const { on, run } = await built([checksAre(PASSING), when(['gh', 'pr', 'view', '90'], { code: 1, stdout: '', stderr: 'HTTP 502' })])
+  const res = await merge(on, run)
+
+  assert.equal(res.status, 409)
+  assert.equal(((await res.json()) as { reason: string }).reason, 'merge')
+  assert.equal(ranAt(on, ['gh', 'pr', 'merge']), -1)
 })
 
 test('with failing checks, Merge PR merges nothing and shows the checks', async () => {

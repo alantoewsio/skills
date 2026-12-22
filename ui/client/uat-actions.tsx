@@ -188,7 +188,7 @@ function MergeButton({ pr, isPending, onMerge }: { pr: number; isPending: boolea
       <AlertDialogContent className="dialog">
         <AlertDialogTitle className="dialog-title">Merge pull request #{pr}?</AlertDialogTitle>
         <AlertDialogDescription>
-          It merges only if its checks pass, by the repo's default merge method. Then its branch and the Build's worktree are deleted, and the Idea moves to done.
+          It merges only if its checks pass, at the commit they ran on, by the first merge method the repo allows. Then its branch and the Build's worktree are deleted, and the Idea moves to done.
         </AlertDialogDescription>
         <div className="dialog-actions">
           <AlertDialogClose className="btn">Not yet</AlertDialogClose>

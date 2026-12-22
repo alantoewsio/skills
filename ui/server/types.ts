@@ -241,13 +241,25 @@ export type RunnableSkill = string
 
 // What accepting a question's recommended answer would write, as data. The
 // page draws the proposal from this, never from the agent's text.
-export type Change = {
+export type StatusChange = {
   kind: 'idea-status'
   idea: number
   // Null when the Idea carries no status, or several.
   from: IdeaStatus | null
   to: IdeaStatus
 }
+
+// An edit of a glossary or an ADR, which the server itself writes to the
+// run's worktree once the user accepts it: `before`, the exact text it
+// replaces, once in the file (empty for a new file), becomes `after`. The
+// page shows it as a diff, so what is written is what the user saw.
+export type DocEdit = { kind: 'doc-edit'; path: string; before: string; after: string }
+
+export type Change = StatusChange | DocEdit
+
+// An accepted edit as the server wrote it, by its question's place in the
+// Round; `error` says why it couldn't be.
+export type EditWritten = { at: number; path: string; error: string | null }
 
 // `id` and `title` come with a skill whose reply format gives them, as
 // grooming's does: an id such as `Q4` stays the question's across Rounds.
@@ -359,7 +371,10 @@ export type RunTurn = {
   // was proposed, so this turn only reads.
   isOutdated: boolean
   // The accepted change this turn may write; null when it can only read.
-  change: Change | null
+  change: StatusChange | null
+  // The accepted edits the server wrote before this turn started. Not in a
+  // file saved before edits were kept.
+  edits?: EditWritten[]
   // Null until a turn that may write has ended.
   written: Written | null
   steps: RunStep[]

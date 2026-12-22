@@ -164,7 +164,7 @@ export const CHECK_REPLY: ReplyFormat = { instructions: INSTRUCTIONS, schema: re
 const QUESTION_ID = /^Q[1-9]\d*$/
 const TICKET_KEY = /^T[1-9]\d*$/
 
-const groomSchema = (): Record<string, unknown> => ({
+const groomSchema = (change: ChangeFormat): Record<string, unknown> => ({
   type: 'object',
   properties: {
     info: { ...text, description: 'Markdown: everything you say that is not a question, such as framing, findings and recaps. Empty when there is nothing.' },
@@ -184,8 +184,12 @@ const groomSchema = (): Record<string, unknown> => ({
           text: { ...text, description: 'The question in full, in Markdown.' },
           recommended: { ...text, description: 'The answer you recommend, as the user would give it.' },
           choices: { type: 'array', items: text, description: 'Other answers to offer, without the recommended one.' },
+          change: {
+            anyOf: [{ type: 'null' }, change.schema],
+            description: `${change.about} Null when accepting the recommended answer writes nothing.`,
+          },
         },
-        required: ['id', 'title', 'text', 'recommended', 'choices'],
+        required: ['id', 'title', 'text', 'recommended', 'choices', 'change'],
         additionalProperties: false,
       },
     },
@@ -217,21 +221,28 @@ export const GROOM_INSTRUCTIONS = [
   '- When grilling is done, put the shared understanding in summary, in place of a Round: the whole picture, settled point by point, in Markdown, with no questions and isFinished false. The user revises it through the Side chat; when they do, reply with the whole revised summary. In every other reply, summary is null.',
   '- When you break the work into tickets (to-tickets), put the proposed tickets in tickets, in place of quizzing the user in a Round: each with a key (T1, T2 and so on), its title, its whole body as it will be published, and the keys of the tickets that block it. Ask no questions with it, and set isFinished false. The page shows them as a board; the user revises it through the Side chat, and then you reply with the whole revised list. Publish nothing until a message says the user approved them. In every other reply, tickets is null.',
   '- When the grooming is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one, or give a summary.',
-  '- Nothing may be written in this run: no status change, no file edit. Where the skill says to write something, go on without it.',
+  "- Write only what a message or the run tool's commands allow in that turn. When the run's first turn lists commands that change the Idea's status, the user's click on Groom allowed that one move: make it with set-idea-status, as the skill says.",
+  '- To change a glossary (GLOSSARY.md) or an ADR, propose the edit as the change of a question: the path of the file from the project root, the exact text it replaces, which must be in the file once (empty for a new file), and the text that replaces it. The user sees it as a diff; accepting it writes it, and the next message says so. Read the file again before proposing another edit of it. Write no file yourself; where the skill says to write anything else, go on without it.',
   "- Commands run only through the run tool, and only the ones it lists. When one is refused, don't look for another way: go on without it, or say what is missing.",
   "- The project's issue tracker doc is docs/agents/issue-tracker.md.",
 ].join('\n')
 
-const parseGroomQuestion = (raw: unknown): Question | string => {
+const parseGroomQuestion = (raw: unknown, format: ChangeFormat): Question | string => {
   if (!isObject(raw) || !isText(raw.id) || !QUESTION_ID.test(raw.id) || !isText(raw.title) || raw.title.trim() === '') {
     return 'one of its questions has no id or title'
   }
 
   const { id, title, text: asked, recommended, choices } = raw
+  const change = isObject(raw.change) ? format.parse(raw.change) : null
 
-  return !isText(asked) || asked.trim() === '' || !isText(recommended) || !Array.isArray(choices) || !choices.every(isText)
-    ? 'one of its questions is incomplete'
-    : { id, title: title.trim(), text: asked, recommended, choices, change: null }
+  if (!isText(asked) || asked.trim() === '' || !isText(recommended) || !Array.isArray(choices) || !choices.every(isText)) {
+    return 'one of its questions is incomplete'
+  }
+
+  // A reply from before grooming proposed edits has no change at all.
+  return change === null && raw.change !== null && raw.change !== undefined
+    ? `${id} proposes a change that grooming may not make`
+    : { id, title: title.trim(), text: asked, recommended, choices, change }
 }
 
 // The proposed tickets with their waves; or what is wrong with them. A
@@ -296,7 +307,7 @@ const parseTickets = (raw: unknown): ProposedTicket[] | string => {
 
 // With `isRoundOpen` (a reply to the Side chat), asking nothing leaves the
 // open Round, or the shared understanding, as it is.
-const parseGroomReply = (raw: unknown, _change: ChangeFormat, isRoundOpen: boolean): RunReply | string => {
+const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolean): RunReply | string => {
   if (!isObject(raw) || !isText(raw.info) || typeof raw.isFinished !== 'boolean' || !Array.isArray(raw.questions)) {
     return 'it is not in the format the page can show'
   }
@@ -320,7 +331,7 @@ const parseGroomReply = (raw: unknown, _change: ChangeFormat, isRoundOpen: boole
     return summary.trim() === '' ? 'its summary is empty' : 'it gives a summary and still asks something, or is finished'
   }
 
-  const questions = raw.questions.map(parseGroomQuestion)
+  const questions = raw.questions.map(one => parseGroomQuestion(one, format))
   const problem = questions.find(isText)
 
   if (problem !== undefined) {
@@ -344,8 +355,11 @@ const parseGroomReply = (raw: unknown, _change: ChangeFormat, isRoundOpen: boole
 
 type Schema = { properties: Record<string, Record<string, unknown>>; required: string[] }
 
+// A Lookup only reads, so its questions propose no change.
+const NO_CHANGE: ChangeFormat = { about: 'A Lookup proposes no change.', schema: { type: 'null' }, parse: () => null }
+
 // A grooming question as its Round's schema has it.
-const groomQuestion = (): Record<string, unknown> & Schema => (groomSchema() as unknown as Schema).properties.questions?.items as Record<string, unknown> & Schema
+const groomQuestion = (): Record<string, unknown> & Schema => (groomSchema(NO_CHANGE) as unknown as Schema).properties.questions?.items as Record<string, unknown> & Schema
 
 const LOOKUPS_SCHEMA = {
   type: 'array',
@@ -413,7 +427,7 @@ const parseLookupReply = (raw: unknown): LookupReply | string => {
   }
 
   const questions = raw.questions.map(one => {
-    const question = parseGroomQuestion(one)
+    const question = parseGroomQuestion(one, NO_CHANGE)
     const replaces = isObject(one) ? one.replaces : undefined
 
     return isText(question) ? question : replaces === null || (isText(replaces) && QUESTION_ID.test(replaces)) ? { ...question, replaces } : 'one of its questions replaces no id'
@@ -435,5 +449,5 @@ const GROOM_LOOKUPS: LookupFormat = {
   parse: parseLookupReply,
 }
 
-// Grooming's reply format. It proposes no change, so its change format goes unused.
+// Grooming's reply format. Its changes are glossary and ADR edits, any number to a Round.
 export const GROOM_REPLY: ReplyFormat = { instructions: GROOM_INSTRUCTIONS, schema: groomSchema, parse: parseGroomReply, lookups: GROOM_LOOKUPS }

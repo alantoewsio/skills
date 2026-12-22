@@ -9,7 +9,7 @@ import { Textarea } from '@ui-sdk/react/textarea'
 
 import { Button } from './components.tsx'
 import { ANSWER_LENGTH, isClosingStatus } from '../server/shared.ts'
-import type { Answer, Change, Drafts, IdeaStatus, Question, RunTurn } from '../server/types.ts'
+import type { Answer, Drafts, IdeaStatus, Question, RunTurn, StatusChange } from '../server/types.ts'
 
 const TYPING_PAUSE_MS = 500
 
@@ -18,7 +18,7 @@ const StatusBadge = ({ status }: { status: IdeaStatus | null }) =>
 
 // Drawn from the same data the server builds the permission from, the
 // Issue's closing or reopening included.
-export const Proposal = ({ change, isOpen, label, id }: { change: Change; isOpen: boolean; label: string; id?: string }) => {
+export const Proposal = ({ change, isOpen, label, id }: { change: StatusChange; isOpen: boolean; label: string; id?: string }) => {
   const closes = isClosingStatus(change.to)
 
   return (
@@ -51,7 +51,7 @@ export function AnsweredQuestions({ turn, next }: { turn: RunTurn; next: RunTurn
           return (
             <li key={index}>
               <strong>{question.text}</strong>
-              {question.change !== null && <Proposal change={question.change} isOpen={turn.before.isOpen} label="Proposed for" />}
+              {question.change?.kind === 'idea-status' && <Proposal change={question.change} isOpen={turn.before.isOpen} label="Proposed for" />}
               <p className="run-given">
                 <span className="muted">{answer === null ? 'Not answered yet.' : answer.kind === 'accepted' ? 'You accepted:' : 'You answered:'}</span>{' '}
                 {answer !== null && inWords(question, answer)}
@@ -109,7 +109,7 @@ function QuestionField({ question, number, isOpen, picked, onPick }: {
       <FieldLegend id={`${id}-text`}>
         {number}. {question.text}
       </FieldLegend>
-      {change !== null && <Proposal id={`${id}-change`} change={change} isOpen={isOpen} label="Accepting this changes" />}
+      {change?.kind === 'idea-status' && <Proposal id={`${id}-change`} change={change} isOpen={isOpen} label="Accepting this changes" />}
       <RadioGroup
         className="run-choices"
         aria-labelledby={`${id}-text`}
@@ -168,8 +168,9 @@ export function RoundForm({ agent, questions, drafts, isOpen, isPending, onDraft
   const answers = picks.map(answerOf)
   const missing = answers.filter(answer => answer === null).length
   // A Round holds one change at most.
-  const writeAt = questions.findIndex(question => question.change !== null)
-  const change = questions[writeAt]?.change ?? null
+  const writeAt = questions.findIndex(question => question.change?.kind === 'idea-status')
+  const found = questions[writeAt]?.change ?? null
+  const change = found?.kind === 'idea-status' ? found : null
   const willWrite = change !== null && answers[writeAt]?.kind === 'accepted'
   const wouldAccept = change !== null && answers[writeAt] === null
 

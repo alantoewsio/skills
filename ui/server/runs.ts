@@ -23,7 +23,7 @@ import { readSettings } from './settings.ts'
 import { isAsChanged, isRunnable, singleStatus, SKILLS, ticketCommands } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
 import type { LookupRequest } from './reply.ts'
-import type { Answer, Change, Draft, Drafts, HarnessId, IdeaState, Lookup, RunnableSkill, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Tokens, TurnStep, Written } from './types.ts'
+import type { Answer, DocEdit, Draft, Drafts, EditWritten, HarnessId, IdeaState, Lookup, RunnableSkill, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
 
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 const STEPS_KEPT = 500
@@ -225,11 +225,22 @@ const answersInWords = (answers: readonly Answer[], asked: readonly Question[]):
   return [...own, ...chosen, ...yes]
 }
 
+// What the server wrote of the edits the user accepted, as it found it:
+// never the agent's own words.
+const editsInWords = (edits: readonly EditWritten[], asked: readonly Question[]): string[] =>
+  edits.map(({ at, path, error }) => {
+    const which = asked[at]?.id ?? `question ${at + 1}`
+
+    return error === null
+      ? `- The edit of ${path} that ${which} proposed is written to the worktree, as you proposed it.`
+      : `- The edit of ${path} that ${which} proposed could not be written: ${error}. Read the file again, and propose the edit anew if it is still wanted.`
+  })
+
 // "Q1", "Q1 and Q3", or "Q1, Q3 and Q4".
 const inList = (names: readonly string[]): string => (names.length === 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`)
 
 const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], target: SkillTarget, writeCommands: readonly Command[]): TurnRequest['input'] => {
-  const { answers, aside, change, isOutdated, before, step } = turn
+  const { answers, aside, change, isOutdated, before, step, edits = [] } = turn
 
   if (step === 'tickets') {
     return { skill: TICKETS_SKILL, args: String(target.idea) }
@@ -267,6 +278,7 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], t
     text: [
       "The user's answers:",
       ...answersInWords(answers, asked),
+      ...editsInWords(edits, asked),
       change !== null
         ? `That is a yes to moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to}, and this turn may make that one change. For it, the run tool also runs these commands now, exactly as written, and no other that writes:\n\n${writeCommands.map(asListed).join('\n')}\n\nYou may also call the Skill tool with "set-idea-status". Go on as the skill says, reading the Idea again first.`
         : isOutdated
@@ -305,19 +317,44 @@ const whereAt = (run: SkillRun): { round: number; unanswered: number } => {
 }
 
 // Projects are kept by folder, as in settings.ts: a slug is given out again.
-const folderOf = (dataDir: string, entry: Entry): string => {
+const keyOf = (entry: Entry): string => {
   const folder = entry.path.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
 
-  return join(dataDir, 'skill-runs', createHash('sha256').update(folder).digest('hex').slice(0, 16))
+  return createHash('sha256').update(folder).digest('hex').slice(0, 16)
 }
 
+const folderOf = (dataDir: string, entry: Entry): string => join(dataDir, 'skill-runs', keyOf(entry))
+
 const pathOf = (dataDir: string, entry: Entry, idea: number): string => join(folderOf(dataDir, entry), `idea-${idea}.json`)
+
+// A run's worktree on `branch`, kept apart from the saved runs: the same for
+// every run of the project on that branch, so a later run goes on in it.
+const worktreeOf = (dataDir: string, entry: Entry, branch: string): string => join(dataDir, 'worktrees', keyOf(entry), branch.replaceAll('/', '-'))
+
+// The file as `edit` leaves it, from the file as it is (null: there is
+// none); or why the edit doesn't fit it.
+const edited = (text: string | null, { path, before, after }: DocEdit): { text: string } | { error: string } => {
+  if (before === '') {
+    return text === null ? { text: after } : { error: `${path} is there already, and the edit is for a new file` }
+  }
+
+  const at = text?.indexOf(before) ?? -1
+
+  return text === null
+    ? { error: `there is no ${path}` }
+    : at === -1 || text.indexOf(before, at + 1) !== -1
+      ? { error: `${path} doesn't hold the text it replaces once` }
+      : { text: `${text.slice(0, at)}${after}${text.slice(at + before.length)}` }
+}
+
+const isStatusChange = (change: Question['change']): change is StatusChange => change?.kind === 'idea-status'
+const isDocEdit = (change: Question['change']): change is DocEdit => change?.kind === 'doc-edit'
 
 // `turn` is null for the moment between saving the turn and starting it.
 type Live = { run: SkillRun; turn: RunningTurn | null; isStopping: boolean }
 
 // What the next turn answers and may do.
-type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'step'> & { writeCommands: Command[] }
+type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step'> & { writeCommands: Command[] }
 
 // The chain a saved file holds, as the server keeps it.
 type Chain = { run: SkillRun; earlier: SkillRun[] }
@@ -350,7 +387,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   }
 
   // A saved run names a skill of the registry, so it has an entry.
-  const entryOf = (run: SkillRun): SkillEntry => {
+  const entryOf = (run: Pick<SkillRun, 'skill'>): SkillEntry => {
     const found = skills[run.skill]
 
     if (found === undefined) {
@@ -447,7 +484,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   }
 
   // The user is told what GitHub says, never what the agent says it did.
-  const writtenOf = (change: Change, found: IdeaState | string): Written =>
+  const writtenOf = (change: StatusChange, found: IdeaState | string): Written =>
     typeof found === 'string' ? { idea: null, error: found, isAsAccepted: false } : { idea: found, error: null, isAsAccepted: isAsChanged(change, found) }
 
   // What the page reads. When the server stopped during a turn that could
@@ -479,6 +516,103 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     })
   }
 
+  // The run's worktree, made on its branch when it isn't there: from the
+  // branch when that is there already, else from the default branch on
+  // GitHub. Null when the run has none; a string says why it couldn't be made.
+  const worktree = async (entry: Entry, run: Pick<SkillRun, 'skill' | 'idea'>): Promise<{ path: string } | string | null> => {
+    const branch = entryOf(run).branch?.(run.idea) ?? null
+
+    if (branch === null) {
+      return null
+    }
+
+    const path = worktreeOf(deps.dataDir, entry, branch)
+
+    if (await deps.files.exists(path)) {
+      return { path }
+    }
+
+    const git = (...argv: string[]) => deps.run(['git', ...argv], { cwd: entry.path }).catch((error: unknown) => ({ code: 1, stdout: '', stderr: String(error) }))
+
+    await git('worktree', 'prune')
+    const isThere = (await git('rev-parse', '--verify', '--quiet', `refs/heads/${branch}`)).code === 0
+
+    if (!isThere) {
+      await git('fetch', 'origin', entry.defaultBranch)
+    }
+
+    const added = isThere ? await git('worktree', 'add', path, branch) : await git('worktree', 'add', '-b', branch, path, `origin/${entry.defaultBranch}`)
+
+    return added.code === 0 ? { path } : `the worktree for ${branch} couldn't be made (${added.stderr.trim() || 'git worktree add failed'})`
+  }
+
+  // A file of the run's worktree, or null when there is none.
+  const fileOf = (path: string, file: string): Promise<string | null> => deps.files.read(join(path, file)).catch(() => null)
+
+  // Why one of the edits a Round proposes doesn't fit the file it is for,
+  // as the run's worktree has it; null when every one fits.
+  const misfitOf = async (entry: Entry, run: SkillRun, questions: readonly Question[]): Promise<string | null> => {
+    const edits = questions.map(question => question.change).filter(isDocEdit)
+
+    if (edits.length === 0) {
+      return null
+    }
+
+    const place = await worktree(entry, run)
+
+    if (place === null || typeof place === 'string') {
+      return place ?? 'this run has no worktree to write to'
+    }
+
+    for (const edit of edits) {
+      const result = edited(await fileOf(place.path, edit.path), edit)
+
+      if ('error' in result) {
+        return result.error
+      }
+    }
+
+    return null
+  }
+
+  // Writes each accepted edit to the run's worktree, in the Round's order,
+  // exactly as the user saw it, and tells what became of each.
+  const writeEdits = async (entry: Entry, run: SkillRun, questions: readonly Question[], answers: readonly Answer[]): Promise<EditWritten[]> => {
+    const accepted = questions.flatMap((question, at) => (isDocEdit(question.change) && answers[at]?.kind === 'accepted' ? [{ at, edit: question.change }] : []))
+
+    if (accepted.length === 0) {
+      return []
+    }
+
+    const place = await worktree(entry, run)
+    const written: EditWritten[] = []
+
+    for (const { at, edit } of accepted) {
+      if (place === null || typeof place === 'string') {
+        written.push({ at, path: edit.path, error: place ?? 'this run has no worktree to write to' })
+        continue
+      }
+
+      const file = join(place.path, edit.path)
+      const result = edited(await fileOf(place.path, edit.path), edit)
+      const error = 'error' in result ? result.error : await deps.files.write(file, result.text).then(() => null, (failed: unknown) => `it couldn't be saved (${String(failed)})`)
+
+      written.push({ at, path: edit.path, error })
+    }
+
+    return written
+  }
+
+  // What a run's first turn starts with: the change, if any, that the click
+  // starting it is a yes to, with the words that make it.
+  const startPlan = async (entry: Entry, run: SkillRun, target: SkillTarget, before: IdeaState): Promise<Plan> => {
+    const skill = entryOf(run)
+    const change = skill.startChange(target, before)
+    const writeCommands = change === null ? [] : skill.writeCommands(change, before, await ideaLabels(deps, entry))
+
+    return { answers: null, aside: null, before, isOutdated: false, change, edits: [], writeCommands }
+  }
+
   // Ends a turn with what its program gave back.
   const settle = async (working: Live, turn: RunTurn, end: TurnEnd, entry: Entry, target: SkillTarget): Promise<void> => {
     const { run } = working
@@ -487,8 +621,9 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     const { reply: format, change: changeFormat } = entryOf(run)
     // Publishing a board may end with nothing more to ask.
     const reply = 'error' in end ? null : format.parse(end.reply, changeFormat(target), open !== undefined || turn.step === 'create-tickets')
-    const proposed = reply === null || typeof reply === 'string' ? null : (reply.questions.find(question => question.change !== null)?.change ?? null)
+    const proposed = reply === null || typeof reply === 'string' ? null : (reply.questions.map(question => question.change).find(isStatusChange) ?? null)
     const found = turn.change !== null || proposed !== null ? await look(entry, run.idea) : null
+    const misfit = reply === null || typeof reply === 'string' ? null : await misfitOf(entry, run, reply.questions)
 
     // Stopped meanwhile: `stop` says how the run ended.
     if (working.isStopping) {
@@ -508,7 +643,9 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     const problem =
       typeof reply === 'string'
         ? reply
-        : proposed === null || found === null
+        : misfit !== null
+          ? `it proposes an edit that doesn't fit: ${misfit}`
+          : proposed === null || found === null
           ? null
           : typeof found === 'string'
             ? `it proposes a change, and ${found}`
@@ -550,6 +687,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null, ...(step === undefined ? {} : { step, stage: 'tickets' as const }) }
     // Publishing tickets moves the Idea through set-idea-status, as the skill says.
     const writeSkills = turn.change === null ? [] : [...new Set([...skill.writeSkills, ...(step === 'create-tickets' ? ['set-idea-status'] : [])])]
+    const branch = skill.branch?.(run.idea) ?? null
     const working: Live = { run, turn: null, isStopping: false }
 
     run.turns.push(turn)
@@ -594,7 +732,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     working.turn = harnessOf(run.harness).turn(
       deps,
       {
-        cwd: entry.path,
+        cwd: branch === null ? entry.path : worktreeOf(deps.dataDir, entry, branch),
         model: run.model,
         conversation: run.conversation,
         input: changes === null || !('text' in given) ? given : { text: `${changes}\n${given.text}` },
@@ -895,12 +1033,20 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       turns: [],
     }
 
+    const place = await worktree(entry, run)
+
+    if (typeof place === 'string') {
+      return { reason: 'not-ready', error: `Nothing was started: ${place}.` }
+    }
+
     if (latest !== null && isGoingOn && !isEnded(latest)) {
       await end(path, entry, latest, 'finished')
     }
 
+    const target = await targetOf(entry, idea)
+
     chains.set(path, latest !== null && isGoingOn ? [...known.earlier, latest] : [])
-    await startTurn(path, run, entry, await targetOf(entry, idea), { answers: null, aside: null, before: stateOf(found), isOutdated: false, change: null, writeCommands: [] })
+    await startTurn(path, run, entry, target, await startPlan(entry, run, target, stateOf(found)))
 
     return run
   }
@@ -971,7 +1117,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return { reason: 'idea', error: `Nothing was sent: ${before}.` }
       }
 
-      const accepted = questions.find((question, index) => question.change !== null && answers[index]?.kind === 'accepted')?.change ?? null
+      const accepted = questions.map(question => question.change).find((change, index): change is StatusChange => isStatusChange(change) && answers[index]?.kind === 'accepted') ?? null
       const isOutdated = accepted !== null && !isSameIdea(asked.before, before)
       const change = isOutdated ? null : accepted
       const writeCommands = change === null ? [] : entryOf(run).writeCommands(change, before, await ideaLabels(deps, entry))
@@ -981,7 +1127,10 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return unready
       }
 
-      await startTurn(path, run, entry, await targetOf(entry, idea), { answers, aside: null, before, isOutdated, change, writeCommands })
+      // The turn will start, so what the user accepted is written now.
+      const edits = await writeEdits(entry, run, questions, answers)
+
+      await startTurn(path, run, entry, await targetOf(entry, idea), { answers, aside: null, before, isOutdated, change, edits, writeCommands })
 
       return run
     })
@@ -1078,7 +1227,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
       asked.drafts = request.answers
       run.queued = rest
-      await startTurn(path, run, entry, target, { answers: null, aside: { text: first.text, round: request.round }, before, isOutdated: false, change: null, writeCommands: [] })
+      await startTurn(path, run, entry, target, { answers: null, aside: { text: first.text, round: request.round }, before, isOutdated: false, change: null, edits: [], writeCommands: [] })
 
       return run
     })
@@ -1123,6 +1272,22 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
       turn.endedAt ??= now()
 
+      // A first turn starts again as a first turn: the click on Retry is the
+      // same yes as the one that started the run, to the Idea as it is now.
+      if (answers === null && turn.aside === null) {
+        const unready = await isReadyFor(run, isBillingAccepted)
+
+        if (unready !== null) {
+          return unready
+        }
+
+        const target = await targetOf(entry, idea)
+
+        await startTurn(path, run, entry, target, await startPlan(entry, run, target, before))
+
+        return run
+      }
+
       const isDone = turn.written?.isAsAccepted === true
 
       // An approved board is never published twice: it is shown again.
@@ -1151,12 +1316,14 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return unready
       }
 
+      // Edits written before the turn stay written: the retry only tells of them.
       await startTurn(path, run, entry, await targetOf(entry, idea), {
         answers,
         aside: change === null ? turn.aside : null,
         before,
         isOutdated: change !== null || turn.isOutdated,
         change: null,
+        edits: turn.edits ?? [],
         writeCommands: [],
         ...(change === null && turn.step !== undefined ? { step: turn.step } : {}),
       })
@@ -1242,7 +1409,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         await deps.files.write(fileOf(ticket), ticket.body)
       }
 
-      const change: Change = { kind: 'idea-status', idea, from: singleStatus(found), to: 'has-tickets' }
+      const change: StatusChange = { kind: 'idea-status', idea, from: singleStatus(found), to: 'has-tickets' }
 
       return {
         answers: null,

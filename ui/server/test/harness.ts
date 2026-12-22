@@ -8,6 +8,7 @@ import { after } from 'node:test'
 
 import { createApp } from '../app.ts'
 import type { Deps, Files, RunResult } from '../deps.ts'
+import type { SkillRegistry } from '../skills.ts'
 import type { StreamEnd, Streamer } from '../stream-program.ts'
 
 export const TOKEN = 'test-token-0123456789abcdef'
@@ -54,7 +55,7 @@ const normal = (path: string) => path.replaceAll('\\', '/')
 // The fake starts with `answers` (the first that answers wins), any files,
 // a gh/git that answers everything else with empty success, and no codex.
 export const fake = async (
-  options: { answers?: Answer[]; files?: Record<string, string>; now?: string; token?: string; env?: Record<string, string>; stream?: Streamer; pluginRoot?: string } = {},
+  options: { answers?: Answer[]; files?: Record<string, string>; now?: string; token?: string; env?: Record<string, string>; stream?: Streamer; pluginRoot?: string; skills?: SkillRegistry } = {},
 ): Promise<Fake> => {
   const files = new Map(Object.entries(options.files ?? {}).map(([path, text]) => [normal(path), text]))
   const ran: Fake['ran'] = []
@@ -161,7 +162,7 @@ export const fake = async (
     asset: async path => (path === 'index.html' ? { body: '<!doctype html><div id="root"></div>', type: 'text/html' } : null),
   }
 
-  const app = createApp(deps)
+  const app = createApp(deps, options.skills)
   const server = createServer((request, response) => void app.handle(request, response))
 
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))

@@ -1,7 +1,8 @@
 // Skill runs: starting one, following its turns, and ending it. Each Idea has
-// one saved run, its latest, in a file of its own in the data folder. A run is
-// saved after every change, so a reload, a second tab or the next server reads
-// the same one.
+// one saved chain of runs in a file of its own in the data folder: its latest
+// run, and the ended runs that run went on from. At most one run of a chain,
+// its latest, is unfinished. A run is saved after every change, so a reload, a
+// second tab or the next server reads the same one.
 
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -13,12 +14,11 @@ import { harnessOf, harnessStatuses } from './harness-list.ts'
 import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
 import type { FoundIdea } from './project.ts'
 import type { Entry } from './registry.ts'
-import { INSTRUCTIONS, parseReply, replySchema } from './reply.ts'
-import { parseRun } from './saved-run.ts'
+import { parseChain } from './saved-run.ts'
 import { ANSWER_LENGTH } from './shared.ts'
 import { readSettings } from './settings.ts'
 import { isAsChanged, isRunnable, singleStatus, SKILLS } from './skills.ts'
-import type { SkillTarget } from './skills.ts'
+import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
 import type { Answer, Change, Drafts, HarnessId, IdeaState, RunnableSkill, RunRead, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Written } from './types.ts'
 
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
@@ -36,14 +36,14 @@ export type StartRequest = {
 
 // Exactly these fields: a request that carries anything else, such as a
 // prompt or a command, is refused rather than partly read.
-export const parseStart = (raw: unknown): StartRequest | null => {
+export const parseStart = (raw: unknown, skills: SkillRegistry = SKILLS): StartRequest | null => {
   if (typeof raw !== 'object' || raw === null) {
     return null
   }
 
   const { skill, idea, isBillingAccepted = false, ...rest } = raw as Record<string, unknown>
 
-  return Object.keys(rest).length === 0 && isRunnable(skill) && Number.isSafeInteger(idea) && (idea as number) > 0 && typeof isBillingAccepted === 'boolean'
+  return Object.keys(rest).length === 0 && isRunnable(skill, skills) && Number.isSafeInteger(idea) && (idea as number) > 0 && typeof isBillingAccepted === 'boolean'
     ? { skill, idea: idea as number, isBillingAccepted }
     : null
 }
@@ -154,7 +154,7 @@ const inWords = ({ statuses, isOpen, linked }: IdeaState): string =>
 // conversation, was seen to go by the list it knew from an earlier turn. The
 // agent's own questions and choices are named by number, not quoted: they may hold an
 // Issue's text, and Claude Code reads a file that a message names with an @.
-const inputOf = (run: SkillRun, turn: RunTurn, target: SkillTarget, writeCommands: readonly Command[]): TurnRequest['input'] => {
+const inputOf = (skill: SkillEntry, turn: RunTurn, target: SkillTarget, writeCommands: readonly Command[]): TurnRequest['input'] => {
   const { answers, aside, change, isOutdated, before } = turn
 
   if (aside !== null) {
@@ -168,7 +168,7 @@ const inputOf = (run: SkillRun, turn: RunTurn, target: SkillTarget, writeCommand
   }
 
   if (answers === null) {
-    return { skill: SKILLS[run.skill].skill, args: SKILLS[run.skill].args(target) }
+    return { skill: skill.skill, args: skill.args(target) }
   }
 
   return {
@@ -225,9 +225,15 @@ type Live = { run: SkillRun; turn: RunningTurn | null; isStopping: boolean }
 // What the next turn answers and may do.
 type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change'> & { writeCommands: Command[] }
 
-export const createRuns = (deps: Deps) => {
+// The chain a saved file holds, as the server keeps it.
+type Chain = { run: SkillRun; earlier: SkillRun[] }
+
+export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // The turns this server has a program working on, by the run's file.
   const live = new Map<string, Live>()
+  // The ended runs before each file's latest, oldest first, as last read or
+  // started. They never change, so a save writes them as they are.
+  const chains = new Map<string, SkillRun[]>()
   const queues = new Map<string, Promise<unknown>>()
   const saves = new Map<string, Promise<unknown>>()
   // The server is stopping, so no turn starts any more.
@@ -246,9 +252,20 @@ export const createRuns = (deps: Deps) => {
     return mine
   }
 
+  // A saved run names a skill of the registry, so it has an entry.
+  const entryOf = (run: SkillRun): SkillEntry => {
+    const found = skills[run.skill]
+
+    if (found === undefined) {
+      throw new Error(`No skill ${run.skill} can be run here.`)
+    }
+
+    return found
+  }
+
   // Saves of one run go out in order, so the newest is what stays.
   const save = (path: string, run: SkillRun): Promise<void> => {
-    const text = `${JSON.stringify({ version: 1, run }, null, 2)}\n`
+    const text = `${JSON.stringify({ version: 1, run, earlier: chains.get(path) ?? [] }, null, 2)}\n`
     const mine = (saves.get(path) ?? Promise.resolve()).then(() => deps.files.write(path, text))
 
     saves.set(
@@ -260,9 +277,9 @@ export const createRuns = (deps: Deps) => {
   }
 
   // A file that is there but can't be used is told apart from none at all.
-  const readSaved = async (path: string, idea: number): Promise<SkillRun | null | 'damaged'> => {
+  const readSaved = async (path: string, idea: number): Promise<Chain | null | 'damaged'> => {
     try {
-      return parseRun(JSON.parse(await deps.files.read(path)), idea) ?? 'damaged'
+      return parseChain(JSON.parse(await deps.files.read(path)), idea, skills) ?? 'damaged'
     } catch {
       return (await deps.files.exists(path)) ? 'damaged' : null
     }
@@ -273,18 +290,26 @@ export const createRuns = (deps: Deps) => {
     const working = live.get(path)
 
     if (working !== undefined) {
-      return { run: working.run, problem: null }
+      return { run: working.run, earlier: chains.get(path) ?? [], problem: null }
     }
 
     await saves.get(path)
-    const run = await readSaved(path, idea)
+    const chain = await readSaved(path, idea)
 
-    if (run === 'damaged') {
+    if (chain === 'damaged') {
       return { run: null, problem: `The last check of #${idea} was saved in ${path}, and that file can't be read. A new check replaces it.` }
     }
 
+    if (chain === null) {
+      return { run: null, problem: null }
+    }
+
+    const { run, earlier } = chain
+
+    chains.set(path, earlier)
+
     // Its program ended with the server that started it.
-    return { run: run?.state === 'working' && !live.has(path) ? { ...run, state: 'interrupted' } : run, problem: null }
+    return { run: run.state === 'working' && !live.has(path) ? { ...run, state: 'interrupted' } : run, earlier, problem: null }
   }
 
   // A damaged run counts as none: there is nothing left to go on with.
@@ -352,7 +377,8 @@ export const createRuns = (deps: Deps) => {
     const { run } = working
     // The Round that the user's reply left open, if one started this turn.
     const open = turn.aside === null ? undefined : run.turns[turn.aside.round - 1]
-    const reply = 'error' in end ? null : parseReply(end.reply, SKILLS[run.skill].change(target), open !== undefined)
+    const { reply: format, change: changeFormat } = entryOf(run)
+    const reply = 'error' in end ? null : format.parse(end.reply, changeFormat(target), open !== undefined)
     const proposed = reply === null || typeof reply === 'string' ? null : (reply.questions.find(question => question.change !== null)?.change ?? null)
     const found = turn.change !== null || proposed !== null ? await look(entry, run.idea) : null
 
@@ -405,7 +431,7 @@ export const createRuns = (deps: Deps) => {
       throw new Error('The dev-skills UI is stopping, so nothing was started.')
     }
 
-    const skill = SKILLS[run.skill]
+    const skill = entryOf(run)
     const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null }
     const working: Live = { run, turn: null, isStopping: false }
 
@@ -451,9 +477,9 @@ export const createRuns = (deps: Deps) => {
         cwd: entry.path,
         model: run.model,
         conversation: run.conversation,
-        input: inputOf(run, turn, target, writeCommands),
-        instructions: INSTRUCTIONS,
-        schema: replySchema(skill.change(target)),
+        input: inputOf(skill, turn, target, writeCommands),
+        instructions: skill.reply.instructions,
+        schema: skill.reply.schema(skill.change(target)),
         commands: [...skill.readCommands(target), ...writeCommands],
         skills: turn.change === null ? [] : skill.writeSkills,
       },
@@ -541,11 +567,43 @@ export const createRuns = (deps: Deps) => {
     return problem
   }
 
-  const begin = async (path: string, entry: Entry, { skill, idea, isBillingAccepted }: StartRequest): Promise<SkillRun | StartProblem> => {
-    const known = await read(entry, idea)
+  // Ends an unfinished run, and its program with everything it started. When
+  // that turn could write, the Idea is read to tell what was written.
+  const end = async (path: string, entry: Entry, run: SkillRun, state: RunState): Promise<void> => {
+    const working = live.get(path)
+    const turn = run.turns.at(-1)
 
-    if (known !== null && !isEnded(known)) {
-      return known
+    if (working !== undefined) {
+      working.isStopping = true
+      await working.turn?.stop()
+    }
+
+    if (turn !== undefined && turn.change !== null && turn.written === null) {
+      turn.written = writtenOf(turn.change, await look(entry, run.idea))
+    }
+
+    run.state = state
+    run.endedAt = now()
+
+    if (turn !== undefined) {
+      turn.endedAt ??= run.endedAt
+    }
+
+    if (live.get(path) === working) {
+      live.delete(path)
+    }
+  }
+
+  // A run that goes on from the Idea's latest joins its chain, and ends it
+  // first when it is unfinished. Any other start gets the unfinished run
+  // back, or else starts a new chain.
+  const begin = async (path: string, entry: Entry, { skill, idea, isBillingAccepted }: StartRequest): Promise<SkillRun | StartProblem> => {
+    const known = await load(entry, idea)
+    const latest = known.run
+    const isGoingOn = latest !== null && (skills[skill]?.follows.includes(latest.skill) ?? false)
+
+    if (latest !== null && !isEnded(latest) && !isGoingOn) {
+      return latest
     }
 
     const { effective } = await readSettings(deps, entry.path)
@@ -590,6 +648,11 @@ export const createRuns = (deps: Deps) => {
       turns: [],
     }
 
+    if (latest !== null && isGoingOn && !isEnded(latest)) {
+      await end(path, entry, latest, 'finished')
+    }
+
+    chains.set(path, latest !== null && isGoingOn ? [...known.earlier, latest] : [])
     await startTurn(path, run, entry, await targetOf(entry, idea), { answers: null, aside: null, before: stateOf(found), isOutdated: false, change: null, writeCommands: [] })
 
     return run
@@ -655,7 +718,7 @@ export const createRuns = (deps: Deps) => {
       const accepted = questions.find((question, index) => question.change !== null && answers[index]?.kind === 'accepted')?.change ?? null
       const isOutdated = accepted !== null && !isSameIdea(asked.before, before)
       const change = isOutdated ? null : accepted
-      const writeCommands = change === null ? [] : SKILLS[run.skill].writeCommands(change, before, await ideaLabels(deps, entry))
+      const writeCommands = change === null ? [] : entryOf(run).writeCommands(change, before, await ideaLabels(deps, entry))
       const unready = await isReadyFor(run, request.isBillingAccepted)
 
       if (unready !== null) {
@@ -809,30 +872,8 @@ export const createRuns = (deps: Deps) => {
         return run
       }
 
-      const working = live.get(path)
-      const turn = run.turns.at(-1)
-
-      if (working !== undefined) {
-        working.isStopping = true
-        await working.turn?.stop()
-      }
-
-      if (turn !== undefined && turn.change !== null && turn.written === null) {
-        turn.written = writtenOf(turn.change, await look(entry, idea))
-      }
-
-      run.state = 'stopped'
-      run.endedAt = now()
-
-      if (turn !== undefined) {
-        turn.endedAt ??= run.endedAt
-      }
-
+      await end(path, entry, run, 'stopped')
       await save(path, run)
-
-      if (live.get(path) === working) {
-        live.delete(path)
-      }
 
       return run
     })
@@ -867,7 +908,9 @@ export const createRuns = (deps: Deps) => {
     const ideas = files.flatMap(file => file.match(/idea-(\d+)\.json$/)?.[1] ?? []).map(Number)
     const found = await Promise.all(ideas.map(async idea => ({ idea, ...(await load(entry, idea)) })))
     const runs = found.flatMap(({ run }) => run ?? [])
-    const writes = runs.flatMap(run => run.turns).flatMap(turn => (turn.written === null || turn.endedAt === null ? [] : [turn.endedAt]))
+    const writes = found
+      .flatMap(read => (read.run === null ? [] : [...read.earlier, read.run]))
+      .flatMap(run => run.turns).flatMap(turn => (turn.written === null || turn.endedAt === null ? [] : [turn.endedAt]))
 
     return {
       unfinished: runs.filter(run => !isEnded(run)).map(({ idea, state }) => ({ idea, state })),

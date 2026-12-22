@@ -1,9 +1,11 @@
-// Reading a saved Skill run back. The file may be cut short, edited, or from
-// another version, so everything the server and the page rely on is checked.
+// Reading an Idea's saved chain of Skill runs back. The file may be cut
+// short, edited, or from another version, so everything the server and the
+// page rely on is checked.
 
 import { IDEA_STATUSES } from './derive.ts'
 import { isHarness } from './harness-list.ts'
 import { isRunnable } from './skills.ts'
+import type { SkillRegistry } from './skills.ts'
 import type { RunState, SkillRun } from './types.ts'
 
 const STATES: readonly RunState[] = ['working', 'waiting', 'interrupted', 'failed', 'finished', 'declined', 'stopped']
@@ -60,16 +62,10 @@ const isTurnOf = (idea: number): Check => {
   })
 }
 
-// The run in a saved file's content, or null when it isn't one of `idea`.
-export const parseRun = (saved: unknown, idea: number): SkillRun | null => {
-  if (!isObject(saved) || saved.version !== 1 || !isObject(saved.run)) {
-    return null
-  }
-
-  const { run } = saved
+const parseRun = (run: unknown, idea: number, skills: SkillRegistry): SkillRun | null => {
   const isRun = shaped({
     id: isText,
-    skill: isRunnable,
+    skill: name => isRunnable(name, skills),
     idea: value => value === idea,
     harness: isHarness,
     model: orNull(isText),
@@ -82,5 +78,24 @@ export const parseRun = (saved: unknown, idea: number): SkillRun | null => {
     turns: value => Array.isArray(value) && value.length > 0 && value.every(isTurnOf(idea)),
   })
 
-  return isRun(run) ? ({ ...run, isBillingAccepted: run.isBillingAccepted === true } as SkillRun) : null
+  return isRun(run) && isObject(run) ? ({ ...run, isBillingAccepted: run.isBillingAccepted === true } as SkillRun) : null
+}
+
+const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
+
+// An Idea's chain in a saved file's content: its latest run, and the ended
+// runs before it, oldest first. Null when it isn't a chain of `idea` with at
+// most one unfinished run, its latest. A file saved before chains were kept
+// holds the latest run alone.
+export const parseChain = (saved: unknown, idea: number, skills: SkillRegistry): { run: SkillRun; earlier: SkillRun[] } | null => {
+  if (!isObject(saved) || saved.version !== 1 || !isObject(saved.run)) {
+    return null
+  }
+
+  const given = saved.earlier ?? []
+  const run = parseRun(saved.run, idea, skills)
+  const earlier = Array.isArray(given) ? given.map(one => parseRun(one, idea, skills)) : [null]
+  const isEarlierEnded = earlier.every(one => one !== null && FINAL.includes(one.state))
+
+  return run === null || !isEarlierEnded ? null : { run, earlier: earlier as SkillRun[] }
 }

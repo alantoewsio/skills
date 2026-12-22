@@ -231,9 +231,11 @@ export const ideaCommands = (id: number, status: IdeaStatus, linked: readonly nu
     case 'has-tickets':
       return [linked.length === 1 ? `/implement-spec-idea ${id}` : `/implement-idea ${id}`, `/reject-idea ${id}`]
     case 'development':
-    // From `uat`, building again takes the Idea back to `development`.
-    case 'uat':
       return [linked.length === 1 ? `/implement-spec-idea ${id}` : `/implement-idea ${id}`]
+    // From `uat`, plan the acceptance test, or build again, which takes the
+    // Idea back to `development`.
+    case 'uat':
+      return [`/to-uat-plan-idea ${id}`, linked.length === 1 ? `/implement-spec-idea ${id}` : `/implement-idea ${id}`]
     default:
       return []
   }

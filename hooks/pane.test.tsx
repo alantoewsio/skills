@@ -330,7 +330,7 @@ test('a grooming or planning Idea offers spec, tickets and implement, each sent 
   expect(runs.toasts).toEqual(["/to-tickets-idea-visual isn't available in this session."])
 })
 
-test('a uat Idea offers only its implement skill to send failures back, never Groom or Reject', async ($, on) => {
+test('a uat Idea offers its UAT plan and its implement skill to send failures back, never Groom or Reject', async ($, on) => {
   const runs = engine(on)
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
   await openPane($)
@@ -342,7 +342,7 @@ test('a uat Idea offers only its implement skill to send failures back, never Gr
   await ui.press({ key: 'next-implement-spec-idea' })
   await ui.unmount()
 
-  expect(offered).toEqual(['implement-spec-idea'])
+  expect(offered).toEqual(['to-uat-plan-idea', 'implement-spec-idea'])
   expect(keys).not.toContain('groom')
   expect(keys).not.toContain('reject')
   expect(keys).toContain('vote-up')

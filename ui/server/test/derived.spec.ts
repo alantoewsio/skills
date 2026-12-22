@@ -123,14 +123,14 @@ test('Ideas come sorted by Score, and their commands follow the status', async (
   assert.deepEqual(project.ideas[1]?.commands, ['/groom-idea 1', '/reject-idea 1', '/merge-ideas 1 <other ids>'])
 })
 
-test('a uat Idea reads as uat, its track waits at UAT, and its implement command takes failures back to development', async () => {
+test('a uat Idea reads as uat, its track waits at UAT, and it offers its UAT plan and the implement command that takes failures back to development', async () => {
   const project = await load({ issues: [idea(1, 'uat', '#2'), idea(3, 'uat', '#4, #5')] })
   const of = (n: number) => project.ideas.find(one => one.id === n)
 
   assert.equal(of(1)?.status, 'uat')
   assert.equal(states(of(1)?.track), 'New:done Grooming:done Has spec:done Has tickets:done Development:done UAT:current Done:todo Shipped:todo')
-  assert.deepEqual(of(1)?.commands, ['/implement-spec-idea 1'])
-  assert.deepEqual(of(3)?.commands, ['/implement-idea 3'])
+  assert.deepEqual(of(1)?.commands, ['/to-uat-plan-idea 1', '/implement-spec-idea 1'])
+  assert.deepEqual(of(3)?.commands, ['/to-uat-plan-idea 3', '/implement-idea 3'])
 })
 
 test("the Shipped step: done once the Idea is shipped or the closed Issue is labelled, still to come until then", async () => {

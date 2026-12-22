@@ -19,7 +19,7 @@ Pick one Idea being groomed, or in `uat`, and the pane offers its next steps as 
 | `grooming`, `planning` | `to-spec-idea`, `to-spec-idea-visual`, `to-tickets-idea`, `to-tickets-idea-visual`, `implement-idea` |
 | `has-spec` | `to-tickets-idea`, `to-tickets-idea-visual`, `implement-idea` |
 | `has-tickets` | `implement-spec-idea` when the Idea links a spec, else `implement-idea` |
-| `uat` | The same implement skill, to fix what failed when you tried it: it takes the Idea back to `development` |
+| `uat` | `to-uat-plan-idea`, to write the plan you test it by; then the same implement skill, to fix what failed when you tried it: it takes the Idea back to `development` |
 
 A `new` Idea has none: Groom is its next step.
 

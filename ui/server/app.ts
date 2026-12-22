@@ -9,6 +9,8 @@ import type { Deps } from './deps.ts'
 import { harnessStatuses } from './harness-list.ts'
 import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
+import { SKILLS } from './skills.ts'
+import type { SkillRegistry } from './skills.ts'
 import { createRuns, parseAnswers, parseAside, parseDrafts, parseRetry, parseStart } from './runs.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
 
@@ -62,9 +64,10 @@ const isSameOrigin = (request: IncomingMessage): boolean => {
   return origin === undefined || origin === `http://${request.headers.host ?? ''}`
 }
 
-export const createApp = (deps: Deps) => {
+// `skills` is the registry of runnable skills; tests hand in their own.
+export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   const saveSettings = createSettingsWriter(deps)
-  const runs = createRuns(deps)
+  const runs = createRuns(deps, skills)
   let lastActive = deps.now().getTime()
 
   const route = async (request: IncomingMessage): Promise<Reply> => {
@@ -207,7 +210,7 @@ export const createApp = (deps: Deps) => {
 
     // Skill runs. The browser names a skill and an Idea, and nothing else.
     if (method === 'POST' && sub === 'runs' && id === undefined) {
-      const wanted = parseStart(await readBody(request))
+      const wanted = parseStart(await readBody(request), skills)
 
       if (wanted === null) {
         return reply(400, { error: 'A Skill run is started by the name of its skill and an Idea, and nothing else.' })

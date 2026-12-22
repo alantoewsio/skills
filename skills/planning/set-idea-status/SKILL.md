@@ -1,6 +1,6 @@
 ---
 name: set-idea-status
-description: Write an Idea's status or its linked spec and tickets to the Idea Backlog. Use when an Idea moves between new, grooming, has-spec, has-tickets, development, done, shipped and rejected, when a wrong status needs correcting, or when a spec or tickets are published for an Idea.
+description: Write an Idea's status or its linked spec and tickets to the Idea Backlog. Use when an Idea moves between new, grooming, has-spec, has-tickets, development, uat, done, shipped and rejected, when a wrong status needs correcting, or when a spec or tickets are published for an Idea.
 ---
 
 # Set Idea Status
@@ -16,13 +16,16 @@ Use the **Idea operations** section of the issue tracker doc for every read and 
 | `grooming` | `new`, `planning`, `grooming` |
 | `has-spec` | `grooming`, `planning`, `has-spec` |
 | `has-tickets` | `grooming`, `planning`, `has-spec`, `has-tickets` |
-| `development` | `new`, `planning`, `grooming`, `has-spec`, `has-tickets`, `development` |
-| `done` | `development`, and only when everything the Idea links is closed and its work is on the default branch |
+| `development` | `new`, `planning`, `grooming`, `has-spec`, `has-tickets`, `development`, `uat` |
+| `uat` | `development`, and only when the work is built and its pull request is open |
+| `done` | `development`, `uat`, and only when everything the Idea links is closed and its work is on the default branch |
 | `shipped` | `done`, and only when that work is in a release |
 | `rejected` | `new`, `planning`, `grooming`, `has-spec`, `has-tickets` |
 | `new` | `rejected` |
 
 `planning` is the legacy status the three grooming statuses replace: an Idea already in it moves on as if it were in `grooming`, but no move targets it.
+
+`uat` (user acceptance testing) says the work is built, its pull request is open, and it waits on the user to try it. Failed acceptance steps send it back to `development`; the merge moves it to `done`.
 
 Any other move stops here: report the Idea's current status and write nothing.
 

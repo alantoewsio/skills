@@ -27,6 +27,7 @@ An issue tracker configured by [setup-dev-skills](https://aihero.dev/skills-setu
 | `has-spec` | It links an open [spec](https://www.aihero.dev/ai-coding-dictionary/spec) that has no [tickets](https://www.aihero.dev/ai-coding-dictionary/ticket) |
 | `has-tickets` | It has tickets, and none is started |
 | `development` | A branch, a pull request or a closed ticket exists, but work remains |
+| `uat` | The work is built and its pull request is open, waiting on you |
 | `done` | Everything it links is closed and merged to the default branch |
 | `shipped` | All of that work is in a release |
 | `rejected` | It stays, unless work on it went ahead anyway. Then it proposes `new` |

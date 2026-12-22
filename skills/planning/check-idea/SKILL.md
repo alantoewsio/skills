@@ -40,6 +40,7 @@ Take the rows from the bottom up; the first that holds is the right status.
 | `has-spec` | It links an open spec that has no Tickets |
 | `has-tickets` | It has Tickets, and none is started |
 | `development` | A branch, a pull request or a closed Ticket exists for it, and work remains: something is still open or unmerged |
+| `uat` | The work is built and its pull request is open, waiting on the user; nothing it links is still to build. |
 | `done` | Everything it links is closed and merged to the default branch. When it links nothing, the work that closed the Idea itself is |
 | `shipped` | All of that work is in a release |
 

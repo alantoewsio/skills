@@ -8,7 +8,9 @@ import {
   findRecordCommands,
   parseRecord,
   findListCommand,
+  LISTED_STATUSES,
   listArgv,
+  nextSkills,
   parseIdeas,
   parseSkill,
   skillPaths,
@@ -174,4 +176,19 @@ test('a body with no record lines is all description, and record lines keep thei
   expect(plain.score).toBe(0)
   expect(composeBody('Just words.', 2, 'New.')).toBe('Score: 2\nLinked: none\n\nNew.')
   expect(composeBody('Linked: #4\nScore: 1\n\nOld.', 6, 'New.')).toBe('Linked: #4\nScore: 6\n\nNew.')
+})
+
+test('uat Ideas are listed, and built work goes back to its implement skill', async () => {
+  const [spec, tickets] = parseIdeas(
+    JSON.stringify([
+      { number: 40, title: 'csv import', body: 'Score: 6\nLinked: #41\n\nCSV in.', createdAt: '2026-12-07T10:00:00Z' },
+      { number: 42, title: 'csv export', body: 'Score: 2\nLinked: #43, #44\n\nCSV out.', createdAt: '2026-12-07T11:00:00Z' },
+    ]),
+    'uat',
+  )
+
+  expect(LISTED_STATUSES).toContain('uat')
+  expect(LISTED_STATUSES).not.toContain('development')
+  expect(spec === undefined ? [] : nextSkills(spec)).toEqual(['implement-spec-idea'])
+  expect(tickets === undefined ? [] : nextSkills(tickets)).toEqual(['implement-idea'])
 })

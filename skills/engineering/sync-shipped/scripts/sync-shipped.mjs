@@ -14,7 +14,9 @@ import { delimiter, isAbsolute, join } from "node:path";
 const USAGE = "usage: sync-shipped [<idea id>] [--preview] [--json]";
 const TRACKER_DOC = "docs/agents/issue-tracker.md";
 const EARLY = ["new", "planning", "grooming", "has-spec", "has-tickets"];
-const STATUSES = [...EARLY, "development", "done", "shipped", "rejected"];
+// Built but not merged: still being written, or waiting on the user (`uat`).
+const BUILDING = ["development", "uat"];
+const STATUSES = [...EARLY, ...BUILDING, "done", "shipped", "rejected"];
 const DROPPED = ["NOT_PLANNED", "DUPLICATE"];
 
 class Stop extends Error {}
@@ -301,16 +303,17 @@ function decideIdea(idea, { judge, judgeAll, isComplete }) {
   const isMerged = found.state === "merged";
   const isShipped = isMerged && found.release !== -1;
 
-  if (status !== "development" && status !== "done" && status !== "shipped") {
+  const isBuilding = BUILDING.includes(status);
+  if (!isBuilding && status !== "done" && status !== "shipped") {
     return isMerged ? { kind: "contradiction", why: `it is ${status}, but its work is merged` } : { kind: "waiting", why: `it is ${status}` };
   }
   if (found.state === "dropped") return { kind: "untraced", why: "everything it links was closed without being built" };
   if (isUntraced(found)) return status === "shipped" ? { kind: "waiting", why: "it is shipped" } : { kind: "untraced", why: explain(found) };
-  if (!isMerged && status === "development") return { kind: found.isReady ? "contradiction" : "waiting", why: explain(found) };
+  if (!isMerged && isBuilding) return { kind: found.isReady ? "contradiction" : "waiting", why: explain(found) };
   if (!isMerged) return { kind: "contradiction", why: `it is ${status}, but ${explain(found)}` };
   if (idea.isDropped) return { kind: "contradiction", why: `it is ${status}, but its issue was closed as not planned` };
   if (status !== "shipped" && isShipped) return { kind: "change", to: "shipped", release: found.release };
-  if (status === "development") return { kind: "change", to: "done", release: -1 };
+  if (isBuilding) return { kind: "change", to: "done", release: -1 };
   if (status === "shipped" && !isShipped && isComplete) return { kind: "contradiction", why: `it is shipped, but ${explain(found)}` };
   if (idea.isOpen) return { kind: "contradiction", why: `it is ${status}, but its issue is open` };
   return { kind: "waiting", why: status === "done" ? "it is done, and its work is in no release yet" : "it is shipped" };

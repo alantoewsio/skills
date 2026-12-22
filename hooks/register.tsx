@@ -9,6 +9,7 @@ import {
   fillArgv,
   findListCommand,
   LISTED_STATUSES,
+  isGroomable,
   findRecordCommands,
   listArgv,
   nextSkills,
@@ -545,6 +546,9 @@ export const register: Register = on => {
         : nextSkills(pickedIdea).flatMap(skill =>
             commandButton(`next-${skill}`, skill, String(pickedIdea.id), { label: skill }),
           )
+    // Groom and Reject are for Ideas not built yet: none of the picked is in `uat`.
+    const isGroomablePick =
+      view.kind !== 'ready' || picked.every(id => view.items.every(idea => idea.id !== id || isGroomable(idea)))
     // /merge-ideas takes only `new` Ideas, the first picked surviving.
     const isMergeable =
       picked.length > 1 &&
@@ -584,7 +588,7 @@ export const register: Register = on => {
           </Box>
         </Box>
       ) : view.items.length === 0 ? (
-        <Text dimColor>No new Ideas, and none being groomed. Add one below.</Text>
+        <Text dimColor>No new Ideas, none being groomed and none in uat. Add one below.</Text>
       ) : (
         <Box flexDirection="column">{view.items.map(ideaRow)}</Box>
       )
@@ -594,14 +598,14 @@ export const register: Register = on => {
         <Text dimColor>Pick an Idea to vote on, groom, edit, reject or merge it.</Text>
       ) : (
         <Box flexDirection="row" flexWrap="wrap" gap={1}>
-          {pickedId !== null && commandButton('groom', 'groom-idea', pickedId, { label: 'Groom', variant: 'primary' })}
+          {pickedId !== null && isGroomablePick && commandButton('groom', 'groom-idea', pickedId, { label: 'Groom', variant: 'primary' })}
           {steps}
           {pickedId !== null && <Button key="vote-up" label="Vote +" hotkey="u" onPress={() => vote($, Number(pickedId), 1)} />}
           {pickedId !== null && <Button key="vote-down" label="Vote -" hotkey="d" onPress={() => vote($, Number(pickedId), -1)} />}
           {pickedId !== null && <Button key="edit" label="Edit" onPress={() => openEditor($, Number(pickedId))} />}
           {isMergeable && commandButton('merge', 'merge-ideas', pickedIds, { label: `Merge into #${picked[0]}` })}
           {commandButton('view', 'view-ideas', pickedIds, { label: 'Details' })}
-          {commandButton('reject', 'reject-idea', pickedIds, { label: 'Reject' })}
+          {isGroomablePick && commandButton('reject', 'reject-idea', pickedIds, { label: 'Reject' })}
           <Button
             key="clear"
             label="Clear"

@@ -8,17 +8,18 @@ It has three tabs:
 
 | Tab | What it shows |
 | --- | --- |
-| **Ideas** | Every **Idea** in the **Idea Backlog** that is `new` or being groomed (`grooming`, `has-spec`, `has-tickets`, or the legacy `planning`), highest Score first, each with its status beside its Score. Pick one or more, then Groom, Vote +, Vote -, Edit, Details, Reject, or Merge. A single Idea being groomed also offers the skills that come next for its status (below). Type `name: description` into the field to add one. **Groom next** grooms the top-scored `new` Idea. |
+| **Ideas** | Every **Idea** in the **Idea Backlog** that is `new`, being groomed (`grooming`, `has-spec`, `has-tickets`, or the legacy `planning`), or in `uat` (built, its pull request open, waiting for you to try it), highest Score first, each with its status beside its Score. Pick one or more, then Groom, Vote +, Vote -, Edit, Details, Reject, or Merge. A `uat` Idea is built, so it offers no Groom or Reject. A single Idea being groomed also offers the skills that come next for its status (below). Type `name: description` into the field to add one. **Groom next** grooms the top-scored `new` Idea. |
 | **Skills** | Every skill that only you start (the user-invoked ones), with a one-line description. Press one to run it. |
 | **Glossary** | The repo's `GLOSSARY.md`, drawn as Markdown. |
 
-Pick one Idea being groomed and the pane offers its next steps as buttons, each sending that skill with the Idea's id:
+Pick one Idea being groomed, or in `uat`, and the pane offers its next steps as buttons, each sending that skill with the Idea's id:
 
 | Status | Next-step buttons |
 | --- | --- |
 | `grooming`, `planning` | `to-spec-idea`, `to-spec-idea-visual`, `to-tickets-idea`, `to-tickets-idea-visual`, `implement-idea` |
 | `has-spec` | `to-tickets-idea`, `to-tickets-idea-visual`, `implement-idea` |
 | `has-tickets` | `implement-spec-idea` when the Idea links a spec, else `implement-idea` |
+| `uat` | The same implement skill, to fix what failed when you tried it: it takes the Idea back to `development` |
 
 A `new` Idea has none: Groom is its next step.
 
@@ -44,7 +45,7 @@ It also names the session after the **Idea** you are working on. Type `/groom-id
 | `/to-tickets-idea <id>` | `Writing tickets for idea #<id> - <name>` |
 | `/implement-idea <id>`, `/implement-spec-idea <id>` | `Implementing idea #<id> - <name>` |
 
-The `-visual` variants count too, and so does an Idea in any grooming status (`grooming`, `has-spec`, `has-tickets`, or the legacy `planning`) as well as `new`. This works whether or not the pane is open.
+The `-visual` variants count too, and so does an Idea in any grooming status (`grooming`, `has-spec`, `has-tickets`, or the legacy `planning`) as well as `new`. Implementing also names the session for an Idea in `development` or `uat`. This works whether or not the pane is open.
 
 ## When to reach for it
 

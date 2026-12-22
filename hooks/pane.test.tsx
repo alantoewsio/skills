@@ -30,7 +30,7 @@ const LISTS: Record<string, unknown[]> = {
   'has-tickets': [
     { number: 20, title: 'export csv', body: 'Score: 4\nLinked: #21\n\nCSV out.', createdAt: '2026-12-05T10:00:00Z' },
     { number: 22, title: 'tag filter', body: 'Score: 1\nLinked: #23, #24\n\nFilter by tag.', createdAt: '2026-12-05T11:00:00Z' },
-  ],
+  ],  uat: [{ number: 40, title: 'csv import', body: 'Score: 6\nLinked: #41\n\nCSV in.', createdAt: '2026-12-07T10:00:00Z' }],
 }
 
 const MANIFEST = '{"name":"dev-skills","version":"1.5.0-dev","skills":["./skills/planning/add-idea","./skills/engineering/tdd"]}'
@@ -268,7 +268,7 @@ test('the pane lists new and planning Ideas by Score and grooms the one picked',
   ])
 })
 
-test('the Ideas tab lists every grooming status by Score, each row with its status badge', async ($, on) => {
+test('the Ideas tab lists every grooming status and uat by Score, each row with its status badge', async ($, on) => {
   engine(on)
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
   await openPane($)
@@ -279,6 +279,7 @@ test('the Ideas tab lists every grooming status by Score, each row with its stat
 
   expect(rows).toEqual([
     '#12 dark mode 7 pts · grooming',
+    '#40 csv import 6 pts · uat',
     '#14 statuses 5 pts · has-spec',
     '#20 export csv 4 pts · has-tickets',
     '#9 offline mode 3 pts · new',
@@ -329,6 +330,25 @@ test('a grooming or planning Idea offers spec, tickets and implement, each sent 
   expect(runs.toasts).toEqual(["/to-tickets-idea-visual isn't available in this session."])
 })
 
+test('a uat Idea offers only its implement skill to send failures back, never Groom or Reject', async ($, on) => {
+  const runs = engine(on)
+  await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
+  await openPane($)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'idea-40' })
+  const offered = await nextSteps(ui)
+  const keys = (await ui.findAll({ type: 'Button' })).map(button => button.key ?? '')
+  await ui.press({ key: 'next-implement-spec-idea' })
+  await ui.unmount()
+
+  expect(offered).toEqual(['implement-spec-idea'])
+  expect(keys).not.toContain('groom')
+  expect(keys).not.toContain('reject')
+  expect(keys).toContain('vote-up')
+  expect([...runs]).toEqual([{ command: 'implement-spec-idea', args: '40' }])
+})
+
 test('a has-spec Idea offers tickets and implement; a has-tickets one implements by its spec when it links one', async ($, on) => {
   const runs = engine(on)
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
@@ -366,7 +386,7 @@ test('a has-spec Idea offers tickets and implement; a has-tickets one implements
   expect(runs.toasts).toEqual(["/to-tickets-idea-visual isn't available in this session."])
 })
 
-test('Groom, votes, Edit, Details and Reject stay for every listed status; Merge only for new Ideas', async ($, on) => {
+test('Groom, votes, Edit, Details and Reject stay for every status not yet built; Merge only for new Ideas', async ($, on) => {
   engine(on)
   await $.session.start({ cwd: '/repo', surface: 'desktop', isInteractive: true })
   await openPane($)

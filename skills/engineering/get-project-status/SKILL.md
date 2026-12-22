@@ -24,7 +24,7 @@ When a source can't be read, only the parts that need it say **unavailable** and
 2. **Issues**: open **Issues** that are not Ideas, counted per triage role (every role in `triage-labels.md` except `wontfix`), plus unlabelled.
    - Without `triage-labels.md`, give the open total alone.
    - On a local tracker, an issue is a file under `.scratch/<feature>/issues/`, and its `Status:` line is its triage role. A file with `Status: wontfix` or `Status: resolved` is not open.
-3. **Ideas**: open Ideas counted in three groups: `new`, **being groomed** (`planning`, `grooming`, `has-spec` and `has-tickets` together) and `development`. Then the top-scored `new` Idea (on a tie, the oldest), and one line per Idea being groomed: its id, name, exact status and next skill (`#12 Dark theme (has-spec) → /to-tickets-idea 12`):
+3. **Ideas**: open Ideas counted in four groups: `new`, **being groomed** (`planning`, `grooming`, `has-spec` and `has-tickets` together), `development` and `uat`. Then the top-scored `new` Idea (on a tie, the oldest), one line per `uat` Idea with the open pull request it waits on (`#8 Graphical grilling (uat) → PR #88`), and one line per Idea being groomed: its id, name, exact status and next skill (`#12 Dark theme (has-spec) → /to-tickets-idea 12`):
    - `grooming` or `planning` (legacy, treated as `grooming`): `/to-spec-idea <id>`, or `/to-tickets-idea <id>` when the Idea is small enough to skip the spec.
    - `has-spec`: `/to-tickets-idea <id>`.
    - `has-tickets`: `/implement-spec-idea <id>` when its `Linked:` line links a spec, else `/implement-idea <id>`.

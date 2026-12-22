@@ -27,7 +27,7 @@ import {
 } from './components.tsx'
 import { href } from './router.ts'
 import { CheckRun } from './runs.tsx'
-import type { Idea, IssueView, PR, Project, TicketStatus } from '../server/types.ts'
+import type { Idea, IdeaStatus, IssueView, PR, Project, TicketStatus, UnfinishedRun } from '../server/types.ts'
 
 export const ACTIVE_IDEA = new Set(['new', 'grooming', 'has-spec', 'has-tickets', 'planning', 'development'])
 export const openPrs = (project: Project) => project.prs.filter(pr => pr.state === 'OPEN')
@@ -381,24 +381,48 @@ export const IssueRow = ({ issue }: { issue: IssueView }) => (
   </div>
 )
 
-export const IdeaRow = ({ idea, isRunWaiting = false }: { idea: Idea; isRunWaiting?: boolean }) => (
-  <div className="row row-idea">
-    <span className="score" title="Score">
-      {idea.score}
-    </span>
-    <div>
-      <div className="row-main">
-        <span className="num">#{idea.id}</span> <span className="row-title">{idea.name}</span>
-      </div>
-      <div className="row-meta">
-        <span className={`badge status-${idea.status}`}>{idea.status === 'merged' ? 'merged away' : idea.status}</span>
-        <span className="muted">added {idea.added}</span>
-        {idea.linked.length > 0 && <span className="muted">→ {idea.linked.map(n => `#${n}`).join(', ')}</span>}
-        {isRunWaiting && <span className="badge sync-behind">needs your answer</span>}
+// Where an unfinished run of the Idea stands, in a few words for its row.
+const runBadge = ({ skill, state, round, unanswered }: UnfinishedRun): string | null =>
+  skill === 'groom'
+    ? `Grooming: Round ${round}, ${state === 'waiting' ? `${unanswered} unanswered` : state}`
+    : state === 'waiting'
+      ? 'needs your answer'
+      : null
+
+// The statuses /groom-idea grooms an Idea from: it asks first for a rejected one.
+export const GROOMABLE: ReadonlySet<IdeaStatus> = new Set(['new', 'planning', 'grooming', 'has-spec', 'has-tickets', 'rejected'])
+
+// `run` is the Idea's unfinished run; a click on its grooming badge reopens
+// the flyout. The Idea's page has the same as a button, for the keyboard.
+export const IdeaRow = ({ idea, run, onOpenRun }: { idea: Idea; run?: UnfinishedRun | undefined; onOpenRun?: () => void }) => {
+  const badge = run === undefined ? null : runBadge(run)
+
+  return (
+    <div className="row row-idea">
+      <span className="score" title="Score">
+        {idea.score}
+      </span>
+      <div>
+        <div className="row-main">
+          <span className="num">#{idea.id}</span> <span className="row-title">{idea.name}</span>
+        </div>
+        <div className="row-meta">
+          <span className={`badge status-${idea.status}`}>{idea.status === 'merged' ? 'merged away' : idea.status}</span>
+          <span className="muted">added {idea.added}</span>
+          {idea.linked.length > 0 && <span className="muted">→ {idea.linked.map(n => `#${n}`).join(', ')}</span>}
+          {badge !== null &&
+            (run?.skill === 'groom' && onOpenRun !== undefined ? (
+              <span className="badge sync-behind badge-open" title="Open the grooming" onClick={onOpenRun}>
+                {badge}
+              </span>
+            ) : (
+              <span className="badge sync-behind">{badge}</span>
+            ))}
+        </div>
       </div>
     </div>
-  </div>
-)
+  )
+}
 
 // ---------------------------------------------------------------- PR view
 // Collapsed or not, remembered while moving between PRs and into the modal, until reload.
@@ -649,7 +673,9 @@ function IdeaTicketTable({ project, idea, onOpenPr }: { project: Project; idea: 
   )
 }
 
-export function IdeaDetail({ project, idea, onOpenPr }: { project: Project; idea: Idea; onOpenPr: (pr: PR) => void }) {
+// `onGroom` opens the grooming flyout, starting a run unless one is going
+// (`isGrooming`).
+export function IdeaDetail({ project, idea, onOpenPr, onGroom, isGrooming = false }: { project: Project; idea: Idea; onOpenPr: (pr: PR) => void; onGroom?: () => void; isGrooming?: boolean }) {
   const [isEditing, setEditing] = React.useState(false)
   // An open Idea without a status is not merged away: its status is missing.
   const isMergedAway = idea.status === 'merged' && project.issues.find(one => one.number === idea.id)?.state !== 'OPEN'
@@ -677,6 +703,11 @@ export function IdeaDetail({ project, idea, onOpenPr }: { project: Project; idea
           <Button className="btn btn-small" disabled={project.trackerProblem !== null} onClick={() => setEditing(true)}>
             Edit
           </Button>
+          {onGroom !== undefined && (isGrooming || GROOMABLE.has(idea.status)) && (
+            <Button className="btn btn-small btn-primary" onClick={onGroom}>
+              {isGrooming ? 'Open grooming' : 'Groom'}
+            </Button>
+          )}
         </div>
       </header>
       <StatusTrack label={`Progress of Idea #${idea.id}`} track={idea.track} />

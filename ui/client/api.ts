@@ -4,7 +4,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, Answer, Drafts, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunsOverview, SkillRun, SkillRunSettings, StartProblem, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Drafts, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StartProblem, UnfinishedRun, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -179,10 +179,13 @@ const OVERVIEW_POLL_MS = 3000
 const runListeners = new Set<() => void>()
 const runChanged = () => runListeners.forEach(listener => listener())
 
-// The Ideas with a run that waits for an answer. It is read again while any
-// run works, wherever in the project the user is, and once a turn that could
-// write has ended, the project is read again as well.
-export const useWaitingRuns = (slug: string): ReadonlySet<number> => {
+// The project's unfinished runs, by Idea, and the Ideas with a run that
+// waits for an answer. It is read again while any run works, wherever in the
+// project the user is, and once a turn that could write has ended, the
+// project is read again as well.
+export type RunsAtAGlance = { waiting: ReadonlySet<number>; unfinished: ReadonlyMap<number, UnfinishedRun> }
+
+export const useRunsOverview = (slug: string): RunsAtAGlance => {
   const path = `/_/api/projects/${encodeURIComponent(slug)}/runs`
   const { data } = useResource<RunsOverview>(path)
   const [shown, setShown] = React.useState<RunsOverview | null>(null)
@@ -228,12 +231,18 @@ export const useWaitingRuns = (slug: string): ReadonlySet<number> => {
     }
   }, [shown])
 
-  return React.useMemo(() => new Set(shown?.unfinished.filter(run => run.state === 'waiting').map(run => run.idea)), [shown])
+  return React.useMemo(
+    () => ({
+      waiting: new Set(shown?.unfinished.filter(run => run.state === 'waiting').map(run => run.idea)),
+      unfinished: new Map(shown?.unfinished.map(run => [run.idea, run])),
+    }),
+    [shown],
+  )
 }
 
-// An Idea's latest Skill run, read every second while it is working, and the
-// ways to start, answer and end one.
-export const useIdeaRun = (slug: string, idea: number) => {
+// An Idea's latest Skill run, whatever its skill, read every second while it
+// is working, and the ways to start one of `skill`, answer it and end it.
+export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'check') => {
   const base = `/_/api/projects/${encodeURIComponent(slug)}`
   const path = `${base}/ideas/${idea}/run`
   const { data, error } = useResource<{ run: SkillRun | null; problem: string | null }>(path)
@@ -331,7 +340,7 @@ export const useIdeaRun = (slug: string, idea: number) => {
     // Why the Idea's saved run can't be shown.
     problem: shown === null ? (data?.problem ?? null) : null,
     // The problem, when it didn't start.
-    start: async (isBillingAccepted: boolean) => (await send(`${base}/runs`, { skill: 'check', idea, isBillingAccepted })).problem ?? null,
+    start: async (isBillingAccepted: boolean) => (await send(`${base}/runs`, { skill, idea, isBillingAccepted })).problem ?? null,
     stop: (run: SkillRun) => tell('stop', { id: run.id }),
     // Tries a turn that was cut off or failed again. The problem, when nothing was started.
     retry: async (run: SkillRun, isBillingAccepted: boolean) => (await send(`${path}/retry`, { id: run.id, round: run.turns.length, isBillingAccepted })).problem ?? null,

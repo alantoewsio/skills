@@ -34,6 +34,9 @@ const shaped =
 const isAnswer: Check = value =>
   isObject(value) && (value.kind === 'accepted' || (value.kind === 'text' && isText(value.text)) || (value.kind === 'choice' && Number.isSafeInteger(value.choice)))
 
+// A draft may be an acceptance that keeps the text typed before it.
+const isDraft: Check = value => isAnswer(value) && (!isObject(value) || !('hidden' in value) || (value.kind === 'accepted' && isText(value.hidden)))
+
 const isIdeaState = shaped({ statuses: listOf(isStatus), isOpen: isFlag, linked: listOf(Number.isSafeInteger) })
 
 const isTurnOf = (idea: number): Check => {
@@ -44,7 +47,7 @@ const isTurnOf = (idea: number): Check => {
     endedAt: orNull(isDate),
     answers: orNull(listOf(isAnswer)),
     aside: orNull(shaped({ text: isText, round: value => Number.isSafeInteger(value) && (value as number) > 0 })),
-    drafts: listOf(orNull(isAnswer)),
+    drafts: listOf(orNull(isDraft)),
     before: isIdeaState,
     isOutdated: isFlag,
     change: orNull(isChange),
@@ -55,7 +58,17 @@ const isTurnOf = (idea: number): Check => {
         message: isText,
         evidence: listOf(shaped({ text: isText, url: orNull(isText) })),
         isFinished: isFlag,
-        questions: listOf(shaped({ text: isText, recommended: isText, choices: listOf(isText), change: orNull(isChange) })),
+        info: value => value === undefined || isText(value),
+        questions: listOf(
+          shaped({
+            id: value => value === undefined || isText(value),
+            title: value => value === undefined || isText(value),
+            text: isText,
+            recommended: isText,
+            choices: listOf(isText),
+            change: orNull(isChange),
+          }),
+        ),
       }),
     ),
     error: orNull(shaped({ source: isText, message: isText })),

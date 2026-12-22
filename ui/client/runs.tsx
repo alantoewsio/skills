@@ -330,7 +330,11 @@ function QuestionForm({ question, isOpen, isPending, onAnswer, onEnd }: {
 type Trouble = { error: string; reason?: string; anyway?: { label: string; go: () => void } }
 
 export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
-  const { run, isLoaded, error, problem: damaged, start, stop, retry, decline, answer, draft, reply } = useIdeaRun(project.slug, idea.id)
+  const { run: latest, isLoaded, error, problem: damaged, start, stop, retry, decline, answer, draft, reply } = useIdeaRun(project.slug, idea.id)
+  // The Idea's latest run may be another skill's, such as a grooming, which
+  // shows elsewhere; while it is unfinished, no Check can start.
+  const run = latest?.skill === 'check' ? latest : null
+  const other = latest !== null && run === null && latest.state !== 'finished' && latest.state !== 'declined' && latest.state !== 'stopped' ? latest : null
   const { data: harnesses } = useHarnesses()
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
   const [isPending, setPending] = React.useState(false)
@@ -373,7 +377,7 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
 
   const turn = run?.turns.at(-1)
   const canRetry = run?.state === 'interrupted' || run?.state === 'failed'
-  const canCheck = isLoaded && run?.state !== 'working' && run?.state !== 'waiting'
+  const canCheck = isLoaded && other === null && run?.state !== 'working' && run?.state !== 'waiting'
   const settings = <a href={href(project.slug, 'settings')}>Settings</a>
   const questions = run?.state === 'waiting' ? (turn?.reply?.questions ?? []) : []
   const [question] = questions
@@ -406,7 +410,9 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
         )}
       </div>
       <p className={`run-status ${isUnwritten ? 'run-refused' : 'muted'}`} role="status">
-        {run === null ? (error ?? `Has your own ${harnesses?.map(one => one.name).join(' or ') ?? 'agent'} judge whether this status is right, from what is on GitHub.`) : statusLine(run, nameOf(harnesses, run.harness))}
+        {other !== null ? (
+          `This Idea has a ${other.skill === 'groom' ? 'grooming' : other.skill} run going, so it can't be checked until that ends.`
+        ) : run === null ? (error ?? `Has your own ${harnesses?.map(one => one.name).join(' or ') ?? 'agent'} judge whether this status is right, from what is on GitHub.`) : statusLine(run, nameOf(harnesses, run.harness))}
       </p>
       {run === null && damaged !== null && <div className="notice">{damaged}</div>}
       {trouble !== null && (

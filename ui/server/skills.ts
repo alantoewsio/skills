@@ -6,7 +6,7 @@
 import { join } from 'node:path'
 
 import type { Command } from './commands.ts'
-import { CHECK_REPLY } from './reply.ts'
+import { CHECK_REPLY, GROOM_REPLY } from './reply.ts'
 import type { ChangeFormat, ReplyFormat } from './reply.ts'
 import { IDEA_STATUSES } from './derive.ts'
 import { isClosingStatus } from './shared.ts'
@@ -28,6 +28,9 @@ export type SkillEntry = {
   reply: ReplyFormat
   // What a turn may run until the user accepts a proposal: nothing here writes.
   readCommands: (target: SkillTarget) => Command[]
+  // The plugin's skills every turn may call. They get the turn's own tools,
+  // so in a turn that only reads, they only read.
+  readSkills: readonly string[]
   change: (target: SkillTarget) => ChangeFormat
   // What accepting a change adds to those commands, for one turn: the exact
   // words that make this change to the Idea as it is now, and nothing else.
@@ -125,15 +128,32 @@ const statusChange = ({ idea }: SkillTarget): ChangeFormat => ({
   },
 })
 
+// For a skill that proposes no change: whatever it proposes is refused.
+const NO_CHANGE: ChangeFormat = { about: 'This skill proposes no change.', schema: { type: 'null' }, parse: () => null }
+
 export const SKILLS = {
   check: {
     skill: 'check-idea',
     args: ({ idea }) => String(idea),
     reply: CHECK_REPLY,
     readCommands: ideaReadCommands,
+    readSkills: [],
     change: statusChange,
     writeCommands: statusCommands,
     writeSkills: ['set-idea-status'],
+    follows: [],
+  },
+  // /groom-idea, Round by Round. It only reads for now: what it may write
+  // comes from the user's clicks, and none of them is wired up yet.
+  groom: {
+    skill: 'groom-idea',
+    args: ({ idea }) => String(idea),
+    reply: GROOM_REPLY,
+    readCommands: ideaReadCommands,
+    readSkills: ['grilling', 'domain-modeling'],
+    change: () => NO_CHANGE,
+    writeCommands: () => [],
+    writeSkills: [],
     follows: [],
   },
 } satisfies SkillRegistry

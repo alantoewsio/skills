@@ -262,6 +262,9 @@ export type RunReply = {
   isFinished: boolean
   questions: Question[]
   info?: string
+  // Grooming's end: the shared understanding, in Markdown, given in place of
+  // a Round. A later reply's summary revises it; null or absent keeps it.
+  summary?: string | null
 }
 
 // One thing the agent did: a command, a file it read, or a line it wrote.

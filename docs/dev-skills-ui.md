@@ -14,7 +14,7 @@ A project page has six sections:
 | **Branches** | Local branches with their last commit and how far each is ahead of or behind its upstream. |
 | **Pull requests** | Open, closed or all pull requests. Pick one to read its conversation and its changed files as a file tree and a diff (unified or split), then **Approve** or **Request changes**. |
 | **Issues** | Issues filtered by state and by kind (tickets or other), each with a track of where it stands (filed, branch, pull request, review, merged, closed, shipped). **File Issue** files a new one. |
-| **Ideas** | The **Idea Backlog** by Score, filtered to the active Ideas, the ones in `uat` (built, the pull request open, waiting for you to try it), done, shipped, rejected or all. Pick an Idea to see its track through grooming, its tickets in the order they get built (each with its status and the pull requests that close it, which open on their diff), the pull requests that build it, vote it up or down, set its Score, edit it, and copy the next skill to run for it. **Check** has your own Claude or Codex judge whether its status is right. The **+** button adds one. |
+| **Ideas** | The **Idea Backlog** by Score, filtered to the active Ideas, the ones in `uat` (built, the pull request open, waiting for you to try it), done, shipped, rejected or all. Pick an Idea to see its track through grooming, its tickets in the order they get built (each with its status and the pull requests that close it, which open on their diff), the pull requests that build it, vote it up or down, set its Score, edit it, and copy the next skill to run for it. **Check** has your own Claude or Codex judge whether its status is right, and **Groom** grooms it in a flyout beside the list. The **+** button adds one. |
 | **Settings** | Whether **Skill runs** are on, in Claude or Codex, and with which model, for the machine and for this project, and whether each is installed and signed in. |
 
 Reads come from `git` and `gh` in the project's folder, and from your tracker doc's own **Idea operations** commands. Writes go through a fixed set of actions: adding, editing and voting on Ideas (through the tracker doc's commands), filing an Issue and reviewing a pull request (through `gh`), and updating the default branch (through `git`). No skill knows the UI exists ([ADR 0006](../.agents/adr/0006-harness-specific-helpers-over-neutral-skills.md)); it writes to GitHub directly by design ([ADR 0008](../.agents/adr/0008-dev-skills-ui-may-write-github-directly.md)).
@@ -34,6 +34,13 @@ The questions a Skill run asks together are a **Round**. Check asks one at a tim
 - **Accept all** gives the recommended answer to the questions you haven't answered and leaves the others alone.
 - **Submit** turns on once every question is answered. If you accepted a change, the page shows it again right above the button, and the button says so.
 - **Reply without finishing** asks or tells the agent something first. Your answers are kept, and nothing is written.
+
+**Groom**, on the page of an Idea that `/groom-idea` would groom, runs `/groom-idea` and opens the grooming flyout on the right of the page. It starts at 40% of the window; drag its left edge, or focus the edge and use the arrow keys, to resize it down to 420px. Below a 900px window it covers the page. Its width, and the split between its two sections, are kept for the project.
+
+- **Rounds**, on top, lists the open Round as compact rows: each question's id and title, two lines of its text, and the recommendation, or your own answer. A row opens in place to the whole question, with an accept box, the other choices and a field for your own answer. Ticking accept hides your typed answer and never sends it; unticking brings it back. A click on the question's header row, its description (not a link in it) or **Close** closes it again. **Submit** sends the Round once every question has an answer, and the Round folds to one line, such as "Round 2: 7 questions, 5 accepted, 2 answered", that opens to what you sent.
+- **Side chat**, below, shows everything the run says that is not a question, grouped by Round. Each Round's group folds when the next one starts.
+
+Your answers are saved as you type, so a reload or a restarted server finds the Round where you left it. **Close** leaves the run going: the Idea's row then reads something like "Grooming: Round 1, 5 unanswered", and a click on it, or **Open grooming** on the Idea's page, opens the flyout again. **Stop** asks before it ends the run. For now the groom run only reads: it moves no status and edits no file.
 
 ## When to reach for it
 
@@ -128,4 +135,5 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 - **Check** on an Idea ends with evidence and an answer, and nothing on GitHub changes until you press **Accept**.
 - After **Accept**, the Idea's status and track on the page change without a reload.
 - After `/dev-skills-ui stop` and `/dev-skills-ui` again, a check that was waiting for your answer is still there, at the same question.
+- **Groom** on an Idea opens the flyout with the first Round, and after you close it, the Idea's row says which Round is waiting and how many questions are unanswered.
 - Opening the address from another browser, without the token, is refused.

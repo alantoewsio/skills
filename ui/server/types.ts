@@ -249,14 +249,19 @@ export type Change = {
   to: IdeaStatus
 }
 
-export type Question = { text: string; recommended: string; choices: string[]; change: Change | null }
+// `id` and `title` come with a skill whose reply format gives them, as
+// grooming's does: an id such as `Q4` stays the question's across Rounds.
+export type Question = { id?: string; title?: string; text: string; recommended: string; choices: string[]; change: Change | null }
 
 // Every reply of an agent, whatever the skill. Its questions are one Round.
+// `info`, in a reply format that has it, is the Markdown the run says that is
+// no question, for the Side chat.
 export type RunReply = {
   message: string
   evidence: { text: string; url: string | null }[]
   isFinished: boolean
   questions: Question[]
+  info?: string
 }
 
 // One thing the agent did: a command, a file it read, or a line it wrote.
@@ -279,8 +284,13 @@ export type IdeaState = {
 // which names one of the question's `choices` by its place, from 0.
 export type Answer = { kind: 'accepted' } | { kind: 'choice'; choice: number } | { kind: 'text'; text: string }
 
+// An answer given so far. An accepted one may keep the text the user typed
+// before ticking accept, hidden, to show again if they untick it; it is
+// never sent.
+export type Draft = Answer | { kind: 'accepted'; hidden: string }
+
 // The answers to a Round so far: null for a question without one.
-export type Drafts = (Answer | null)[]
+export type Drafts = (Draft | null)[]
 
 // What the server found once a turn that could write had ended. No `idea`:
 // it couldn't be read, and `error` says why.
@@ -344,7 +354,11 @@ export type RunRead = { run: SkillRun; earlier: SkillRun[]; problem: null } | { 
 // A project's Skill runs at a glance: the ones that haven't ended, the Ideas
 // whose saved run can't be read, and when a turn that could write last ended,
 // which is when the project is read again.
-export type RunsOverview = { unfinished: { idea: number; state: RunState }[]; damaged: number[]; lastWriteAt: string | null }
+// Each unfinished run names its skill, the Round it is at (the one it is
+// working towards, while it works) and how many of that Round's questions
+// have no answer yet.
+export type UnfinishedRun = { idea: number; state: RunState; skill: RunnableSkill; round: number; unanswered: number }
+export type RunsOverview = { unfinished: UnfinishedRun[]; damaged: number[]; lastWriteAt: string | null }
 
 export type ActionResult =
   | { ok: true; message: string }

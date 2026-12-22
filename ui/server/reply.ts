@@ -1,5 +1,5 @@
 // The reply formats: what a reply of an agent holds. Each runnable skill
-// names its own in skills.ts; this file holds Check's. The server adds the
+// names its own in skills.ts; this file holds Check's and grooming's. The server adds the
 // format when it starts a turn; no skill knows about it.
 
 import type { Change, Question, RunReply } from './types.ts'
@@ -129,3 +129,85 @@ export const parseReply = (raw: unknown, format: ChangeFormat, isRoundOpen = fal
 
 // Check's reply format.
 export const CHECK_REPLY: ReplyFormat = { instructions: INSTRUCTIONS, schema: replySchema, parse: parseReply }
+
+// ---------------------------------------------------------------- grooming
+
+// Grooming's questions carry an id that stays theirs across Rounds, so the
+// page never parses the agent's Markdown into questions.
+const QUESTION_ID = /^Q[1-9]\d*$/
+
+const groomSchema = (): Record<string, unknown> => ({
+  type: 'object',
+  properties: {
+    info: { ...text, description: 'Markdown: everything you say that is not a question, such as framing, findings and recaps. Empty when there is nothing.' },
+    isFinished: { type: 'boolean', description: 'True when the grooming has nothing more to ask.' },
+    questions: {
+      type: 'array',
+      description: 'This Round: the questions the user must answer before you go on. Empty when it is finished.',
+      items: {
+        type: 'object',
+        properties: {
+          id: { ...text, pattern: QUESTION_ID.source, description: 'Q1, Q2 and so on, numbered on across Rounds: never reuse an earlier id for a new question.' },
+          title: { ...text, description: 'A few plain words naming the question.' },
+          text: { ...text, description: 'The question in full, in Markdown.' },
+          recommended: { ...text, description: 'The answer you recommend, as the user would give it.' },
+          choices: { type: 'array', items: text, description: 'Other answers to offer, without the recommended one.' },
+        },
+        required: ['id', 'title', 'text', 'recommended', 'choices'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['info', 'isFinished', 'questions'],
+  additionalProperties: false,
+})
+
+export const GROOM_INSTRUCTIONS = [
+  'You are running a skill for a page that shows the user your structured reply. They see nothing else you write, so put everything they need in it, and end every turn with it.',
+  '- Each Round of questions goes in questions, one item per question, never in info. Give each an id (Q1, Q2 and so on, numbered on across Rounds), a short title, its full text in Markdown, the answer you recommend and the other choices. The user answers each one in a later message, by its id.',
+  '- Put everything else you would say to the user (framing, findings, recaps, glossary notes) in info, as Markdown.',
+  '- When the grooming is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one.',
+  '- Nothing may be written in this run: no status change, no file edit. Where the skill says to write something, go on without it.',
+  "- Commands run only through the run tool, and only the ones it lists. When one is refused, don't look for another way: go on without it, or say what is missing.",
+  "- The project's issue tracker doc is docs/agents/issue-tracker.md.",
+].join('\n')
+
+const parseGroomQuestion = (raw: unknown): Question | string => {
+  if (!isObject(raw) || !isText(raw.id) || !QUESTION_ID.test(raw.id) || !isText(raw.title) || raw.title.trim() === '') {
+    return 'one of its questions has no id or title'
+  }
+
+  const { id, title, text: asked, recommended, choices } = raw
+
+  return !isText(asked) || asked.trim() === '' || !isText(recommended) || !Array.isArray(choices) || !choices.every(isText)
+    ? 'one of its questions is incomplete'
+    : { id, title: title.trim(), text: asked, recommended, choices, change: null }
+}
+
+const parseGroomReply = (raw: unknown): RunReply | string => {
+  if (!isObject(raw) || !isText(raw.info) || typeof raw.isFinished !== 'boolean' || !Array.isArray(raw.questions)) {
+    return 'it is not in the format the page can show'
+  }
+
+  const questions = raw.questions.map(parseGroomQuestion)
+  const problem = questions.find(isText)
+
+  if (problem !== undefined) {
+    return problem
+  }
+
+  const ids = (questions as Question[]).map(question => question.id)
+
+  if (new Set(ids).size !== ids.length) {
+    return 'it gives two questions the same id'
+  }
+
+  if (raw.isFinished === questions.length > 0) {
+    return raw.isFinished ? 'it says it is finished and still asks something' : 'it is neither finished nor asking anything'
+  }
+
+  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info }
+}
+
+// Grooming's reply format. It proposes no change, so its change format goes unused.
+export const GROOM_REPLY: ReplyFormat = { instructions: GROOM_INSTRUCTIONS, schema: groomSchema, parse: parseGroomReply }

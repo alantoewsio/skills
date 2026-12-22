@@ -126,7 +126,7 @@ test('the chain survives a restart, in order, with only its latest run unfinishe
   assert.equal(found.run?.id, second.id)
   assert.equal(found.run?.state, 'interrupted')
   assert.deepEqual(earlierOf(found)?.map(run => run.id), [first.id])
-  assert.deepEqual(((await (await next.get('/_/api/projects/app/runs')).json()) as { unfinished: unknown }).unfinished, [{ idea: 42, state: 'interrupted' }])
+  assert.deepEqual(((await (await next.get('/_/api/projects/app/runs')).json()) as { unfinished: unknown }).unfinished, [{ idea: 42, state: 'interrupted', skill: 'publish', round: 1, unanswered: 0 }])
 })
 
 test('a run that does not go on from the unfinished one gets that one back', async () => {

@@ -19,7 +19,7 @@ import { ANSWER_LENGTH } from './shared.ts'
 import { readSettings } from './settings.ts'
 import { isAsChanged, isRunnable, singleStatus, SKILLS } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
-import type { Answer, Change, Drafts, HarnessId, IdeaState, RunnableSkill, RunRead, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Written } from './types.ts'
+import type { Answer, Change, Draft, Drafts, HarnessId, IdeaState, RunnableSkill, RunRead, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Written } from './types.ts'
 
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 const STEPS_KEPT = 500
@@ -92,6 +92,17 @@ const parseAnswer = (raw: unknown): Answer | null => {
   return kind === 'text' && text !== null ? { kind, text } : null
 }
 
+// The same, or an acceptance that keeps the text typed before it, hidden.
+const parseDraft = (raw: unknown): Draft | null => {
+  if (typeof raw === 'object' && raw !== null && (raw as Record<string, unknown>).kind === 'accepted' && 'hidden' in raw) {
+    const { kind, hidden, ...rest } = raw as Record<string, unknown>
+
+    return Object.keys(rest).length === 0 && typeof hidden === 'string' && hidden.length <= ANSWER_LENGTH ? { kind: 'accepted', hidden } : null
+  }
+
+  return parseAnswer(raw)
+}
+
 // The Round it is about, and what is given for each question so far. What an
 // acceptance means is read from the saved question, never from the request.
 export const parseDrafts = (raw: unknown): DraftRequest | null => {
@@ -105,17 +116,20 @@ export const parseDrafts = (raw: unknown): DraftRequest | null => {
     return null
   }
 
-  const drafts = answers.map(parseAnswer)
+  const drafts = answers.map(parseDraft)
 
   return drafts.some((draft, index) => draft === null && answers[index] !== null) ? null : { id, round: round as number, answers: drafts }
 }
 
-// The same, with no question left out.
+const isSendable = (draft: Draft | null): draft is Answer => draft !== null && !('hidden' in draft)
+
+// The same, with no question left out, and no hidden text: what is sent is
+// only what the user sees.
 export const parseAnswers = (raw: unknown): AnswerRequest | null => {
   const billed = billedOf(raw)
   const given = billed === null ? null : parseDrafts(billed.rest)
 
-  return billed === null || given === null || given.answers.includes(null) ? null : { ...given, answers: given.answers as Answer[], isBillingAccepted: billed.isBillingAccepted }
+  return billed === null || given === null || !given.answers.every(isSendable) ? null : { ...given, answers: given.answers, isBillingAccepted: billed.isBillingAccepted }
 }
 
 // The same as drafts, with what the user says instead of finishing.
@@ -154,7 +168,8 @@ const inWords = ({ statuses, isOpen, linked }: IdeaState): string =>
 // conversation, was seen to go by the list it knew from an earlier turn. The
 // agent's own questions and choices are named by number, not quoted: they may hold an
 // Issue's text, and Claude Code reads a file that a message names with an @.
-const inputOf = (skill: SkillEntry, turn: RunTurn, target: SkillTarget, writeCommands: readonly Command[]): TurnRequest['input'] => {
+// A question with an id is named by it, as the agent named it.
+const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], target: SkillTarget, writeCommands: readonly Command[]): TurnRequest['input'] => {
   const { answers, aside, change, isOutdated, before } = turn
 
   if (aside !== null) {
@@ -175,7 +190,7 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, target: SkillTarget, writeCom
     text: [
       "The user's answers:",
       ...answers.map((answer, index) => {
-        const which = answers.length === 1 ? 'your question' : `question ${index + 1}`
+        const which = asked[index]?.id ?? (answers.length === 1 ? 'your question' : `question ${index + 1}`)
 
         return answer.kind === 'accepted'
           ? `- To ${which}: yes, to the answer you recommended.`
@@ -208,6 +223,16 @@ const draftFor = (question: Question, open: RunTurn | undefined): Answer | null 
   const at = open?.reply?.questions.findIndex(one => JSON.stringify(one) === JSON.stringify(question)) ?? -1
 
   return open?.drafts[at] ?? null
+}
+
+// The Round a run is at, and how much of it has no answer yet. A turn that
+// starts from answers starts the next Round; a reply without finishing
+// keeps the same one.
+const whereAt = (run: SkillRun): { round: number; unanswered: number } => {
+  const round = 1 + run.turns.slice(1).filter(turn => turn.answers !== null).length
+  const last = run.turns.at(-1)
+
+  return { round, unanswered: run.state === 'waiting' ? (last?.drafts ?? []).filter(draft => draft === null).length : 0 }
 }
 
 // Projects are kept by folder, as in settings.ts: a slug is given out again.
@@ -477,11 +502,12 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         cwd: entry.path,
         model: run.model,
         conversation: run.conversation,
-        input: inputOf(skill, turn, target, writeCommands),
+        // The answers are to the last Round asked before this turn.
+        input: inputOf(skill, turn, run.turns.slice(0, -1).findLast(one => one.reply !== null)?.reply?.questions ?? [], target, writeCommands),
         instructions: skill.reply.instructions,
         schema: skill.reply.schema(skill.change(target)),
         commands: [...skill.readCommands(target), ...writeCommands],
-        skills: turn.change === null ? [] : skill.writeSkills,
+        skills: [...skill.readSkills, ...(turn.change === null ? [] : skill.writeSkills)],
       },
       {
         onConversation: id => {
@@ -913,7 +939,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       .flatMap(run => run.turns).flatMap(turn => (turn.written === null || turn.endedAt === null ? [] : [turn.endedAt]))
 
     return {
-      unfinished: runs.filter(run => !isEnded(run)).map(({ idea, state }) => ({ idea, state })),
+      unfinished: runs.filter(run => !isEnded(run)).map(run => ({ idea: run.idea, state: run.state, skill: run.skill, ...whereAt(run) })),
       damaged: found.filter(({ problem }) => problem !== null).map(({ idea }) => idea),
       lastWriteAt: writes.sort().at(-1) ?? null,
     }

@@ -53,7 +53,7 @@ test('a run that waits for an answer comes back at the same Round, and its answe
   const next = await restart(on)
 
   assert.deepEqual(await shown(next), run)
-  assert.deepEqual((await overview(next)).unfinished, [{ idea: 42, state: 'waiting' }])
+  assert.deepEqual((await overview(next)).unfinished, [{ idea: 42, state: 'waiting', skill: 'check', round: 1, unanswered: 1 }])
   await accept(next, run)
   assert.equal(resumed(next), 'talk-1')
   assert.equal((await endTurn(next, RIGHT)).state, 'finished')
@@ -284,7 +284,7 @@ test('an Idea keeps its unfinished run, or else only its latest ended one', asyn
 
   assert.equal((await shown(next)).id, second.id)
   assert.equal((await open(next, 43)).run?.id, other.id)
-  assert.deepEqual((await overview(next)).unfinished, [{ idea: 43, state: 'interrupted' }])
+  assert.deepEqual((await overview(next)).unfinished, [{ idea: 43, state: 'interrupted', skill: 'check', round: 1, unanswered: 0 }])
 })
 
 test("a saved run that can't be read is reported, and the project and the other runs still load", async () => {
@@ -321,7 +321,7 @@ test("a saved run that can't be read is reported, and the project and the other 
 
     assert.equal(found.run, null, damaged)
     assert.match(found.problem ?? '', /#42 .*can't be read/)
-    assert.deepEqual(await overview(next), { unfinished: [{ idea: 43, state: 'interrupted' }], damaged: [42], lastWriteAt: null })
+    assert.deepEqual(await overview(next), { unfinished: [{ idea: 43, state: 'interrupted', skill: 'check', round: 1, unanswered: 0 }], damaged: [42], lastWriteAt: null })
     assert.equal((await next.get('/_/api/projects/app')).status, 200)
     // It is left alone until a new check replaces it.
     assert.equal(next.files.get(path), damaged)

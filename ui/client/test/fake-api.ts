@@ -1,0 +1,141 @@
+// A fake of the UI server's API for the browser-level tests: one Idea's Skill
+// run, kept in memory, changed by the same requests the page sends, with
+// every request recorded. A test sets what the agent replies with `reply`.
+import type { Project, Question, RunReply, RunTurn, SkillRun } from '../../server/types.ts'
+
+export const SLUG = 'app'
+export const IDEA = 42
+
+export type Sent = { method: string; path: string; body: unknown }
+
+const STATE = { statuses: ['grooming' as const], isOpen: true, linked: [] }
+const AT = '2026-12-22T12:00:00.000Z'
+
+// One turn: started from `answers` (null for the first), ended with `reply`
+// (null while it works).
+export const turnOf = (answers: RunTurn['answers'], reply: RunReply | null): RunTurn => ({
+  startedAt: AT,
+  endedAt: reply === null ? null : AT,
+  answers,
+  aside: null,
+  before: STATE,
+  isOutdated: false,
+  change: null,
+  written: null,
+  steps: [],
+  reply,
+  drafts: (reply?.questions ?? []).map(() => null),
+  error: null,
+})
+
+export const ask = (id: string, title: string, over: Partial<Question> = {}): Question => ({
+  id,
+  title,
+  text: `**${title}?** More about it in [the ADR](https://example.com/adr), and a second sentence that runs on.`,
+  recommended: `Yes to ${title.toLowerCase()}`,
+  choices: ['No', 'Later'],
+  change: null,
+  ...over,
+})
+
+export const roundOf = (info: string, ...questions: Question[]): RunReply => ({ message: '', evidence: [], isFinished: false, questions, info })
+
+export const runWith = (...turns: RunTurn[]): SkillRun => ({
+  id: 'run-1',
+  skill: 'groom',
+  idea: IDEA,
+  harness: 'claude',
+  model: null,
+  isBillingAccepted: false,
+  conversation: 'talk-1',
+  state: turns.at(-1)?.reply === null ? 'working' : turns.at(-1)?.reply?.isFinished ? 'finished' : 'waiting',
+  startedAt: AT,
+  endedAt: null,
+  turns,
+})
+
+export const fakeApi = (initial: SkillRun | null = null) => {
+  let run = initial === null ? null : structuredClone(initial)
+  const sent: Sent[] = []
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  const base = `/_/api/projects/${SLUG}`
+
+  const handle = (method: string, path: string, body: unknown): Response => {
+    if (path === '/_/api/harnesses') {
+      return json([])
+    }
+
+    if (method === 'GET' && path === `${base}/ideas/${IDEA}/run`) {
+      return json(run === null ? { run: null, problem: null } : { run, earlier: [], problem: null })
+    }
+
+    if (method === 'GET' && path === `${base}/runs`) {
+      return json({ unfinished: [], damaged: [], lastWriteAt: null })
+    }
+
+    if (method === 'POST' && path === `${base}/runs`) {
+      run ??= runWith(turnOf(null, null))
+
+      return json({ run })
+    }
+
+    const verb = path.startsWith(`${base}/ideas/${IDEA}/run/`) ? path.slice(`${base}/ideas/${IDEA}/run/`.length) : null
+    const given = body as { answers?: never[] }
+
+    if (method === 'POST' && run !== null && verb !== null) {
+      const last = run.turns.at(-1)
+
+      if (verb === 'draft' && last !== undefined) {
+        last.drafts = given.answers ?? []
+      } else if (verb === 'answer') {
+        run.turns.push(turnOf(given.answers ?? [], null))
+        run.state = 'working'
+      } else if (verb === 'stop') {
+        run.state = 'stopped'
+      }
+
+      return json({ run })
+    }
+
+    return json({ error: `No fake for ${method} ${path}` }, 404)
+  }
+
+  const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input instanceof Request ? input.url : input), 'http://localhost')
+    const method = init?.method ?? 'GET'
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : null
+
+    sent.push({ method, path: url.pathname, body })
+
+    return handle(method, url.pathname, body)
+  }
+
+  return {
+    fetch,
+    sent,
+    // The requests sent to one of the run's verbs, such as 'answer'.
+    to: (verb: string) => sent.filter(one => one.method === 'POST' && one.path.endsWith(`/run/${verb}`)).map(one => one.body),
+    // The agent's turn ends with `reply`.
+    reply: (reply: RunReply) => {
+      const last = run?.turns.at(-1)
+
+      if (run !== null && last !== undefined) {
+        last.reply = reply
+        last.endedAt = AT
+        last.drafts = reply.questions.map(() => null)
+        run.state = reply.isFinished ? 'finished' : 'waiting'
+      }
+    },
+    get run() {
+      return run
+    },
+  }
+}
+
+export const PROJECT = {
+  slug: SLUG,
+  name: 'app',
+  path: '/repo/app',
+  url: 'https://github.com/acme/app',
+  ideas: [{ id: IDEA, name: 'Offline mode', status: 'grooming', score: 3, linked: [], description: '', added: '2026-12-01', base: { title: '', body: '' }, track: { steps: [], exit: null }, prs: [], commands: [] }],
+} as unknown as Project

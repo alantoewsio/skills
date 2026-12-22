@@ -223,6 +223,10 @@ export const parseIdeas = (json: string, status: IdeaStatus): IdeaRow[] => {
   })
 }
 
+// The skill that builds an Idea: through the spec it links, else from the
+// Idea alone.
+const implementSkill = (idea: IdeaRow): string => (idea.hasSpec ? 'implement-spec-idea' : 'implement-idea')
+
 const GROOMING_STEPS = ['to-spec-idea', 'to-spec-idea-visual', 'to-tickets-idea', 'to-tickets-idea-visual', 'implement-idea']
 
 // The skills that come next for an Idea, by its status: the pane offers each
@@ -236,11 +240,11 @@ export const nextSkills = (idea: IdeaRow): readonly string[] => {
       return ['to-tickets-idea', 'to-tickets-idea-visual', 'implement-idea']
     case 'has-tickets':
       // Tickets made from a spec are built through it.
-      return [idea.hasSpec ? 'implement-spec-idea' : 'implement-idea']
+      return [implementSkill(idea)]
     case 'uat':
       // Plan the acceptance test, or build again: that takes the Idea back
       // to `development` to fix what acceptance found.
-      return ['to-uat-plan-idea', idea.hasSpec ? 'implement-spec-idea' : 'implement-idea']
+      return ['to-uat-plan-idea', implementSkill(idea)]
     default:
       return []
   }

@@ -9,7 +9,7 @@ import { literal } from './commands.ts'
 import type { Command } from './commands.ts'
 import { BUILD_REPLY, CHECK_REPLY, GROOM_REPLY } from './reply.ts'
 import type { ChangeFormat, ReplyFormat } from './reply.ts'
-import { IDEA_STATUSES } from './derive.ts'
+import { IDEA_STATUSES, implementSkill } from './derive.ts'
 import { isClosingStatus } from './shared.ts'
 import type { HarnessId, IdeaState, IdeaStatus, ProposedTicket, RunStage, SpecDraft, StatusChange } from './types.ts'
 
@@ -295,7 +295,7 @@ export const SKILLS = {
   // alone, with the chain the terminal follows (as ideaCommands in derive.ts
   // names it). It goes on from grooming, in a conversation of its own.
   build: {
-    skill: ({ linked }) => (linked.length === 1 ? 'implement-spec-idea' : 'implement-idea'),
+    skill: ({ linked }) => implementSkill(linked),
     args: ({ idea }) => String(idea),
     reply: BUILD_REPLY,
     readCommands: () => [],

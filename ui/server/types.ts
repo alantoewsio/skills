@@ -286,8 +286,22 @@ export type RunReply = {
   // Grooming's end: the shared understanding, in Markdown, given in place of
   // a Round. A later reply's summary revises it; null or absent keeps it.
   summary?: string | null
+  // Grooming's proposed tickets, given in place of a Round when the run
+  // breaks the work into tickets: the board the user approves or revises.
+  // A later reply's board replaces it; null or absent keeps it.
+  tickets?: ProposedTicket[] | null
 }
 
+// One ticket of a proposed board. `key` (T1, T2 ...) names it on the board
+// until it is published; `blockedBy` names the keys that block it, and
+// `wave` is worked out from them by the server: 1 for a ticket nothing
+// blocks, else one more than its latest blocker.
+export type ProposedTicket = { key: string; title: string; body: string; blockedBy: string[]; wave: number }
+
+// A turn that runs one step of a groom run's later stages, rather than a
+// Round: `tickets` breaks the work into a board, and `create-tickets`
+// publishes the board the user approved.
+export type TurnStep = 'tickets' | 'create-tickets'
 // The stages of an Idea's work, as the flyout's rail shows them.
 export type RunStage = 'rounds' | 'prototype' | 'spec' | 'tickets' | 'build' | 'uat'
 
@@ -363,6 +377,8 @@ export type RunTurn = {
   // started none.
   lookups?: Lookup[]
   withdrawn?: Question[]
+  // The stage step this turn runs; absent for a Round's turn.
+  step?: TurnStep
   // What the turn used, sub-agents included, as far as the harness told it.
   // Not in a file saved before it was kept.
   tokens?: Tokens

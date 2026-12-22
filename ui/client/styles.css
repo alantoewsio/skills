@@ -395,3 +395,10 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .build-prompt.is-asked { border-color: var(--warn); }
 .build-prompt-head { display: flex; gap: 6px; align-items: baseline; }
 .build-prompt-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+/* Tickets stage: the board by dependency wave. */
+.waves { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(150px, 1fr); gap: 8px; overflow-x: auto; }
+.wave-head { margin: 0 0 4px; font-size: 11.5px; font-weight: 600; text-transform: uppercase; color: var(--muted); }
+.ticket { border: 1px solid var(--line); border-radius: 6px; margin-bottom: 6px; background: var(--bg); }
+.ticket-trigger { width: 100%; text-align: left; background: none; border: 0; color: var(--text); padding: 6px 8px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.ticket-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ticket-body { padding: 0 8px 6px; font-size: 12.5px; }

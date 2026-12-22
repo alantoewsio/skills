@@ -364,6 +364,11 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .composer-image { color: var(--muted); }
 .qsubmit { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin-top: 10px; }
 .qsubmit-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.badge-new { color: var(--ok); border-color: var(--ok); } .badge-updated { color: var(--warn); border-color: var(--warn); }
+.qrow.is-withdrawn { opacity: .5; padding-left: 26px; } .qrow.is-withdrawn .qrow-open { cursor: default; } .qrow.is-withdrawn .qrow-title { text-decoration: line-through; }
+.qearlier-toggle { align-self: flex-start; } .qearlier-body { border-left: 2px solid var(--line); padding-left: 8px; color: var(--muted); } .qearlier-one + .qearlier-one { margin-top: 6px; }
+.agents { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: 12.5px; } .agents-count { font-weight: 600; }
+.agents-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; } .agents-list li { display: flex; align-items: center; gap: 6px; }
 .qpast { border-bottom: 1px solid var(--line); padding: 4px 0; }
 .qpast-line { text-align: left; }
 .qpast-list { list-style: none; margin: 4px 0 8px; padding: 0 0 0 8px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }

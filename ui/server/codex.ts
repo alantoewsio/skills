@@ -266,6 +266,8 @@ const billingOf = (said: string): Billing => (/using ChatGPT/i.test(said) ? 'sub
 
 export const codex: Harness = {
   id: 'codex',
+  // app-server 0.163.0 has no branched conversation.
+  canBranch: false,
   status: async deps => {
     const about = {
       id: 'codex',

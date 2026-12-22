@@ -251,7 +251,28 @@ export type Change = {
 
 // `id` and `title` come with a skill whose reply format gives them, as
 // grooming's does: an id such as `Q4` stays the question's across Rounds.
-export type Question = { id?: string; title?: string; text: string; recommended: string; choices: string[]; change: Change | null }
+// A Lookup that revised the open Round marks what it changed: `new` for a
+// question it added, `updated` for one it revised, whose `earlier` wordings,
+// oldest first, stay to be read.
+export type Question = {
+  id?: string
+  title?: string
+  text: string
+  recommended: string
+  choices: string[]
+  change: Change | null
+  mark?: 'new' | 'updated'
+  earlier?: Wording[]
+}
+
+// How a question was worded before a Lookup revised it.
+export type Wording = { title?: string; text: string; recommended: string; choices: string[] }
+
+// A Lookup: a fact-finding branch of the run, started with the Round it may
+// revise. It is running while `endedAt` is null; `error` says why one ended
+// without changing anything. `changes` says, for the run's next turn, what
+// it changed in the Round.
+export type Lookup = { id: string; label: string; startedAt: string; endedAt: string | null; error: string | null; changes?: string }
 
 // Every reply of an agent, whatever the skill. Its questions are one Round.
 // `info`, in a reply format that has it, is the Markdown the run says that is
@@ -334,6 +355,11 @@ export type RunTurn = {
   // The answers given so far to this reply's questions, one per question.
   drafts: Drafts
   error: RunError | null
+  // The Lookups started with this turn's Round, and the questions they
+  // withdrew from it, shown greyed and never sent. Absent on a turn that
+  // started none.
+  lookups?: Lookup[]
+  withdrawn?: Question[]
   // What the turn used, sub-agents included, as far as the harness told it.
   // Not in a file saved before it was kept.
   tokens?: Tokens
@@ -367,7 +393,8 @@ export type SkillRun = {
 
 // Why a run didn't start. `off` leads to Settings; `billing` asks the user,
 // who may start it anyway.
-export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea'; error: string }
+// `lookups`: Lookups of the open Round still run, so it may yet change.
+export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea' | 'lookups'; error: string }
 
 // An Idea's latest run, if it has one, and the ended runs of its chain
 // before it, oldest first. `problem` says why a saved one can't be shown.

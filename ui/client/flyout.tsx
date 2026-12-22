@@ -11,7 +11,7 @@ import { createResizableController, Resizable, ResizableHandle, ResizablePanel }
 
 import { useHarnesses, useIdeaRun } from './api.ts'
 import { Button, ProjectFiles } from './components.tsx'
-import { chatGroups, openRound, roundsOf, summaryOf } from './grooming.ts'
+import { chatGroups, openRound, roundsOf, runningLookups, summaryOf } from './grooming.ts'
 import { OpenRound, PastRound } from './questions.tsx'
 import { href } from './router.ts'
 import { ChatField, SideChat } from './side-chat.tsx'
@@ -352,7 +352,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
         </div>
       </header>
       <div className="fly-body">
-        <Rail reached={['rounds']} current={stage} busy={run?.state === 'working' ? ['rounds'] : []} onPick={setStage} />
+        <Rail reached={['rounds']} current={stage} busy={run?.state === 'working' || runningLookups(run?.turns.at(-1)).length > 0 ? ['rounds'] : []} onPick={setStage} />
         {/* Images in replies may show the project's own files. */}
         <ProjectFiles value={project.slug}>
           <Sections

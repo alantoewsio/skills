@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { Composer } from '../composer.tsx'
 import { GroomingFlyout } from '../flyout.tsx'
 import { IdeaRow } from '../views.tsx'
-import { ask, fakeApi, IDEA, NO_TOKENS, PROJECT, roundOf, runWith, turnOf } from './fake-api.ts'
+import { ask, fakeApi, IDEA, lookupOf, NO_TOKENS, PROJECT, roundOf, runWith, turnOf } from './fake-api.ts'
 
 const ROUND_1 = roundOf('Idea #42 **Offline mode**.', ask('Q1', 'Offline first'), ask('Q2', 'Which store', { recommended: 'SQLite' }), ask('Q3', 'Sync how'))
 const ROUND_2 = roundOf('Settled: SQLite.', ask('Q4', 'Ship when'))
@@ -682,4 +682,123 @@ test('a message the run was sent shows in the group of the Round it was said in,
 
   expect(within(group).getByRole('button', { name: 'Round 1' })).toBeTruthy()
   expect(entry.closest('.chat-you')).not.toHaveTextContent('queued')
+})
+
+// ---------------------------------------------------------------- Lookups
+
+const AT = '2026-12-22T12:00:00.000Z'
+const submit = () => within(rounds()).getByRole('button', { name: 'Submit' })
+const poll = () => act(() => vi.advanceTimersByTimeAsync(1100))
+
+// Round 1 with two Lookups still running.
+const looking = () => {
+  const turn = turnOf(null, structuredClone(ROUND_1))
+
+  turn.lookups = [lookupOf('l1', 'Read the ADRs'), lookupOf('l2', 'Search past Ideas')]
+
+  return runWith(turn)
+}
+
+test('while Lookups run, the foot of the Round counts them, each with its label and running time, and Submit waits', async () => {
+  vi.setSystemTime(new Date('2026-12-22T12:01:05.000Z'))
+  mount(looking())
+  const u = user()
+
+  await screen.findByText('Offline first')
+  const agents = screen.getByRole('list', { name: 'Running agents' })
+  const items = within(agents).getAllByRole('listitem')
+
+  expect(screen.getByText('2 agents running')).toHaveAttribute('aria-live', 'polite')
+  expect(items[0]).toHaveTextContent('Read the ADRs')
+  expect(items[0]).toHaveTextContent('1:05')
+  expect(items[1]).toHaveTextContent('Search past Ideas')
+
+  for (const id of ['Q1', 'Q2', 'Q3']) {
+    await u.click(accept(id))
+  }
+
+  expect(submit()).toBeDisabled()
+  expect(within(rounds()).getByText('Waiting for 2 Lookups')).toBeTruthy()
+
+  api.change(turn => {
+    turn.lookups = turn.lookups?.map(one => ({ ...one, endedAt: AT }))
+  })
+  await poll()
+  await waitFor(() => expect(submit()).toBeEnabled())
+  expect(screen.queryByRole('list', { name: 'Running agents' })).toBeNull()
+  expect(within(rounds()).queryByText(/Waiting for/)).toBeNull()
+})
+
+test('a revised question is marked updated, its tick cleared, the typed answer kept, and its earlier wording collapsed and disabled', async () => {
+  mount(looking())
+  const u = user()
+
+  await screen.findByText('Offline first')
+  await u.click(accept('Q1'))
+  await u.click(accept('Q3'))
+  await u.click(row('Q2'))
+  await u.type(screen.getByRole('textbox', { name: 'Your answer to Q2' }), 'Files')
+  await u.click(screen.getByRole('button', { name: 'Close Q2' }))
+  await act(() => vi.advanceTimersByTimeAsync(600))
+
+  // A Lookup ends: the server revised Q1 and Q2 and kept what was typed.
+  api.change(turn => {
+    const [q1, q2] = turn.reply?.questions ?? []
+
+    turn.reply!.questions[0] = { ...ask('Q1', 'Offline first, on every page'), mark: 'updated', earlier: [{ title: q1!.title, text: q1!.text, recommended: q1!.recommended, choices: q1!.choices }] }
+    turn.reply!.questions[1] = { ...ask('Q2', 'Which store, and where'), mark: 'updated', earlier: [{ title: q2!.title, text: q2!.text, recommended: q2!.recommended, choices: q2!.choices }] }
+    turn.drafts = [null, { kind: 'text', text: 'Files' }, { kind: 'accepted' }]
+    turn.lookups = turn.lookups?.map(one => (one.id === 'l1' ? { ...one, endedAt: AT } : one))
+  })
+  await poll()
+
+  await waitFor(() => expect(row('Q1')).toHaveTextContent('Offline first, on every page'))
+  expect(row('Q1')).toHaveTextContent('updated')
+  expect(accept('Q1')).not.toBeChecked()
+  expect(row('Q2')).toHaveTextContent('updated')
+  expect(row('Q2')).toHaveTextContent('✎ You: Files')
+  // What the Lookup left alone keeps what was given here.
+  expect(accept('Q3')).toBeChecked()
+  expect(row('Q3')).not.toHaveTextContent('updated')
+
+  await u.click(row('Q1'))
+  const earlier = screen.getByRole('button', { name: 'Earlier wording' })
+
+  expect(earlier).toHaveAttribute('aria-expanded', 'false')
+  await u.click(earlier)
+  expect(earlier).toHaveAttribute('aria-expanded', 'true')
+  const before = screen.getByRole('group', { name: 'Earlier wording of Q1' })
+
+  expect(before).toHaveAttribute('aria-disabled', 'true')
+  expect(before).toHaveTextContent('Offline first')
+  expect(before).toHaveTextContent('Yes to offline first')
+  expect(within(before).queryByRole('checkbox')).toBeNull()
+  expect(within(before).queryByRole('textbox')).toBeNull()
+  // The card stays open.
+  expect(screen.getByRole('button', { name: 'Offline first, on every page', expanded: true })).toBeTruthy()
+})
+
+test('a question a Lookup added is marked new; a withdrawn one stays greyed and is never sent', async () => {
+  const turn = turnOf(null, roundOf('', ask('Q1', 'Offline first'), ask('Q2', 'Which store'), { ...ask('Q4', 'Migrate old data'), mark: 'new' }))
+
+  turn.withdrawn = [ask('Q3', 'Sync how')]
+  turn.drafts = [null, null, null]
+  mount(runWith(turn))
+  const u = user()
+
+  await screen.findByText('Offline first')
+  expect(row('Q4')).toHaveTextContent('new')
+  const gone = screen.getByText('Sync how').closest('li')
+
+  expect(gone).toHaveAttribute('aria-disabled', 'true')
+  expect(gone).toHaveTextContent('withdrawn')
+  expect(screen.queryByRole('checkbox', { name: 'Accept Q3' })).toBeNull()
+
+  for (const id of ['Q1', 'Q2', 'Q4']) {
+    await u.click(accept(id))
+  }
+
+  await u.click(submit())
+  await waitFor(() => expect(api.to('answer')).toHaveLength(1))
+  expect(api.to('answer')[0]).toMatchObject({ answers: [{ kind: 'accepted' }, { kind: 'accepted' }, { kind: 'accepted' }] })
 })

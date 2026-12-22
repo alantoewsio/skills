@@ -1,7 +1,7 @@
 // What the grooming flyout shows, worked out from a groom run's data alone:
 // its Rounds, what the user has given each question so far, and the Side
 // chat's groups. Nothing here parses the agent's Markdown into questions.
-import type { Answer, Draft, Question, RunTurn, SkillRun } from '../server/types.ts'
+import type { Answer, Draft, Lookup, Question, RunTurn, SkillRun } from '../server/types.ts'
 
 // What the user has given one question: the accept box, and the text in its
 // answer field, which a ticked box hides and keeps.
@@ -43,6 +43,9 @@ export const roundsOf = (run: SkillRun): Round[] =>
 
     return questions.length === 0 || (next !== undefined && next.answers === null) ? [] : [{ n: roundAt(run, at), turn, questions, sent: next?.answers ?? null }]
   })
+
+// The Lookups of a turn's Round still running, which may yet change it.
+export const runningLookups = (turn: RunTurn | undefined): Lookup[] => (turn?.lookups ?? []).filter(one => one.endedAt === null)
 
 export const openRound = (run: SkillRun): Round | undefined => (run.state === 'waiting' ? roundsOf(run).find(round => round.sent === null) : undefined)
 

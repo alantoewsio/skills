@@ -22,7 +22,7 @@ import {
 } from './derive.ts'
 import type { NativeLink, NativeLinks } from './derive.ts'
 import type { Deps, RunResult } from './deps.ts'
-import { parseRemote } from './registry.ts'
+import { parseRemote, repoOf } from './registry.ts'
 import { syncShippedScript } from './skills.ts'
 import type { Entry } from './registry.ts'
 import type {
@@ -491,7 +491,7 @@ export const loadPrDetail = async (deps: Deps, entry: Entry, number: number): Pr
   const [view, diff, lines] = await Promise.all([
     ok(deps, path, ['gh', 'pr', 'view', String(number), '--json', 'comments,reviews,files']),
     maybe(deps, path, ['gh', 'pr', 'diff', String(number)], ''),
-    maybe(deps, path, ['gh', 'api', `repos/${entry.owner}/${entry.repo}/pulls/${number}/comments`, '--paginate'], '[]'),
+    maybe(deps, path, ['gh', 'api', `repos/${repoOf(entry)}/pulls/${number}/comments`, '--paginate'], '[]'),
   ])
   const raw = json<RawView>(view, { comments: [], reviews: [], files: [] })
   // --paginate joins pages as `][`.

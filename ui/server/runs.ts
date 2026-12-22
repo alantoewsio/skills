@@ -19,6 +19,7 @@ import { checksOf, checksText, failing, mergeBuild } from './merge.ts'
 import type { MergeEnd } from './merge.ts'
 import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
 import type { FoundIdea } from './project.ts'
+import { repoOf } from './registry.ts'
 import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
 import { ANSWER_LENGTH, ATTACHMENT_MOST, attachmentProblem, attachmentType, boardOf, isImageType, prototypeBranch, prototypeFolder, prototypesOf, specOf } from './shared.ts'
@@ -627,7 +628,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
   const targetOf = async (entry: Entry, idea: number): Promise<SkillTarget> => ({
     idea,
-    repo: `${entry.owner}/${entry.repo}`,
+    repo: repoOf(entry),
     releasesRepo: await releasesRepo(deps, entry.path),
     pluginRoot: deps.pluginRoot,
   })

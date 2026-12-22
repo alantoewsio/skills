@@ -7,6 +7,7 @@
 
 import type { Deps } from './deps.ts'
 import { ideaLabels, loadIdea } from './project.ts'
+import { repoOf } from './registry.ts'
 import type { Entry } from './registry.ts'
 import { singleStatus, statusCommands } from './skills.ts'
 import type { MergeProblem, PrCheck, SkillRun } from './types.ts'
@@ -19,7 +20,7 @@ export type ChecksRead = { checks: PrCheck[] } | { error: string }
 // non-zero when one fails or is pending, and still prints them; with none at
 // all it says so, and there is nothing to wait for.
 export const checksOf = async (deps: Deps, entry: Entry, pr: number): Promise<ChecksRead> => {
-  const read = await deps.run(['gh', 'pr', 'checks', String(pr), '--repo', `${entry.owner}/${entry.repo}`, '--json', 'name,state,bucket,link'], { cwd: entry.path })
+  const read = await deps.run(['gh', 'pr', 'checks', String(pr), '--repo', repoOf(entry), '--json', 'name,state,bucket,link'], { cwd: entry.path })
 
   try {
     const parsed: unknown = JSON.parse(read.stdout)
@@ -53,7 +54,7 @@ const METHODS = [
 // (`viewerDefaultMergeMethod`) is theirs, not the repo's, and does not
 // count. Null when it can't be read.
 const mergeFlag = async (deps: Deps, entry: Entry): Promise<string | null> => {
-  const read = await deps.run(['gh', 'repo', 'view', `${entry.owner}/${entry.repo}`, '--json', 'mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed'], { cwd: entry.path })
+  const read = await deps.run(['gh', 'repo', 'view', repoOf(entry), '--json', 'mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed'], { cwd: entry.path })
   let repo: Record<string, unknown>
 
   try {
@@ -69,7 +70,7 @@ const mergeFlag = async (deps: Deps, entry: Entry): Promise<string | null> => {
 
 // The commit at the pull request's head; null when it can't be read.
 const headOf = async (deps: Deps, entry: Entry, pr: number): Promise<string | null> => {
-  const read = await deps.run(['gh', 'pr', 'view', String(pr), '--repo', `${entry.owner}/${entry.repo}`, '--json', 'headRefOid'], { cwd: entry.path })
+  const read = await deps.run(['gh', 'pr', 'view', String(pr), '--repo', repoOf(entry), '--json', 'headRefOid'], { cwd: entry.path })
 
   try {
     const { headRefOid } = JSON.parse(read.stdout) as { headRefOid?: unknown }
@@ -114,7 +115,7 @@ export const mergeBuild = async (deps: Deps, entry: Entry, run: SkillRun & { pr:
     return { reason: 'merge', error: `The repo's merge methods couldn't be read, so #${pr} wasn't merged.` }
   }
 
-  const merged = await deps.run(['gh', 'pr', 'merge', String(pr), '--repo', `${entry.owner}/${entry.repo}`, flag, '--match-head-commit', head], { cwd: entry.path })
+  const merged = await deps.run(['gh', 'pr', 'merge', String(pr), '--repo', repoOf(entry), flag, '--match-head-commit', head], { cwd: entry.path })
 
   if (merged.code !== 0) {
     return { reason: 'merge', error: `GitHub didn't merge #${pr}: ${merged.stderr.trim() || 'gh pr merge failed'}` }

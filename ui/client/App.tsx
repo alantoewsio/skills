@@ -7,6 +7,10 @@ import { useProject, useProjects, useRunsOverview } from './api.ts'
 import type { Project, ProjectSummary, RunsAtAGlance } from './api.ts'
 import { AddIdeaButton, Button, CopyCommand, FileIssueButton, FileIssueDialog, Filter, ItemList, Pager, ProjectSearch, ProjectTabs, behindText, useProjectDirectory } from './components.tsx'
 import { GROOM, GroomingFlyout, PageWithFlyout } from './flyout.tsx'
+import { BUILD } from './build.tsx'
+
+// The skills whose runs the grooming flyout shows.
+const isInFlyout = (skill: string | undefined): boolean => skill === GROOM || skill === BUILD
 import { go, href, useRoute } from './router.ts'
 import type { Section } from './router.ts'
 import { SettingsBlock } from './settings.tsx'
@@ -405,8 +409,9 @@ function IdeaSplit({ project, id, runs, onOpenPr, onGroom }: {
             project={project}
             idea={idea}
             onOpenPr={onOpenPr}
-            isGrooming={runs.unfinished.get(idea.id)?.skill === GROOM}
-            onGroom={() => onGroom(idea.id, runs.unfinished.get(idea.id)?.skill !== GROOM)}
+            // A Build goes on from grooming, in the same flyout.
+            isGrooming={isInFlyout(runs.unfinished.get(idea.id)?.skill)}
+            onGroom={() => onGroom(idea.id, !isInFlyout(runs.unfinished.get(idea.id)?.skill))}
           />
         ) : (
           <p className="empty">Pick an Idea.</p>

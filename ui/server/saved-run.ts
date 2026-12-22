@@ -22,6 +22,11 @@ const orNull =
   (check: Check): Check =>
   value =>
     value === null || check(value)
+// Kept only by some runs, such as a Build's.
+const optional =
+  (check: Check): Check =>
+  value =>
+    value === undefined || check(value)
 const listOf =
   (check: Check): Check =>
   value =>
@@ -73,6 +78,7 @@ const isTurnOf = (idea: number): Check => {
       }),
     ),
     error: orNull(shaped({ source: isText, message: isText })),
+    prompts: optional(listOf(shaped({ id: isText, tool: isText, text: isText, askedAt: isDate, answer: value => value === null || value === 'allowed' || value === 'denied', answeredAt: orNull(isDate) }))),
   })
 }
 
@@ -90,6 +96,8 @@ const parseRun = (run: unknown, idea: number, skills: SkillRegistry): SkillRun |
     startedAt: isDate,
     endedAt: orNull(isDate),
     turns: value => Array.isArray(value) && value.length > 0 && value.every(isTurnOf(idea)),
+    worktree: optional(shaped({ path: isText, branch: isText, base: isText })),
+    pr: optional(orNull(shaped({ number: Number.isSafeInteger, url: isText }))),
   })
 
   return isRun(run) && isObject(run) ? ({ ...run, isBillingAccepted: run.isBillingAccepted === true } as SkillRun) : null

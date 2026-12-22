@@ -365,3 +365,9 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .stage h3 { margin: 4px 0 6px; font-size: 14px; }
 .stage-summary { border-color: var(--idea); }
 .stage-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+/* Build: its permission prompts, each a question to allow or deny. */
+.build-prompts { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 6px; }
+.build-prompt { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.build-prompt.is-asked { border-color: var(--warn); }
+.build-prompt-head { display: flex; gap: 6px; align-items: baseline; }
+.build-prompt-text { overflow-wrap: anywhere; white-space: pre-wrap; }

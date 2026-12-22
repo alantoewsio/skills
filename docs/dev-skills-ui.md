@@ -42,6 +42,8 @@ The questions a Skill run asks together are a **Round**. Check asks one at a tim
 
 Your answers are saved as you type, so a reload or a restarted server finds the Round where you left it. **Close** leaves the run going: the Idea's row then reads something like "Grooming: Round 1, 5 unanswered", and a click on it, or **Open grooming** on the Idea's page, opens the flyout again. **Stop** asks before it ends the run. For now the groom run only reads: it moves no status and edits no file.
 
+**Build it**, on the Shared understanding card, starts a Build run: `/implement-spec-idea` when the Idea links a spec, `/implement-idea` otherwise, in a conversation of its own. It ends the groom run, and the flyout's rail moves on to the **Build** stage; **Rounds** still shows the grooming. Build works in a git worktree of its own on the branch `build/idea-<n>`, made from the default branch, so your working copy is never touched. Unlike every other Skill run, it keeps your harness's own tools, shell and sub-agents included, under its sandbox and your own permission rules, and each permission prompt shows in the Build stage to **Allow** or **Deny**; the Idea's row says how many are waiting. When Build has opened its pull request, the Idea moves to `uat`. On Codex, Build it is disabled and says why: Codex's shell can't yet run under the same guard.
+
 ## When to reach for it
 
 - You want to look over a project's state without spending a chat turn on it: what is open, what CI said, what shipped since the last release.
@@ -136,4 +138,5 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 - After **Accept**, the Idea's status and track on the page change without a reload.
 - After `/dev-skills-ui stop` and `/dev-skills-ui` again, a check that was waiting for your answer is still there, at the same question.
 - **Groom** on an Idea opens the flyout with the first Round, and after you close it, the Idea's row says which Round is waiting and how many questions are unanswered.
+- **Build it** moves the flyout to the Build stage, each command Build's harness would ask you about waits there for **Allow** or **Deny**, and once its pull request is open the Idea reads `uat`.
 - Opening the address from another browser, without the token, is refused.

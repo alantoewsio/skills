@@ -4,9 +4,10 @@
 // its latest, is unfinished. A run is saved after every change, so a reload, a
 // second tab or the next server reads the same one.
 
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
+import { afterBuildTurn, projectKey, worktreeFor } from './build.ts'
 import type { Command } from './commands.ts'
 import type { Deps } from './deps.ts'
 import type { Harness, RunningTurn, TurnEnd, TurnRequest } from './harness.ts'
@@ -17,7 +18,7 @@ import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
 import { ANSWER_LENGTH } from './shared.ts'
 import { readSettings } from './settings.ts'
-import { isAsChanged, isRunnable, singleStatus, SKILLS } from './skills.ts'
+import { isAsChanged, isRunnable, singleStatus, skillOf, SKILLS } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
 import type { Answer, Change, Draft, Drafts, HarnessId, IdeaState, RunnableSkill, RunRead, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Written } from './types.ts'
 
@@ -220,7 +221,7 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], t
   }
 
   if (answers === null) {
-    return { skill: skill.skill, args: skill.args(target) }
+    return { skill: skillOf(skill, turn.before), args: skill.args(target) }
   }
 
   return {
@@ -254,22 +255,37 @@ const draftFor = (question: Question, open: RunTurn | undefined): Answer | null 
   return open?.drafts[at] ?? null
 }
 
-// The Round a run is at, and how much of it has no answer yet. A turn that
-// starts from answers starts the next Round; a reply without finishing
-// keeps the same one.
+// The Round a run is at, and how much of it has no answer yet: questions
+// while it waits, permission prompts while it works. A turn that starts from
+// answers starts the next Round; a reply without finishing keeps the same one.
 const whereAt = (run: SkillRun): { round: number; unanswered: number } => {
   const round = 1 + run.turns.slice(1).filter(turn => turn.answers !== null).length
   const last = run.turns.at(-1)
+  const unanswered =
+    run.state === 'waiting'
+      ? (last?.drafts ?? []).filter(draft => draft === null).length
+      : run.state === 'working'
+        ? (last?.prompts ?? []).filter(prompt => prompt.answer === null).length
+        : 0
 
-  return { round, unanswered: run.state === 'waiting' ? (last?.drafts ?? []).filter(draft => draft === null).length : 0 }
+  return { round, unanswered }
+}
+
+export type PermitRequest = { id: string; prompt: string; isAllowed: boolean }
+
+// Exactly a run, one of its prompts and a yes or a no.
+export const parsePermit = (raw: unknown): PermitRequest | null => {
+  if (typeof raw !== 'object' || raw === null) {
+    return null
+  }
+
+  const { id, prompt, allow, ...rest } = raw as Record<string, unknown>
+
+  return Object.keys(rest).length === 0 && typeof id === 'string' && typeof prompt === 'string' && typeof allow === 'boolean' ? { id, prompt, isAllowed: allow } : null
 }
 
 // Projects are kept by folder, as in settings.ts: a slug is given out again.
-const folderOf = (dataDir: string, entry: Entry): string => {
-  const folder = entry.path.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase()
-
-  return join(dataDir, 'skill-runs', createHash('sha256').update(folder).digest('hex').slice(0, 16))
-}
+const folderOf = (dataDir: string, entry: Entry): string => join(dataDir, 'skill-runs', projectKey(entry))
 
 const pathOf = (dataDir: string, entry: Entry, idea: number): string => join(folderOf(dataDir, entry), `idea-${idea}.json`)
 
@@ -525,10 +541,17 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       void save(path, run).catch(() => undefined)
     }
 
+    const onPermission = ({ id, tool, text }: { id: string; tool: string; text: string }) => {
+      turn.prompts = [...(turn.prompts ?? []), { id, tool, text, askedAt: now(), answer: null, answeredAt: null }]
+      void save(path, run).catch(() => undefined)
+    }
+
     working.turn = harnessOf(run.harness).turn(
       deps,
       {
-        cwd: entry.path,
+        // A Build works in its own worktree, never in the project's folder.
+        cwd: run.worktree?.path ?? entry.path,
+        ...(skill.tools === 'own' ? { tools: 'own' as const } : {}),
         model: run.model,
         conversation: run.conversation,
         // The answers are to the last Round asked before this turn.
@@ -544,6 +567,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
           void save(path, run).catch(() => undefined)
         },
         onStep,
+        onPermission,
       },
     )
 
@@ -553,6 +577,14 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         // When it was stopped, `stop` settles and saves it.
         if (!working.isStopping) {
           await settle(working, turn, end, entry, target)
+        }
+
+        // A Build may have written anything: what it opened is read back.
+        if (!working.isStopping && skill.tools === 'own' && turn.reply !== null) {
+          await afterBuildTurn(deps, entry, run).catch(() => undefined)
+          const found = await look(entry, run.idea)
+
+          turn.written = typeof found === 'string' ? { idea: null, error: found, isAsAccepted: false } : { idea: found, error: null, isAsAccepted: singleStatus(found) === 'uat' }
         }
 
         if (!working.isStopping) {
@@ -673,6 +705,15 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       return harness
     }
 
+    const wanted = skills[skill]
+
+    if (wanted?.harnesses !== undefined && !wanted.harnesses.includes(harness.id)) {
+      return {
+        reason: 'not-ready',
+        error: `Build can't run on ${harness.id === 'codex' ? 'Codex' : harness.id} yet: its shell can't run there under the same guard. Choose Claude for Skill runs in Settings.`,
+      }
+    }
+
     const unready = await readiness(harness, isBillingAccepted)
 
     if (unready !== null) {
@@ -689,6 +730,13 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       return { reason: 'idea', error: `#${idea} was merged into another Idea, so it has no status to check.` }
     }
 
+    // Made before anything ends, so a Build that can't start leaves the chain as it is.
+    const worktree = wanted?.tools === 'own' ? await worktreeFor(deps, entry, idea) : null
+
+    if (typeof worktree === 'string') {
+      return { reason: 'not-ready', error: worktree }
+    }
+
     const run: SkillRun = {
       id: randomUUID(),
       skill,
@@ -701,6 +749,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       startedAt: now(),
       endedAt: null,
       turns: [],
+      ...(worktree === null ? {} : { worktree, pr: null }),
     }
 
     if (latest !== null && isGoingOn && !isEnded(latest)) {
@@ -974,6 +1023,33 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     }
   }
 
+  // The user's answer to a permission prompt of the turn at work. `stale`
+  // when that turn has no such prompt still asked.
+  const permit = (entry: Entry, idea: number, { id, prompt, isAllowed }: PermitRequest): Promise<SkillRun | null | 'stale'> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+
+    return inOrder(path, async () => {
+      const run = await find(entry, idea, id)
+      const working = live.get(path)
+      const asked = run?.turns.at(-1)?.prompts?.find(one => one.id === prompt)
+
+      if (run === null) {
+        return null
+      }
+
+      if (working === undefined || working.run !== run || working.turn?.permit === undefined || asked === undefined || asked.answer !== null) {
+        return 'stale'
+      }
+
+      working.turn.permit(prompt, isAllowed)
+      asked.answer = isAllowed ? 'allowed' : 'denied'
+      asked.answeredAt = now()
+      await save(path, run)
+
+      return run
+    })
+  }
+
   // Ends every program at work, for a server that is stopping. Their runs
   // stay saved as they are, so the next server finds them interrupted.
   const close = async (): Promise<void> => {
@@ -988,5 +1064,5 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     await Promise.allSettled([...queues.values(), ...saves.values()])
   }
 
-  return { read: open, overview, start, answer, draft, reply, retry, stop, decline, close, isWorking: () => live.size > 0 }
+  return { read: open, overview, start, answer, draft, reply, retry, stop, decline, permit, close, isWorking: () => live.size > 0 }
 }

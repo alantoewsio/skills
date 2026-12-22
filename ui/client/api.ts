@@ -233,7 +233,8 @@ export const useRunsOverview = (slug: string): RunsAtAGlance => {
 
   return React.useMemo(
     () => ({
-      waiting: new Set(shown?.unfinished.filter(run => run.state === 'waiting').map(run => run.idea)),
+      // Waiting on the user: a Round, or a Build's permission prompt.
+      waiting: new Set(shown?.unfinished.filter(run => run.state === 'waiting' || run.unanswered > 0).map(run => run.idea)),
       unfinished: new Map(shown?.unfinished.map(run => [run.idea, run])),
     }),
     [shown],
@@ -245,8 +246,10 @@ export const useRunsOverview = (slug: string): RunsAtAGlance => {
 export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'check') => {
   const base = `/_/api/projects/${encodeURIComponent(slug)}`
   const path = `${base}/ideas/${idea}/run`
-  const { data, error } = useResource<{ run: SkillRun | null; problem: string | null }>(path)
+  const { data, error } = useResource<{ run: SkillRun | null; earlier?: SkillRun[]; problem: string | null }>(path)
   const [shown, setShown] = React.useState<SkillRun | null>(null)
+  // The ended runs of its chain before it, oldest first, as last read.
+  const [earlier, setEarlier] = React.useState<SkillRun[]>([])
   // Counts what was shown, so an answer that took longer than the next one
   // is dropped.
   const version = React.useRef(0)
@@ -259,6 +262,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
   React.useEffect(() => {
     if (data !== null) {
       show(data.run)
+      setEarlier(data.earlier ?? [])
     }
   }, [data])
 
@@ -277,8 +281,13 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     const timer = setInterval(() => {
       const asked = version.current
 
-      read<{ run: SkillRun | null }>(path).then(
-        ({ run }) => version.current === asked && show(run),
+      read<{ run: SkillRun | null; earlier?: SkillRun[] }>(path).then(
+        ({ run, earlier: before }) => {
+          if (version.current === asked) {
+            show(run)
+            setEarlier(before ?? [])
+          }
+        },
         // The server may be restarting: the next read tells.
         () => undefined,
       )
@@ -304,7 +313,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     }
   }
 
-  const tell = async (verb: 'stop' | 'decline', body: Record<string, unknown>): Promise<boolean> => {
+  const tell = async (verb: 'stop' | 'decline' | 'permit', body: Record<string, unknown>): Promise<boolean> => {
     const { problem } = await send(`${path}/${verb}`, body)
 
     if (problem !== undefined) {
@@ -339,8 +348,21 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     error,
     // Why the Idea's saved run can't be shown.
     problem: shown === null ? (data?.problem ?? null) : null,
-    // The problem, when it didn't start.
-    start: async (isBillingAccepted: boolean) => (await send(`${base}/runs`, { skill, idea, isBillingAccepted })).problem ?? null,
+    earlier,
+    // The problem, when it didn't start. `other` starts that skill instead,
+    // as Build it does from a groom run; the run it ended joins `earlier`.
+    start: async (isBillingAccepted: boolean, other: RunnableSkill = skill) => {
+      const before = shown
+      const { problem } = await send(`${base}/runs`, { skill: other, idea, isBillingAccepted })
+
+      if (problem === undefined && before !== null && before.skill !== other) {
+        invalidate()
+      }
+
+      return problem ?? null
+    },
+    // Allows or denies a permission prompt of the turn at work.
+    permit: (run: SkillRun, prompt: string, allow: boolean) => tell('permit', { id: run.id, prompt, allow }),
     stop: (run: SkillRun) => tell('stop', { id: run.id }),
     // Tries a turn that was cut off or failed again. The problem, when nothing was started.
     retry: async (run: SkillRun, isBillingAccepted: boolean) => (await send(`${path}/retry`, { id: run.id, round: run.turns.length, isBillingAccepted })).problem ?? null,

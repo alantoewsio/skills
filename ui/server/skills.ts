@@ -6,11 +6,11 @@
 import { join } from 'node:path'
 
 import type { Command } from './commands.ts'
-import { CHECK_REPLY, GROOM_REPLY } from './reply.ts'
+import { BUILD_REPLY, CHECK_REPLY, GROOM_REPLY } from './reply.ts'
 import type { ChangeFormat, ReplyFormat } from './reply.ts'
 import { IDEA_STATUSES } from './derive.ts'
 import { isClosingStatus } from './shared.ts'
-import type { Change, IdeaState, IdeaStatus } from './types.ts'
+import type { Change, HarnessId, IdeaState, IdeaStatus } from './types.ts'
 
 export type SkillTarget = {
   idea: number
@@ -22,8 +22,8 @@ export type SkillTarget = {
 }
 
 export type SkillEntry = {
-  // The plugin's skill.
-  skill: string
+  // The plugin's skill, or the one for the Idea as it is when the run starts.
+  skill: string | ((idea: IdeaState) => string)
   args: (target: SkillTarget) => string
   reply: ReplyFormat
   // What a turn may run until the user accepts a proposal: nothing here writes.
@@ -43,6 +43,13 @@ export type SkillEntry = {
   // it joins the chain and ends that run if it is unfinished. Started after
   // any other, it starts a new chain once the last run has ended.
   follows: readonly string[]
+  // 'own': the run keeps the harness's own tools, shell and sub-agents
+  // included, in a worktree of its own made from the default branch, and
+  // asks the user for each permission prompt (ADR 0011). Its commands and
+  // skills above then hold nothing back.
+  tools?: 'own'
+  // The harnesses it can run on; left out, every one.
+  harnesses?: readonly HarnessId[]
 }
 
 // Every skill the UI can run, by the name the browser gives it.
@@ -91,7 +98,7 @@ const ideaReadCommands = ({ idea, repo, releasesRepo, pluginRoot }: SkillTarget)
 const IDEA_LABELS = ['idea', ...IDEA_STATUSES.map(status => `idea:${status}`)]
 
 // The write commands of the tracker doc's "Set status", for one move.
-const statusCommands = ({ idea, to }: Change, { statuses, isOpen }: IdeaState, labels: readonly string[]): Command[] => {
+export const statusCommands = ({ idea, to }: Change, { statuses, isOpen }: IdeaState, labels: readonly string[]): Command[] => {
   const id = String(idea)
   const label = `idea:${to}`
 
@@ -156,6 +163,26 @@ export const SKILLS = {
     writeSkills: [],
     follows: [],
   },
+  // Build it: implements the Idea from its spec and tickets, or from the Idea
+  // alone, with the chain the terminal follows (as ideaCommands in derive.ts
+  // names it). It goes on from grooming, in a conversation of its own.
+  build: {
+    skill: ({ linked }) => (linked.length === 1 ? 'implement-spec-idea' : 'implement-idea'),
+    args: ({ idea }) => String(idea),
+    reply: BUILD_REPLY,
+    readCommands: () => [],
+    readSkills: [],
+    change: () => NO_CHANGE,
+    writeCommands: () => [],
+    writeSkills: [],
+    follows: ['groom'],
+    tools: 'own',
+    // On Codex its shell can't yet run under the same guard through app-server.
+    harnesses: ['claude'],
+  },
 } satisfies SkillRegistry
+
+// The skill an entry runs for the Idea as it is.
+export const skillOf = (entry: SkillEntry, idea: IdeaState): string => (typeof entry.skill === 'string' ? entry.skill : entry.skill(idea))
 
 export const isRunnable = (name: unknown, skills: SkillRegistry = SKILLS): name is string => typeof name === 'string' && Object.hasOwn(skills, name)

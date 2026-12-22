@@ -325,7 +325,25 @@ export type RunTurn = {
   // The answers given so far to this reply's questions, one per question.
   drafts: Drafts
   error: RunError | null
+  // What the harness asked the user's leave for while the turn ran, in
+  // order: a Build's permission prompts (ADR 0011). None on any other run.
+  prompts?: PermissionPrompt[]
 }
+
+// A permission prompt of a Build's harness, shown as a question to approve
+// or deny. `text` says what the tool would do; null `answer` is still asked.
+export type PermissionPrompt = {
+  id: string
+  tool: string
+  text: string
+  askedAt: string
+  answer: 'allowed' | 'denied' | null
+  answeredAt: string | null
+}
+
+// A Build's own worktree: its folder, its branch, and the commit it was made
+// from, which its lines are counted against.
+export type BuildWorktree = { path: string; branch: string; base: string }
 
 // A Skill run as it is saved and as the page reads it.
 export type SkillRun = {
@@ -344,6 +362,9 @@ export type SkillRun = {
   startedAt: string
   endedAt: string | null
   turns: RunTurn[]
+  // A Build's worktree, and the pull request it opened, once one is open.
+  worktree?: BuildWorktree
+  pr?: { number: number; url: string } | null
 }
 
 // Why a run didn't start. `off` leads to Settings; `billing` asks the user,

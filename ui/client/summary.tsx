@@ -14,8 +14,14 @@ const NEXT: { key: NextStage; label: string; isPrimary?: boolean }[] = [
 ]
 
 // `next` holds what each stage's button does; one left out is disabled, as
-// they all are while `isBusy` (a turn of the run is working).
-export function SharedUnderstanding({ summary, next = {}, isBusy = false }: { summary: string; next?: Partial<Record<NextStage, () => void>>; isBusy?: boolean }) {
+// they all are while `isBusy` (a turn of the run is working). `unavailable`
+// says why a stage can't run here: its button is disabled and says so.
+export function SharedUnderstanding({ summary, next = {}, isBusy = false, unavailable = {} }: {
+  summary: string
+  next?: Partial<Record<NextStage, () => void>>
+  isBusy?: boolean
+  unavailable?: Partial<Record<NextStage, string>>
+}) {
   return (
     <section className="stage stage-summary" aria-labelledby="shared-understanding">
       <h3 id="shared-understanding">Shared understanding</h3>
@@ -24,14 +30,30 @@ export function SharedUnderstanding({ summary, next = {}, isBusy = false }: { su
       <div className="stage-actions">
         {NEXT.map(({ key, label, isPrimary }) => {
           const press = next[key]
+          const why = unavailable[key]
 
           return (
-            <Button key={key} className={`btn btn-small ${isPrimary === true ? 'btn-primary' : ''}`} disabled={isBusy || press === undefined} onClick={press}>
+            <Button
+              key={key}
+              className={`btn btn-small ${isPrimary === true ? 'btn-primary' : ''}`}
+              disabled={isBusy || press === undefined || why !== undefined}
+              aria-describedby={why === undefined ? undefined : `unavailable-${key}`}
+              onClick={press}
+            >
               {label}
             </Button>
           )
         })}
       </div>
+      {NEXT.flatMap(({ key }) =>
+        unavailable[key] === undefined
+          ? []
+          : [
+              <p key={key} id={`unavailable-${key}`} className="muted small">
+                {unavailable[key]}
+              </p>,
+            ],
+      )}
     </section>
   )
 }

@@ -4,6 +4,7 @@
 
 import { IDEA_STATUSES } from './derive.ts'
 import { isHarness } from './harness-list.ts'
+import { PAGE_NAME } from './reply.ts'
 import { isRunnable } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
 import { isTokens, STAGES } from './tokens.ts'
@@ -103,7 +104,24 @@ const isTurnOf = (idea: number): Check => {
     ),
     error: orNull(shaped({ source: isText, message: isText })),
     prompts: optional(listOf(shaped({ id: isText, tool: isText, text: isText, askedAt: isDate, answer: value => value === null || value === 'allowed' || value === 'denied', answeredAt: orNull(isDate) }))),
-    step: value => value === undefined || value === 'tickets' || value === 'create-tickets' || value === 'spec' || value === 'create-spec',
+    step: value => value === undefined || value === 'tickets' || value === 'create-tickets' || value === 'spec' || value === 'create-spec' || value === 'prototype',
+    // A page's path is read from the worktree, so it is never anything but a page there.
+    pages: optional(
+      listOf(
+        shaped({
+          name: value => typeof value === 'string' && PAGE_NAME.test(value),
+          title: isText,
+          path: value => typeof value === 'string' && /^\.scratch\/prototypes\/idea-\d+\/[a-z0-9]+(?:-[a-z0-9]+)*\.html$/.test(value),
+          isRejected: isFlag,
+          isWritten: isFlag,
+          error: orNull(isText),
+        }),
+      ),
+    ),
+    kept: value =>
+      value === undefined ||
+      value === null ||
+      shaped({ branch: isText, pages: listOf(shaped({ name: isText, title: isText, url: isText })), commit: orNull(isText), error: orNull(isText) })(value),
     docs: value =>
       value === undefined ||
       value === null ||

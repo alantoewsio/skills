@@ -18,13 +18,13 @@ import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
 import type { FoundIdea } from './project.ts'
 import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
-import { ANSWER_LENGTH, ATTACHMENT_MOST, attachmentProblem, attachmentType, boardOf, isImageType, specOf } from './shared.ts'
+import { ANSWER_LENGTH, ATTACHMENT_MOST, attachmentProblem, attachmentType, boardOf, isImageType, prototypeBranch, prototypeFolder, prototypesOf, specOf } from './shared.ts'
 import { addTokens, NO_TOKENS, stageTokens } from './tokens.ts'
 import { readSettings } from './settings.ts'
 import { isAsChanged, isRunnable, singleStatus, skillOf, SKILLS, specCommands, ticketCommands } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
 import type { LookupRequest } from './reply.ts'
-import type { Answer, Attachment, DocEdit, DocsLanding, Draft, Drafts, EditWritten, HarnessId, IdeaState, Lookup, RunnableSkill, RunRead, RunStage, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
+import type { Answer, Attachment, DocEdit, DocsLanding, Draft, Drafts, EditWritten, HarnessId, IdeaState, Lookup, PageWritten, PrototypePage, PrototypesKept, RunnableSkill, RunRead, RunStage, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
 
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 const STEPS_KEPT = 500
@@ -225,9 +225,22 @@ export const parseStep = (raw: unknown): StepRequest | null => {
 // The skill a groom run's tickets step runs, as the terminal would.
 const TICKETS_SKILL = 'to-tickets-idea'
 const SPEC_SKILL = 'to-spec-idea'
+const PROTOTYPE_SKILL = 'prototype'
 
 // The flyout stage a stage step's tokens count for.
-const stageOfStep = (step: TurnStep): RunStage => (step === 'spec' || step === 'create-spec' ? 'spec' : 'tickets')
+const stageOfStep = (step: TurnStep): RunStage => (step === 'spec' || step === 'create-spec' ? 'spec' : step === 'prototype' ? 'prototype' : 'tickets')
+
+// What the spec turn is told of the prototypes kept for it: each one's
+// link, to give in the spec. Nothing when none was kept.
+const keptInWords = (kept: PrototypesKept | null | undefined): string =>
+  kept == null || kept.error !== null || kept.pages.length === 0
+    ? ''
+    : [
+        '',
+        '',
+        `The user approved these prototypes. They are kept on the branch ${kept.branch}, which never merges. Link each one from the spec, by its title:`,
+        ...kept.pages.map(page => `- ${page.title}: ${page.url}`),
+      ].join('\n')
 
 // One per question, each something that question offers.
 const isFor = (questions: readonly Question[], answers: Drafts): boolean =>
@@ -298,14 +311,18 @@ const editsInWords = (edits: readonly EditWritten[], asked: readonly Question[])
 const inList = (names: readonly string[]): string => (names.length === 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`)
 
 const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], target: SkillTarget, writeCommands: readonly Command[], folder: string): TurnRequest['input'] => {
-  const { answers, aside, change, isOutdated, before, step, edits = [] } = turn
+  const { answers, aside, change, isOutdated, before, step, edits = [], kept } = turn
 
   if (step === 'tickets') {
     return { skill: TICKETS_SKILL, args: String(target.idea) }
   }
 
   if (step === 'spec') {
-    return { skill: SPEC_SKILL, args: String(target.idea) }
+    return { skill: SPEC_SKILL, args: `${target.idea}${keptInWords(kept)}` }
+  }
+
+  if (step === 'prototype') {
+    return { skill: PROTOTYPE_SKILL, args: `UI prototype pages for Idea #${target.idea}, from this grooming` }
   }
 
   if (step === 'create-spec') {
@@ -458,7 +475,7 @@ const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 type Live = { run: SkillRun; turn: RunningTurn | null; isStopping: boolean }
 
 // What the next turn answers and may do.
-type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step'> & { writeCommands: Command[] }
+type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step' | 'kept'> & { writeCommands: Command[] }
 
 // The chain a saved file holds, as the server keeps it.
 type Chain = { run: SkillRun; earlier: SkillRun[] }
@@ -707,6 +724,38 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     return written
   }
 
+  // Why a reply's prototype pages can't be taken: a new page with no HTML.
+  const pageProblem = (run: SkillRun, pages: readonly PrototypePage[] | null): string | null => {
+    const known = prototypesOf(run).filter(page => page.at !== null).map(page => page.name)
+    const empty = (pages ?? []).find(page => page.html.trim() === '' && !known.includes(page.name))
+
+    return empty === undefined ? null : `its prototype page ${empty.name} is new and has no HTML`
+  }
+
+  // Writes each page a reply gives to the groom worktree's prototype folder,
+  // and tells what became of each. One with no HTML is only marked.
+  const writePages = async (entry: Entry, run: SkillRun, pages: readonly PrototypePage[]): Promise<PageWritten[]> => {
+    const place = await worktree(entry, run)
+    const written: PageWritten[] = []
+
+    for (const { name, title, html, isRejected } of pages) {
+      const path = `${prototypeFolder(run.idea)}/${name}.html`
+      const isWritten = html.trim() !== ''
+      const error = !isWritten
+        ? null
+        : place === null || typeof place === 'string'
+          ? (place ?? 'this run has no worktree to write to')
+          : await deps.files.write(join(place.path, path), html).then(
+              () => null,
+              (failed: unknown) => `it couldn't be saved (${String(failed)})`,
+            )
+
+      written.push({ name, title, path, isRejected, isWritten: isWritten && error === null, error })
+    }
+
+    return written
+  }
+
   // What a run's first turn starts with: the change, if any, that the click
   // starting it is a yes to, with the words that make it.
   const startPlan = async (entry: Entry, run: SkillRun, target: SkillTarget, before: IdeaState): Promise<Plan> => {
@@ -728,6 +777,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     const proposed = reply === null || typeof reply === 'string' ? null : (reply.questions.map(question => question.change).find(isStatusChange) ?? null)
     const found = turn.change !== null || proposed !== null ? await look(entry, run.idea) : null
     const misfit = reply === null || typeof reply === 'string' ? null : await misfitOf(entry, run, reply.questions)
+    const unwritten = reply === null || typeof reply === 'string' ? null : pageProblem(run, reply.prototypes ?? null)
 
     // Stopped meanwhile: `stop` says how the run ended.
     if (working.isStopping) {
@@ -749,6 +799,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         ? reply
         : misfit !== null
           ? `it proposes an edit that doesn't fit: ${misfit}`
+          : unwritten !== null
+          ? unwritten
           : proposed === null || found === null
           ? null
           : typeof found === 'string'
@@ -767,6 +819,12 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       // Its proposal still rests on the Idea as it was when it was asked.
       reply.questions = open.reply?.questions ?? []
       turn.before = open.before
+    }
+
+    // The pages go to the worktree; the saved reply keeps none of their text.
+    if (reply.prototypes != null) {
+      turn.pages = await writePages(entry, run, reply.prototypes)
+      delete reply.prototypes
     }
 
     turn.reply = reply
@@ -1084,8 +1142,120 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
   // Write the spec: the next turn of the grooming conversation runs
   // /to-spec-idea, which drafts the spec and publishes nothing.
+  // Starting it approves every prototype page not rejected: they are kept
+  // on their branch first, so the spec can link them.
   const spec = (entry: Entry, idea: number, request: StepRequest) =>
-    stepTurn(entry, idea, request, async () => ({ answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'spec' as TurnStep }))
+    stepTurn(entry, idea, request, async run => ({ answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'spec' as TurnStep, kept: await keepPrototypes(entry, run) }))
+
+  // Prototype: the next turn of the grooming conversation runs /prototype,
+  // whose pages come in its reply for the server to write. It writes nothing.
+  const prototype = (entry: Entry, idea: number, request: StepRequest) =>
+    stepTurn(entry, idea, request, async () => ({ answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'prototype' as TurnStep }))
+
+  // Commits a groom run's prototype pages not rejected to their branch, and
+  // pushes it. The groom worktree's branch, index and files are left as they
+  // are: the commit is made with an index of its own, on the branch's tip,
+  // or on the worktree's HEAD for a new branch. Null when there is none to keep.
+  const keepPrototypes = async (entry: Entry, run: SkillRun): Promise<PrototypesKept | null> => {
+    const all = prototypesOf(run).filter(page => page.at !== null)
+    const kept = all.filter(page => !page.isRejected)
+
+    if (kept.length === 0) {
+      return null
+    }
+
+    const branch = prototypeBranch(run.idea)
+    const { repo } = await targetOf(entry, run.idea)
+    const pages = kept.map(({ name, title, path }) => ({ name, title, url: `https://github.com/${repo}/blob/${branch}/${path}` }))
+    const told = (error: string): PrototypesKept => ({ branch, pages, commit: null, error })
+    const place = await worktree(entry, run)
+
+    if (place === null || typeof place === 'string') {
+      return told(place ?? 'this run has no worktree')
+    }
+
+    const index = join(folderOf(deps.dataDir, entry), `idea-${run.idea}-prototypes.index`)
+    const env = { ...deps.env, GIT_INDEX_FILE: index }
+    const git = async (argv: string[], withIndex = false) => {
+      const ran = await deps.run(['git', ...argv], { cwd: place.path, ...(withIndex ? { env } : {}) }).catch((error: unknown) => ({ code: 1, stdout: '', stderr: String(error) }))
+
+      return { ...ran, out: ran.stdout.trim(), said: ran.stderr.trim() || ran.stdout.trim() || `git ${argv[0] ?? ''} failed` }
+    }
+    const ref = `refs/heads/${branch}`
+
+    try {
+      const tip = await git(['rev-parse', '--verify', '--quiet', ref])
+      const isThere = tip.code === 0 && tip.out !== ''
+      const head = isThere ? tip : await git(['rev-parse', 'HEAD'])
+
+      if (head.code !== 0 || head.out === '') {
+        return told(`the worktree couldn't be read (${head.said})`)
+      }
+
+      const parent = head.out
+      const rejected = all.filter(page => page.isRejected).map(page => page.path)
+      const steps = [
+        ['read-tree', parent],
+        ['add', '-f', '--', ...kept.map(page => page.path)],
+        ...(rejected.length === 0 ? [] : [['rm', '--cached', '--quiet', '--ignore-unmatch', '--', ...rejected]]),
+      ]
+
+      for (const argv of steps) {
+        const done = await git(argv, true)
+
+        if (done.code !== 0) {
+          return told(`the prototypes couldn't be committed (${done.said})`)
+        }
+      }
+
+      const tree = await git(['write-tree'], true)
+
+      if (tree.code !== 0 || tree.out === '') {
+        return told(`the prototypes couldn't be committed (${tree.said})`)
+      }
+
+      const before = isThere ? await git(['rev-parse', `${parent}^{tree}`]) : null
+      let commit = parent
+
+      if (before?.out !== tree.out) {
+        const made = await git(['commit-tree', tree.out, '-p', parent, '-m', `Prototypes from grooming #${run.idea}\n\nKept for the spec, never merged.`])
+
+        if (made.code !== 0 || made.out === '') {
+          return told(`the prototypes couldn't be committed (${made.said})`)
+        }
+
+        const moved = await git(['update-ref', ref, made.out])
+
+        if (moved.code !== 0) {
+          return told(`${branch} couldn't be moved (${moved.said})`)
+        }
+
+        commit = made.out
+      }
+
+      const pushed = await git(['push', 'origin', `${ref}:${ref}`])
+
+      return pushed.code === 0 ? { branch, pages, commit, error: null } : { ...told(`${branch} couldn't be pushed (${pushed.said})`), commit }
+    } finally {
+      await deps.files.remove(index).catch(() => undefined)
+    }
+  }
+
+  // A prototype page of the Idea's groom run, read from its worktree; null
+  // when the name is no page of the run, or its file isn't there.
+  const prototypePage = async (entry: Entry, idea: number, name: string): Promise<string | null> => {
+    const found = await load(entry, idea)
+    const groom = found.run === null ? null : ([...found.earlier, found.run].findLast(one => one.skill === 'groom') ?? null)
+    const page = groom === null ? undefined : prototypesOf(groom).find(one => one.name === name && one.at !== null)
+
+    if (groom === null || page === undefined) {
+      return null
+    }
+
+    const branch = entryOf(groom).branch?.(idea) ?? null
+
+    return branch === null ? null : deps.files.read(join(worktreeOf(deps.dataDir, entry, branch), page.path)).catch(() => null)
+  }
 
   // Approve on a spec draft: one turn may publish exactly the draft the user
   // saw, its body from a file the server writes, move the Idea to has-spec
@@ -1909,5 +2079,5 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     return found.run === null ? found : { ...found, tokens: stageTokens([...found.earlier, found.run], skill => skills[skill]?.stage) }
   }
 
-  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, spec, createSpec, mergeDocs, permit, attach, attachment, close, isWorking: () => live.size > 0 }
+  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, spec, createSpec, mergeDocs, prototype, prototypePage, permit, attach, attachment, close, isWorking: () => live.size > 0 }
 }

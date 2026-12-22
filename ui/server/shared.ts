@@ -73,3 +73,35 @@ export const specOf = (run: SkillRun): { spec: SpecDraft; at: number } | null =>
 
   return null
 }
+
+// Where a groom run writes its prototype pages, from the worktree's root,
+// and the branch the kept ones are committed to. That branch never merges.
+export const prototypeFolder = (idea: number): string => `.scratch/prototypes/idea-${idea}`
+export const prototypeBranch = (idea: number): string => `prototype/idea-${idea}`
+
+// One prototype page of a groom run, as last given: its title, whether the
+// user rejected it, `at` the turn that last wrote its file (null when none
+// could be), and why the last write failed, if it did.
+export type Prototype = { name: string; title: string; path: string; isRejected: boolean; at: number | null; error: string | null }
+
+// Every prototype page of a groom run, in the order first given.
+export const prototypesOf = (run: SkillRun): Prototype[] => {
+  const pages = new Map<string, Prototype>()
+
+  run.turns.forEach((turn, at) => {
+    for (const page of turn.pages ?? []) {
+      const was = pages.get(page.name)
+
+      pages.set(page.name, {
+        name: page.name,
+        title: page.title,
+        path: page.path,
+        isRejected: page.isRejected,
+        at: page.isWritten && page.error === null ? at : (was?.at ?? null),
+        error: page.error,
+      })
+    }
+  })
+
+  return [...pages.values()]
+}

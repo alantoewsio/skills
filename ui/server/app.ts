@@ -12,11 +12,26 @@ import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotF
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
 import { SKILLS } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
+import { PAGE_NAME } from './reply.ts'
 import { ATTACHMENT_MOST, attachmentProblem } from './shared.ts'
 import { createRuns, parseAnswers, parseAside, parseDrafts, parsePermit, parseRetry, parseStart, parseStep } from './runs.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
 
 export const COOKIE = 'dev_skills_ui'
+
+// What a prototype page may do, opened in a tab or framed by the flyout:
+// run its inline scripts and styles in a sandbox, and nothing else.
+const PAGE_POLICY = [
+  'sandbox allow-scripts',
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  'img-src data: blob:',
+  'font-src data:',
+  "connect-src 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'self'",
+].join('; ')
 export const APP_NAME = 'dev-skills-ui'
 
 type Reply = { status: number; headers?: Record<string, string>; body?: string | Buffer; type?: string }
@@ -269,6 +284,27 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return reply(200, await runs.read(entry, idea))
       }
 
+      // A prototype page of the groom run, read-only. It runs its own scripts
+      // in a sandbox with an opaque origin, so it can't reach this server, the
+      // cookie or the page around it, and it loads nothing from anywhere.
+      if (verb === 'prototypes' && parts.length === 7) {
+        if (method !== 'GET') {
+          return { ...reply(405, { error: 'A prototype page is read-only.' }), headers: { allow: 'GET' } }
+        }
+
+        const name = parts[6] ?? ''
+        const page = PAGE_NAME.test(name) ? await runs.prototypePage(entry, idea, name) : null
+
+        return page === null
+          ? reply(404, { error: 'No such prototype page.' })
+          : {
+              status: 200,
+              body: page,
+              type: 'text/html; charset=utf-8',
+              headers: { 'content-security-policy': PAGE_POLICY },
+            }
+      }
+
       // A file the user pastes or drops, for the run named next.
       if (method === 'POST' && verb === 'attachments' && parts.length === 7) {
         const name = fileName(request.headers['x-file-name'])
@@ -353,15 +389,15 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return run === null || run === 'stale' ? noLonger(run) : reply(200, { run })
       }
 
-      // A groom run's later stages: Write the spec and Break into tickets, and Approve on each.
-      if (method === 'POST' && (verb === 'tickets' || verb === 'create-tickets' || verb === 'spec' || verb === 'create-spec')) {
+      // A groom run's later stages: Prototype, Write the spec and Break into tickets, and Approve on each.
+      if (method === 'POST' && (verb === 'tickets' || verb === 'create-tickets' || verb === 'spec' || verb === 'create-spec' || verb === 'prototype')) {
         const given = parseStep(await readBody(request))
 
         if (given === null) {
           return reply(400, { error: 'This step names the run and its Round, and whether you agree to a run billed to an API key.' })
         }
 
-        const steps = { tickets: runs.tickets, 'create-tickets': runs.createTickets, spec: runs.spec, 'create-spec': runs.createSpec }
+        const steps = { tickets: runs.tickets, 'create-tickets': runs.createTickets, spec: runs.spec, 'create-spec': runs.createSpec, prototype: runs.prototype }
         const run = await steps[verb](entry, idea, given)
 
         return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })

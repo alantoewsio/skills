@@ -16,6 +16,7 @@ import { ComposerFilesContext } from './composer.tsx'
 import { chatGroups, openRound, roundsOf, runningLookups, summaryOf } from './grooming.ts'
 import { OpenRound, PastRound } from './questions.tsx'
 import { href } from './router.ts'
+import { hasPrototypes, isPrototypeBusy, PrototypeHref, PrototypePanel } from './prototype.tsx'
 import { ChatField, SideChat } from './side-chat.tsx'
 import { hasSpec, isSpecBusy, isSpecPublished, SpecPanel } from './spec.tsx'
 import { SharedUnderstanding } from './summary.tsx'
@@ -224,7 +225,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   isStarting: boolean
   onClose: () => void
 }) {
-  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, mergeDocs, permit, attach, attachmentHref } = useIdeaRun(project.slug, idea, GROOM)
+  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, mergeDocs, permit, attach, attachmentHref, prototypeHref } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
   const { data: settings } = useSettings(project.slug)
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
@@ -287,17 +288,20 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   const composerFiles = run === null || isEndedRun(run) ? null : { attach: (file: File) => attach(run, file), hrefOf: (file: Attachment) => attachmentHref(run, file) }
   // At the shared understanding or a board, with no Round open: a next stage can start.
   const isAtStage = run?.state === 'waiting' && open === undefined
-  const reached: Stage[] = run === null ? ['rounds'] : ['rounds', ...(hasSpec(run) ? ['spec' as const] : []), ...(hasTickets(run) ? ['tickets' as const] : [])]
+  const reached: Stage[] =
+    run === null ? ['rounds'] : ['rounds', ...(hasPrototypes(run) ? ['prototype' as const] : []), ...(hasSpec(run) ? ['spec' as const] : []), ...(hasTickets(run) ? ['tickets' as const] : [])]
   // Lookups still running keep the Rounds stage busy after the turn ends.
   const busy: Stage[] =
     run === null
       ? []
       : run.state === 'working'
-        ? isSpecBusy(run)
-          ? ['spec']
-          : isTicketsBusy(run)
-            ? ['tickets']
-            : ['rounds']
+        ? isPrototypeBusy(run)
+          ? ['prototype']
+          : isSpecBusy(run)
+            ? ['spec']
+            : isTicketsBusy(run)
+              ? ['tickets']
+              : ['rounds']
         : runningLookups(run.turns.at(-1)).length > 0
           ? ['rounds']
           : []
@@ -305,6 +309,12 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
     if (run !== null) {
       setStage('spec')
       void during(isBillingAccepted => step(run, 'spec', isBillingAccepted))
+    }
+  }
+  const buildPrototypes = () => {
+    if (run !== null) {
+      setStage('prototype')
+      void during(isBillingAccepted => step(run, 'prototype', isBillingAccepted))
     }
   }
   const breakIntoTickets = () => {
@@ -357,7 +367,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           summary={summary}
           isBusy={run?.state === 'working' || isPending}
           // Once Build has started, the groom run is over: it goes on there.
-          next={isAtStage ? { ...(run !== null && isSpecPublished(run) ? {} : { spec: writeSpec }), tickets: breakIntoTickets, ...(build === null ? { build: () => void during(isBillingAccepted => start(isBillingAccepted, BUILD)) } : {}) } : {}}
+          next={isAtStage ? { ...(run !== null && isSpecPublished(run) ? {} : { prototype: buildPrototypes, spec: writeSpec }), tickets: breakIntoTickets, ...(build === null ? { build: () => void during(isBillingAccepted => start(isBillingAccepted, BUILD)) } : {}) } : {}}
           unavailable={cantBuild === null || build !== null ? {} : { build: cantBuild }}
         />
       )}
@@ -444,6 +454,15 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
         {retryButton}
       </>
     )
+  const prototypeBody =
+    run === null ? null : (
+      <>
+        {troubleNotice}
+        <PrototypePanel run={run} who={who} />
+        {retryButton}
+      </>
+    )
+  const isPrototype = stage === 'prototype' && run !== null
   const isTickets = stage === 'tickets' && run !== null
   const isSpec = stage === 'spec' && run !== null
 
@@ -471,41 +490,45 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
         {/* Images in replies may show the project's own files. */}
         <ProjectFiles value={project.slug}>
           <ComposerFilesContext value={composerFiles}>
-            <Sections
-              slug={project.slug}
-              top={
-                stage === 'build' && build !== null
-                  ? {
-                      title: 'Build',
-                      body: (
-                        <>
-                          {trouble !== null && (
-                            <div className="notice" role="alert">
-                              {trouble.error}
-                            </div>
-                          )}
-                          <BuildPanel
-                            run={build}
-                            who={builder}
-                            isPending={isPending}
-                            onPermit={(prompt, allow) => void during(() => permit(build, prompt, allow))}
-                            onRetry={() => void during(isBillingAccepted => retry(build, isBillingAccepted))}
-                          />
-                        </>
-                      ),
-                    }
-                  : isTickets
-                    ? { title: 'Tickets', body: ticketsBody }
-                    : isSpec
-                      ? { title: 'Spec', body: specBody }
-                      : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }
-              }
-              bottom={{
-                title: 'Side chat',
-                body: <SideChat groups={run === null ? [] : chatGroups(run)} isEnded={run !== null && isEndedRun(run)} />,
-                foot: <ChatField isWorking={run?.state === 'working'} isDisabled={!canSay} onSend={sayToRun} />,
-              }}
-            />
+            <PrototypeHref value={prototypeHref}>
+              <Sections
+                slug={project.slug}
+                top={
+                  stage === 'build' && build !== null
+                    ? {
+                        title: 'Build',
+                        body: (
+                          <>
+                            {trouble !== null && (
+                              <div className="notice" role="alert">
+                                {trouble.error}
+                              </div>
+                            )}
+                            <BuildPanel
+                              run={build}
+                              who={builder}
+                              isPending={isPending}
+                              onPermit={(prompt, allow) => void during(() => permit(build, prompt, allow))}
+                              onRetry={() => void during(isBillingAccepted => retry(build, isBillingAccepted))}
+                            />
+                          </>
+                        ),
+                      }
+                    : isTickets
+                      ? { title: 'Tickets', body: ticketsBody }
+                      : isSpec
+                        ? { title: 'Spec', body: specBody }
+                        : isPrototype
+                        ? { title: 'Prototype', body: prototypeBody }
+                        : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }
+                }
+                bottom={{
+                  title: 'Side chat',
+                  body: <SideChat groups={run === null ? [] : chatGroups(run)} isEnded={run !== null && isEndedRun(run)} />,
+                  foot: <ChatField isWorking={run?.state === 'working'} isDisabled={!canSay} onSend={sayToRun} />,
+                }}
+              />
+            </PrototypeHref>
           </ComposerFilesContext>
         </ProjectFiles>
       </div>

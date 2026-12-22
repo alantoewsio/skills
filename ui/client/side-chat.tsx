@@ -1,17 +1,32 @@
-// The flyout's Side chat: everything the run says that is no question, and
-// what the user says to it, grouped by Round, each earlier group collapsed,
-// with a field at the foot to talk to the run (Interaction spec: Side chat,
-// on Idea #8).
+// The flyout's Side chat: everything the run says that is no question, its
+// prototype pages, and what the user says to it, grouped by Round, each
+// earlier group collapsed, with a field at the foot to talk to the run
+// (Interaction spec: Side chat, on Idea #8).
 import * as React from 'react'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible'
 
 import { Markdown } from './components.tsx'
 import { Composer } from './composer.tsx'
+import { PrototypeLink } from './prototype.tsx'
 import type { ChatEntry, ChatGroup } from './grooming.ts'
 import { ANSWER_LENGTH } from '../server/shared.ts'
 import type { Attachment } from '../server/types.ts'
 
 function Entry({ entry, isEnded }: { entry: ChatEntry; isEnded: boolean }) {
+  const page = entry.prototype
+
+  // A prototype page: its link, and a live thumbnail of its newest version.
+  if (page !== undefined) {
+    return page.isRejected ? (
+      <p className="chat-entry muted small">{entry.markdown}</p>
+    ) : (
+      <div className="chat-entry chat-prototype">
+        <span className="muted small">Prototype{page.isLatest ? '' : ', revised since'}</span>
+        <PrototypeLink name={page.name} title={page.title} version={page.version} hasThumbnail={page.isLatest} />
+      </div>
+    )
+  }
+
   if (entry.who === 'agent') {
     return <Markdown className="chat-entry" text={entry.markdown} />
   }

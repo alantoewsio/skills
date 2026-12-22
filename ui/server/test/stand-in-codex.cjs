@@ -101,6 +101,17 @@ const turn = async (turnId, params) => {
     item('item/started', plan.item, turnId)
   }
 
+  // Token usage after each model call: that call's in `last`, the thread's so far in `total`.
+  const total = { totalTokens: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 }
+
+  for (const { turnId: other, ...last } of plan.usage ?? []) {
+    for (const name of Object.keys(total)) {
+      total[name] += last[name] ?? 0
+    }
+
+    print({ method: 'thread/tokenUsage/updated', params: { threadId: THREAD, turnId: other ?? turnId, tokenUsage: { total: { ...total }, last, modelContextWindow: 258400 } } })
+  }
+
   const reply = plan.reply ?? { message: 'done', evidence: results, isFinished: true, questions: [] }
   const final = { type: 'agentMessage', id: 'msg-2', text: JSON.stringify(reply), phase: 'final_answer', memoryCitation: null, delivery: null, questions: null }
 

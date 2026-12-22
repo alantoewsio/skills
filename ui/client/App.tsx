@@ -5,7 +5,7 @@ import * as React from 'react'
 
 import { useProject, useProjects, useRunsOverview } from './api.ts'
 import type { Project, ProjectSummary, RunsAtAGlance } from './api.ts'
-import { AddIdeaButton, Button, CopyCommand, FileIssueButton, FileIssueDialog, Filter, ItemList, Pager, ProjectSearch, ProjectTabs, behindText, useProjectDirectory } from './components.tsx'
+import { AddIdeaButton, Button, CopyCommand, FileIssueButton, FileIssueDialog, Filter, ItemList, Pager, ProjectFiles, ProjectSearch, ProjectTabs, behindText, useProjectDirectory } from './components.tsx'
 import { GROOM, GroomingFlyout, PageWithFlyout } from './flyout.tsx'
 import { go, href, useRoute } from './router.ts'
 import type { Section } from './router.ts'
@@ -93,7 +93,10 @@ export function App() {
         ) : project.data.missing ? (
           <MissingProject project={project.data} />
         ) : (
-          <ProjectView key={project.data.slug} project={project.data} section={route.section} id={route.id} />
+          // Images in a project's text may show its own files.
+          <ProjectFiles key={project.data.slug} value={project.data.slug}>
+            <ProjectView project={project.data} section={route.section} id={route.id} />
+          </ProjectFiles>
         )}
       </main>
     </div>

@@ -115,3 +115,8 @@ export const chatGroups = (run: SkillRun): ChatGroup[] => {
 
   return groups
 }
+
+// The shared understanding grilling ended with, as last revised: the newest
+// reply's summary. A later reply without one keeps it. Null before grilling ends.
+export const summaryOf = (run: SkillRun): string | null =>
+  run.turns.findLast(turn => (turn.reply?.summary ?? '').trim() !== '')?.reply?.summary ?? null

@@ -10,11 +10,13 @@ import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent,
 import { createResizableController, Resizable, ResizableHandle, ResizablePanel } from '@ui-sdk/react/resizable'
 
 import { useHarnesses, useIdeaRun } from './api.ts'
-import { Button } from './components.tsx'
-import { chatGroups, openRound, roundsOf } from './grooming.ts'
+import { Button, ProjectFiles } from './components.tsx'
+import { chatGroups, openRound, roundsOf, summaryOf } from './grooming.ts'
 import { OpenRound, PastRound } from './questions.tsx'
 import { href } from './router.ts'
 import { ChatField, SideChat } from './side-chat.tsx'
+import { SharedUnderstanding } from './summary.tsx'
+import { TokenFooter } from './token-footer.tsx'
 import type { Drafts, Project, SkillRun, StartProblem } from '../server/types.ts'
 
 export const GROOM = 'groom'
@@ -216,7 +218,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   isStarting: boolean
   onClose: () => void
 }) {
-  const { run: latest, isLoaded, start, stop, retry, answer, draft, say } = useIdeaRun(project.slug, idea, GROOM)
+  const { run: latest, tokens, isLoaded, start, stop, retry, answer, draft, say } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
   const [isPending, setPending] = React.useState(false)
@@ -261,6 +263,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   const open = run === null ? undefined : openRound(run)
   const line = run === null ? null : stateLine(run, who)
   const canRetry = run?.state === 'interrupted' || run?.state === 'failed'
+  const summary = run === null ? null : summaryOf(run)
   // The run takes a message while a Round is open, and queues one while it works.
   const canSay = run?.state === 'waiting' || run?.state === 'working'
 
@@ -299,6 +302,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           )}
         </div>
       )}
+      {summary !== null && <SharedUnderstanding summary={summary} isBusy={run?.state === 'working'} />}
       {run === null && !isOther && trouble === null && <p className="muted">{isLoaded ? 'Starting the grooming…' : 'Reading the run…'}</p>}
       {rounds.filter(round => round.sent !== null).map(round => (
         <PastRound key={round.n} round={round} />
@@ -349,16 +353,20 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
       </header>
       <div className="fly-body">
         <Rail reached={['rounds']} current={stage} busy={run?.state === 'working' ? ['rounds'] : []} onPick={setStage} />
-        <Sections
-          slug={project.slug}
-          top={{ title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }}
-          bottom={{
-            title: 'Side chat',
-            body: <SideChat groups={run === null ? [] : chatGroups(run)} isEnded={run !== null && isEndedRun(run)} />,
-            foot: <ChatField isWorking={run?.state === 'working'} isDisabled={!canSay} onSend={sayToRun} />,
-          }}
-        />
+        {/* Images in replies may show the project's own files. */}
+        <ProjectFiles value={project.slug}>
+          <Sections
+            slug={project.slug}
+            top={{ title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }}
+            bottom={{
+              title: 'Side chat',
+              body: <SideChat groups={run === null ? [] : chatGroups(run)} isEnded={run !== null && isEndedRun(run)} />,
+              foot: <ChatField isWorking={run?.state === 'working'} isDisabled={!canSay} onSend={sayToRun} />,
+            }}
+          />
+        </ProjectFiles>
       </div>
+      <TokenFooter tokens={tokens} idea={idea} />
     </div>
   )
 }

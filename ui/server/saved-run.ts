@@ -6,6 +6,7 @@ import { IDEA_STATUSES } from './derive.ts'
 import { isHarness } from './harness-list.ts'
 import { isRunnable } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
+import { isTokens, STAGES } from './tokens.ts'
 import type { RunState, SkillRun } from './types.ts'
 
 const STATES: readonly RunState[] = ['working', 'waiting', 'interrupted', 'failed', 'finished', 'declined', 'stopped']
@@ -59,6 +60,7 @@ const isTurnOf = (idea: number): Check => {
         evidence: listOf(shaped({ text: isText, url: orNull(isText) })),
         isFinished: isFlag,
         info: value => value === undefined || isText(value),
+        summary: value => value === undefined || value === null || isText(value),
         questions: listOf(
           shaped({
             id: value => value === undefined || isText(value),
@@ -72,6 +74,9 @@ const isTurnOf = (idea: number): Check => {
       }),
     ),
     error: orNull(shaped({ source: isText, message: isText })),
+    // Neither is in a file saved before they were kept.
+    tokens: value => value === undefined || isTokens(value),
+    stage: value => value === undefined || STAGES.some(one => one === value),
   })
 }
 

@@ -4,9 +4,9 @@
 // on Idea #8).
 import * as React from 'react'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible'
-import { Textarea } from '@ui-sdk/react/textarea'
 
 import { Markdown } from './components.tsx'
+import { Composer } from './composer.tsx'
 import type { ChatEntry, ChatGroup } from './grooming.ts'
 import { ANSWER_LENGTH } from '../server/shared.ts'
 
@@ -91,21 +91,14 @@ export function ChatField({ isWorking, isDisabled, onSend }: { isWorking: boolea
 
   return (
     <div className="chat-field">
-      <Textarea
-        className="textarea"
-        aria-label="Message the run"
+      <Composer
+        label="Message the run"
         placeholder={isDisabled ? 'The run is not taking messages now.' : isWorking ? 'Ask or steer. Sent when the run ends its turn.' : 'Ask about the project or steer the grill. Enter sends.'}
-        rows={2}
         maxLength={ANSWER_LENGTH}
         value={text}
-        disabled={isDisabled}
-        onChange={event => setText(event.target.value)}
-        onKeyDown={event => {
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-            event.preventDefault()
-            void send()
-          }
-        }}
+        isDisabled={isDisabled}
+        onChange={setText}
+        onSend={() => void send()}
       />
     </div>
   )

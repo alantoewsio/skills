@@ -9,6 +9,7 @@ import { Markdown } from './components.tsx'
 import { Composer } from './composer.tsx'
 import type { ChatEntry, ChatGroup } from './grooming.ts'
 import { ANSWER_LENGTH } from '../server/shared.ts'
+import type { Attachment } from '../server/types.ts'
 
 function Entry({ entry, isEnded }: { entry: ChatEntry; isEnded: boolean }) {
   if (entry.who === 'agent') {
@@ -67,23 +68,27 @@ export function SideChat({ groups, isEnded = false }: { groups: ChatGroup[]; isE
 }
 
 // The field at the Side chat's foot. Enter sends, Shift+Enter starts a new
-// line; focus stays in it. `onSend` says whether the message was taken: the
-// text stays when it wasn't.
-export function ChatField({ isWorking, isDisabled, onSend }: { isWorking: boolean; isDisabled: boolean; onSend: (text: string) => Promise<boolean> }) {
+// line; focus stays in it. Files pasted or dropped go with the message.
+// `onSend` says whether the message was taken: the text and files stay when
+// it wasn't.
+export function ChatField({ isWorking, isDisabled, onSend }: { isWorking: boolean; isDisabled: boolean; onSend: (text: string, attachments: Attachment[]) => Promise<boolean> }) {
   const [text, setText] = React.useState('')
+  const [attachments, setAttachments] = React.useState<Attachment[]>([])
   const isSending = React.useRef(false)
 
   const send = async () => {
     const said = text.trim()
+    const files = attachments
 
-    if (said === '' || isSending.current) {
+    if ((said === '' && files.length === 0) || isSending.current) {
       return
     }
 
     isSending.current = true
 
-    if (await onSend(said)) {
+    if (await onSend(said, files)) {
       setText(current => (current.trim() === said ? '' : current))
+      setAttachments(current => current.filter(file => !files.includes(file)))
     }
 
     isSending.current = false
@@ -98,6 +103,8 @@ export function ChatField({ isWorking, isDisabled, onSend }: { isWorking: boolea
         value={text}
         isDisabled={isDisabled}
         onChange={setText}
+        attachments={attachments}
+        onAttachmentsChange={setAttachments}
         onSend={() => void send()}
       />
     </div>

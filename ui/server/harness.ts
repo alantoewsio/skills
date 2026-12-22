@@ -27,6 +27,12 @@ export type TurnRequest = {
   // permission rules, and asks through `onPermission` (ADR 0011). `commands`
   // and `skills` then hold nothing back. Left out, it has only ours.
   tools?: 'own'
+  // Folders the agent may read besides the project and the plugin: the
+  // run's own folder of attachments, once it has any.
+  readDirs: readonly string[]
+  // The images attached to what this turn is given, by their paths in that
+  // folder, for a harness that takes images as input.
+  images: readonly string[]
 }
 
 // A permission prompt the harness raises, by its own id: the tool, and what

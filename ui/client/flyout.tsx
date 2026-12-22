@@ -12,6 +12,7 @@ import { createResizableController, Resizable, ResizableHandle, ResizablePanel }
 import { useHarnesses, useIdeaRun, useSettings } from './api.ts'
 import { BUILD, BuildPanel, buildUnavailable, nextHarness } from './build.tsx'
 import { Button, ProjectFiles } from './components.tsx'
+import { ComposerFilesContext } from './composer.tsx'
 import { chatGroups, openRound, roundsOf, runningLookups, summaryOf } from './grooming.ts'
 import { OpenRound, PastRound } from './questions.tsx'
 import { href } from './router.ts'
@@ -19,7 +20,7 @@ import { ChatField, SideChat } from './side-chat.tsx'
 import { SharedUnderstanding } from './summary.tsx'
 import { hasTickets, isTicketsBusy, TicketsPanel } from './tickets.tsx'
 import { TokenFooter } from './token-footer.tsx'
-import type { Drafts, Project, SkillRun, StartProblem } from '../server/types.ts'
+import type { Attachment, Drafts, Project, SkillRun, StartProblem } from '../server/types.ts'
 
 export const GROOM = 'groom'
 
@@ -222,7 +223,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   isStarting: boolean
   onClose: () => void
 }) {
-  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, permit } = useIdeaRun(project.slug, idea, GROOM)
+  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, permit, attach, attachmentHref } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
   const { data: settings } = useSettings(project.slug)
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
@@ -281,6 +282,8 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   const line = run === null ? null : stateLine(run, who)
   const canRetry = run?.state === 'interrupted' || run?.state === 'failed'
   const summary = run === null ? null : summaryOf(run)
+  // Files pasted or dropped into an answer, or the Side chat, go with the run.
+  const composerFiles = run === null || isEndedRun(run) ? null : { attach: (file: File) => attach(run, file), hrefOf: (file: Attachment) => attachmentHref(run, file) }
   // At the shared understanding or a board, with no Round open: a next stage can start.
   const isAtStage = run?.state === 'waiting' && open === undefined
   const reached: Stage[] = run !== null && hasTickets(run) ? ['rounds', 'tickets'] : ['rounds']
@@ -298,7 +301,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   const canSay = run?.state === 'waiting' || run?.state === 'working'
 
   // Sends with the open Round's drafts, which it saves and never submits.
-  const sayToRun = async (text: string): Promise<boolean> => {
+  const sayToRun = async (text: string, attachments: Attachment[] = []): Promise<boolean> => {
     if (run === null) {
       return false
     }
@@ -307,7 +310,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
     let isTaken = false
 
     await during(async isBillingAccepted => {
-      const taken = await say(run, text, answers, isBillingAccepted)
+      const taken = await say(run, text, answers, isBillingAccepted, attachments)
 
       isTaken = taken === true
 
@@ -430,39 +433,41 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
         />
         {/* Images in replies may show the project's own files. */}
         <ProjectFiles value={project.slug}>
-          <Sections
-            slug={project.slug}
-            top={
-              stage === 'build' && build !== null
-                ? {
-                    title: 'Build',
-                    body: (
-                      <>
-                        {trouble !== null && (
-                          <div className="notice" role="alert">
-                            {trouble.error}
-                          </div>
-                        )}
-                        <BuildPanel
-                          run={build}
-                          who={builder}
-                          isPending={isPending}
-                          onPermit={(prompt, allow) => void during(() => permit(build, prompt, allow))}
-                          onRetry={() => void during(isBillingAccepted => retry(build, isBillingAccepted))}
-                        />
-                      </>
-                    ),
-                  }
-                : isTickets
-                  ? { title: 'Tickets', body: ticketsBody }
-                : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }
-            }
-            bottom={{
-              title: 'Side chat',
-              body: <SideChat groups={run === null ? [] : chatGroups(run)} isEnded={run !== null && isEndedRun(run)} />,
-              foot: <ChatField isWorking={run?.state === 'working'} isDisabled={!canSay} onSend={sayToRun} />,
-            }}
-          />
+          <ComposerFilesContext value={composerFiles}>
+            <Sections
+              slug={project.slug}
+              top={
+                stage === 'build' && build !== null
+                  ? {
+                      title: 'Build',
+                      body: (
+                        <>
+                          {trouble !== null && (
+                            <div className="notice" role="alert">
+                              {trouble.error}
+                            </div>
+                          )}
+                          <BuildPanel
+                            run={build}
+                            who={builder}
+                            isPending={isPending}
+                            onPermit={(prompt, allow) => void during(() => permit(build, prompt, allow))}
+                            onRetry={() => void during(isBillingAccepted => retry(build, isBillingAccepted))}
+                          />
+                        </>
+                      ),
+                    }
+                  : isTickets
+                    ? { title: 'Tickets', body: ticketsBody }
+                  : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }
+              }
+              bottom={{
+                title: 'Side chat',
+                body: <SideChat groups={run === null ? [] : chatGroups(run)} isEnded={run !== null && isEndedRun(run)} />,
+                foot: <ChatField isWorking={run?.state === 'working'} isDisabled={!canSay} onSend={sayToRun} />,
+              }}
+            />
+          </ComposerFilesContext>
         </ProjectFiles>
       </div>
       <TokenFooter tokens={tokens} idea={idea} />

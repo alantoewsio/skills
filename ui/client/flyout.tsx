@@ -16,6 +16,7 @@ import { OpenRound, PastRound } from './questions.tsx'
 import { href } from './router.ts'
 import { ChatField, SideChat } from './side-chat.tsx'
 import { SharedUnderstanding } from './summary.tsx'
+import { hasTickets, isTicketsBusy, TicketsPanel } from './tickets.tsx'
 import { TokenFooter } from './token-footer.tsx'
 import type { Drafts, Project, SkillRun, StartProblem } from '../server/types.ts'
 
@@ -218,7 +219,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   isStarting: boolean
   onClose: () => void
 }) {
-  const { run: latest, tokens, isLoaded, start, stop, retry, answer, draft, say } = useIdeaRun(project.slug, idea, GROOM)
+  const { run: latest, tokens, isLoaded, start, stop, retry, answer, draft, say, step } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
   const [isPending, setPending] = React.useState(false)
@@ -264,6 +265,19 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   const line = run === null ? null : stateLine(run, who)
   const canRetry = run?.state === 'interrupted' || run?.state === 'failed'
   const summary = run === null ? null : summaryOf(run)
+  // At the shared understanding or a board, with no Round open: a next stage can start.
+  const isAtStage = run?.state === 'waiting' && open === undefined
+  const reached: Stage[] = run !== null && hasTickets(run) ? ['rounds', 'tickets'] : ['rounds']
+  // Lookups still running keep the Rounds stage busy after the turn ends.
+  const busy: Stage[] =
+    run === null ? [] : run.state === 'working' ? (isTicketsBusy(run) ? ['tickets'] : ['rounds']) : runningLookups(run.turns.at(-1)).length > 0 ? ['rounds'] : []
+  const breakIntoTickets = () => {
+    if (run !== null) {
+      setStage('tickets')
+      void during(isBillingAccepted => step(run, 'tickets', isBillingAccepted))
+    }
+  }
+
   // The run takes a message while a Round is open, and queues one while it works.
   const canSay = run?.state === 'waiting' || run?.state === 'working'
 
@@ -302,7 +316,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           )}
         </div>
       )}
-      {summary !== null && <SharedUnderstanding summary={summary} isBusy={run?.state === 'working'} />}
+      {summary !== null && <SharedUnderstanding summary={summary} isBusy={run?.state === 'working'} next={isAtStage ? { tickets: breakIntoTickets } : {}} />}
       {run === null && !isOther && trouble === null && <p className="muted">{isLoaded ? 'Starting the grooming…' : 'Reading the run…'}</p>}
       {rounds.filter(round => round.sent !== null).map(round => (
         <PastRound key={round.n} round={round} />
@@ -338,6 +352,37 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
     </>
   )
 
+  const ticketsBody =
+    run === null ? null : (
+      <>
+        {trouble !== null && (
+          <div className="notice" role="alert">
+            {trouble.error}
+            {trouble.anyway !== undefined && (
+              <div className="run-actions">
+                <Button className="btn btn-small" disabled={isPending} onClick={trouble.anyway}>
+                  Go on anyway
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+        <TicketsPanel
+          run={run}
+          who={who}
+          isPending={isPending}
+          onApprove={() => void during(isBillingAccepted => step(run, 'create-tickets', isBillingAccepted))}
+          onRevise={text => void sayToRun(text)}
+        />
+        {canRetry && (
+          <Button className="btn btn-small btn-primary" disabled={isPending} onClick={() => void during(isBillingAccepted => retry(run, isBillingAccepted))}>
+            Retry
+          </Button>
+        )}
+      </>
+    )
+  const isTickets = stage === 'tickets' && run !== null
+
   return (
     <div className="fly">
       <header className="fly-head">
@@ -352,12 +397,16 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
         </div>
       </header>
       <div className="fly-body">
-        <Rail reached={['rounds']} current={stage} busy={run?.state === 'working' || runningLookups(run?.turns.at(-1)).length > 0 ? ['rounds'] : []} onPick={setStage} />
+        <Rail reached={reached} current={stage} busy={busy} onPick={setStage} />
         {/* Images in replies may show the project's own files. */}
         <ProjectFiles value={project.slug}>
           <Sections
             slug={project.slug}
-            top={{ title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }}
+            top={
+              isTickets
+                ? { title: 'Tickets', body: ticketsBody }
+                : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }
+            }
             bottom={{
               title: 'Side chat',
               body: <SideChat groups={run === null ? [] : chatGroups(run)} isEnded={run !== null && isEndedRun(run)} />,

@@ -260,7 +260,8 @@ const publishedRelease = async (deps: Deps, path: string): Promise<{ tag: string
 // closed one with no status was merged into another.
 // An Idea as loadIdea reads it: its state, and whether it was merged into
 // another Idea (closed with no status), which leaves it nothing to check.
-export type FoundIdea = IdeaState & { isMergedAway: boolean }
+// `base` is its title and body as read, for a write that keeps the rest.
+export type FoundIdea = IdeaState & { isMergedAway: boolean; base: { title: string; body: string } }
 
 export const loadIdea = async (deps: Deps, entry: Entry, id: number): Promise<FoundIdea | null> => {
   const out = await ok(deps, entry.path, ['gh', 'issue', 'view', String(id), '--json', ISSUE_FIELDS])
@@ -274,7 +275,7 @@ export const loadIdea = async (deps: Deps, entry: Entry, id: number): Promise<Fo
   const statuses = IDEA_STATUSES.filter(status => issue.labels.includes(`idea:${status}`))
   const isOpen = issue.state !== 'CLOSED'
 
-  return { statuses, isOpen, linked: idea.linked, isMergedAway: statuses.length === 0 && !isOpen }
+  return { statuses, isOpen, linked: idea.linked, isMergedAway: statuses.length === 0 && !isOpen, base: idea.base }
 }
 
 // The labels of the repo that Ideas use.

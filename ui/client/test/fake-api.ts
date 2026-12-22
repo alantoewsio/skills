@@ -105,6 +105,9 @@ export const fakeApi = (initial: SkillRun | null = null) => {
       } else if (verb === 'answer') {
         run.turns.push(turnOf(given.answers ?? [], null))
         run.state = 'working'
+      } else if (verb === 'tickets' || verb === 'create-tickets') {
+        run.turns.push({ ...turnOf(null, null), step: verb, change: verb === 'tickets' ? null : { kind: 'idea-status', idea: IDEA, from: 'grooming', to: 'has-tickets' } })
+        run.state = 'working'
       } else if (verb === 'reply') {
         const { text, round } = body as { text: string; round: number }
 

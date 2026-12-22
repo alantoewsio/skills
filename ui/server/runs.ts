@@ -26,7 +26,7 @@ import { ANSWER_LENGTH, ATTACHMENT_MOST, attachmentProblem, attachmentType, boar
 import { addTokens, NO_TOKENS, stageTokens } from './tokens.ts'
 import { failuresInWords, readPlan } from './uat.ts'
 import { readSettings } from './settings.ts'
-import { isAsChanged, isRunnable, singleStatus, skillOf, SKILLS, specCommands, statusCommands, ticketCommands } from './skills.ts'
+import { isAsChanged, isRunnable, singleStatus, skillOf, SKILLS, specCommands, statusCommands, STEP_SKILLS, ticketCommands } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
 import type { LookupRequest } from './reply.ts'
 import type { Answer, Attachment, DocEdit, DocsLanding, Draft, Drafts, EditWritten, HarnessId, IdeaState, Lookup, PageWritten, PrototypePage, PrototypesKept, RunnableSkill, RunRead, RunStage, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
@@ -240,14 +240,6 @@ export const parseStep = (raw: unknown): StepRequest | null => {
   return named !== null && Object.keys(named.rest).length === 0 ? { ...named.asked, isBillingAccepted: billed.isBillingAccepted } : null
 }
 
-// The skill a groom run's tickets step runs, as the terminal would.
-const TICKETS_SKILL = 'to-tickets-idea'
-const SPEC_SKILL = 'to-spec-idea'
-const PROTOTYPE_SKILL = 'prototype'
-
-// The skill a Build's Generate test plan runs, in the Build conversation.
-const UAT_PLAN_SKILL = 'to-uat-plan-idea'
-
 // The flyout stage a stage step's tokens count for.
 const STEP_STAGE: Record<TurnStep, RunStage> = { tickets: 'tickets', 'create-tickets': 'tickets', spec: 'spec', 'create-spec': 'spec', 'uat-plan': 'uat', 'uat-failures': 'build', 'fix-checks': 'build', prototype: 'prototype' }
 const stageOfStep = (step: TurnStep): RunStage => STEP_STAGE[step]
@@ -336,11 +328,11 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], t
   const { answers, aside, change, isOutdated, before, step, edits = [], kept } = turn
 
   if (step === 'tickets') {
-    return { skill: TICKETS_SKILL, args: String(target.idea) }
+    return { skill: STEP_SKILLS.tickets, args: String(target.idea) }
   }
 
   if (step === 'uat-plan') {
-    return { skill: UAT_PLAN_SKILL, args: String(target.idea) }
+    return { skill: STEP_SKILLS['uat-plan'], args: String(target.idea) }
   }
 
   if (step === 'uat-failures') {
@@ -353,11 +345,11 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], t
   }
 
   if (step === 'spec') {
-    return { skill: SPEC_SKILL, args: `${target.idea}${keptInWords(kept)}` }
+    return { skill: STEP_SKILLS.spec, args: `${target.idea}${keptInWords(kept)}` }
   }
 
   if (step === 'prototype') {
-    return { skill: PROTOTYPE_SKILL, args: `UI prototype pages for Idea #${target.idea}, from this grooming` }
+    return { skill: STEP_SKILLS.prototype, args: `UI prototype pages for Idea #${target.idea}, from this grooming` }
   }
 
   if (step === 'create-spec') {
@@ -366,7 +358,7 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], t
         change === null
           ? 'Nothing may be written in this turn: the Idea is no longer as it was when the spec was drafted. Publish nothing; give the draft again in spec.'
           : [
-              `The user approves the spec as you drafted it, with no change. That is a yes to publishing it, then moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to} and linking it as ${SPEC_SKILL} says, and this turn may make those changes and no other.`,
+              `The user approves the spec as you drafted it, with no change. That is a yes to publishing it, then moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to} and linking it as ${STEP_SKILLS.spec} says, and this turn may make those changes and no other.`,
               "The spec's body is in the file its command names: publish it from that file, as it is. Give the Idea's Linked line the number the spec got. Where a repo has no ready-for-agent label, use the same command without it.",
               `For it, the run tool also runs these commands now, exactly as written but for that number, and no other that writes:\n\n${writeCommands.map(asListed).join('\n')}\n`,
               'You may also call the Skill tool with "set-idea-status". When the spec is published and the Idea moved, set isFinished to false and spec to null, with what was published in info, and ask nothing: the grooming goes on from there. If something fails, say what in info and publish nothing more.',
@@ -380,7 +372,7 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], t
         change === null
           ? 'Nothing may be written in this turn: the Idea is no longer as it was when the tickets were proposed. Publish nothing; give the tickets again in tickets.'
           : [
-              `The user approves the tickets as you proposed them on the board, with no change. That is a yes to publishing them, blockers first, then moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to} and linking them as ${TICKETS_SKILL} says, and this turn may make those changes and no other.`,
+              `The user approves the tickets as you proposed them on the board, with no change. That is a yes to publishing them, blockers first, then moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to} and linking them as ${STEP_SKILLS.tickets} says, and this turn may make those changes and no other.`,
               "Each ticket's body is in the file its command names, by its key: publish it from that file, as it is. Give --blocked-by the numbers its blockers got when you published them, and the Idea's Linked line the numbers of every ticket you published, in the same order. Where a repo has no ready-for-agent label, use the same command without it.",
               `For it, the run tool also runs these commands now, exactly as written but for those numbers, and no other that writes:\n\n${writeCommands.map(asListed).join('\n')}\n`,
               'You may also call the Skill tool with "set-idea-status". When every ticket is published and the Idea moved, set isFinished to true, with what was published in info. If something fails, say what in info and publish nothing more.',

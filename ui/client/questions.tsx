@@ -111,7 +111,7 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
         <div className="qcard-chips" role="group" aria-label={`Other answers to ${id}`}>
           {question.choices.map(choice => (
             <Button key={choice} className="btn btn-small chip" disabled={isDisabled} onClick={() => onChange({ accepted: false, text: choice })}>
-              {choice}
+              <Markdown isInline text={choice} />
             </Button>
           ))}
         </div>

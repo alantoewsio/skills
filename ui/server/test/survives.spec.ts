@@ -267,6 +267,9 @@ test('the idle shutdown waits for a working run, and not for one that waits for 
   assert.equal(on.idleMinutes(), 29)
   on.pass(2)
   assert.equal(on.idleMinutes(), 31)
+  assert.equal(await on.isIdleTooLong(), false)
+  on.pass(24 * 60)
+  assert.equal(await on.isIdleTooLong(), true)
   assert.equal((await shown(await restart(on))).state, 'waiting')
 })
 

@@ -222,6 +222,10 @@ export type HarnessStatus = {
 // unset harness is the one installed.
 export type SkillRunChoices = { enabled: boolean | null; harness: HarnessId | null; models: Record<HarnessId, string | null> }
 
+// For every project on the machine. `idleHours`: how long the server waits,
+// with no requests and no Skill run working, before it stops by itself.
+export type ServerSettings = { idleHours: number }
+
 export type SkillRunSettings = {
   machine: SkillRunChoices
   project: SkillRunChoices

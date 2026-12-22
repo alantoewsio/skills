@@ -1,12 +1,12 @@
 // The Settings page: whether Skill runs are on, in which harness and with
-// which model, for the machine and for this project, and whether each
-// harness is ready. Every choice is the app's own Filter; a model's name is
+// which model, for the machine and for this project, how long the server
+// waits idle before it stops, and whether each harness is ready. Every choice is the app's own Filter; a model's name is
 // a Field with an Input.
 import * as React from 'react'
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { Input } from '@ui-sdk/react/input'
 
-import { useHarnesses, useSettings } from './api.ts'
+import { useHarnesses, useServerSettings, useSettings } from './api.ts'
 import type { SettingsChange } from './api.ts'
 import { Button, CopyCommand, Filter } from './components.tsx'
 import type { HarnessId, HarnessStatus, Project, SkillRunChoices, SkillRunSettings } from '../server/types.ts'
@@ -33,6 +33,7 @@ export function SettingsBlock({ project }: { project: Project }) {
       </p>
       <ScopeSettings title="This machine" note="Every project uses these unless it has its own." scope="machine" settings={data} harnesses={harnesses.data ?? []} onSave={change} />
       <ScopeSettings title="This project" note={`Only for ${project.name}.`} scope="project" settings={data} harnesses={harnesses.data ?? []} onSave={change} />
+      <ServerSetting />
       <section className="panel-block" aria-label="Sign-in">
         <h3>Sign-in</h3>
         {harnesses.data === null ? (
@@ -126,6 +127,46 @@ function HarnessSetting({ scope, where, settings, harnesses, onSave }: {
         ]}
       />
     </div>
+  )
+}
+
+const IDLE_CHOICES = [1, 4, 8, 24, 72, 168]
+
+const hours = (count: number) => (count % 24 === 0 && count > 24 ? `${count / 24} days` : count === 1 ? '1 hour' : `${count} hours`)
+
+// How long the server waits, idle, before it stops by itself. A value saved
+// by hand that isn't one of the choices still shows as one.
+function ServerSetting() {
+  const { data, error, change } = useServerSettings()
+  // The choice on screen while it saves, so the control doesn't jump back.
+  const [picked, setPicked] = React.useState<number | null>(null)
+
+  React.useEffect(() => setPicked(null), [data])
+
+  if (data === null) {
+    return <p className={error ? 'notice' : 'loading'}>{error ?? 'Reading the server settings…'}</p>
+  }
+
+  const idleHours = picked ?? data.idleHours
+  const choices = IDLE_CHOICES.includes(data.idleHours) ? IDLE_CHOICES : [...IDLE_CHOICES, data.idleHours].sort((a, b) => a - b)
+
+  return (
+    <section className="panel-block" aria-label="Server">
+      <h3>Server</h3>
+      <p className="muted small">For every project on this machine. A check that is working keeps the server up; one that waits for your answer doesn't, because it is saved.</p>
+      <div className="setting">
+        <span className="field-label">Stop when idle for</span>
+        <Filter
+          label="Stop when idle for"
+          value={String(idleHours)}
+          onChange={value => {
+            setPicked(Number(value))
+            void change({ idleHours: Number(value) }, `The server stops after ${hours(Number(value))} with nothing to do.`)
+          }}
+          options={choices.map(count => ({ value: String(count), label: hours(count) }))}
+        />
+      </div>
+    </section>
   )
 }
 

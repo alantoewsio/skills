@@ -1,14 +1,16 @@
 // The grooming flyout in a browser, over a fake API: its sections, the
 // question rows and how they open and close, the accept box, Submit and the
 // Side chat, as the Interaction specs on Idea #8 describe them.
+import * as React from 'react'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
+import { Composer } from '../composer.tsx'
 import { GroomingFlyout } from '../flyout.tsx'
 import { IdeaRow } from '../views.tsx'
-import { ask, fakeApi, IDEA, PROJECT, roundOf, runWith, turnOf } from './fake-api.ts'
+import { ask, fakeApi, IDEA, lookupOf, NO_TOKENS, PROJECT, roundOf, runWith, turnOf } from './fake-api.ts'
 
 const ROUND_1 = roundOf('Idea #42 **Offline mode**.', ask('Q1', 'Offline first'), ask('Q2', 'Which store', { recommended: 'SQLite' }), ask('Q3', 'Sync how'))
 const ROUND_2 = roundOf('Settled: SQLite.', ask('Q4', 'Ship when'))
@@ -120,12 +122,13 @@ test('accept hides and disables the typed answer, untick restores it, and hidden
   await u.type(field, 'Only on desktop')
   await u.click(accept('Q1'))
   expect(screen.queryByRole('textbox', { name: 'Your answer to Q1' })).toBeNull()
-  expect(field).toBeDisabled()
+  expect(field).toHaveAttribute('aria-disabled', 'true')
+  expect(field).toHaveAttribute('contenteditable', 'false')
 
   await u.click(accept('Q1'))
   const restored = screen.getByRole('textbox', { name: 'Your answer to Q1' })
 
-  expect(restored).toHaveValue('Only on desktop')
+  expect(restored).toHaveTextContent('Only on desktop')
   expect(document.activeElement).toBe(restored)
 
   await u.click(accept('Q1'))
@@ -167,7 +170,7 @@ test('drafts from the server come back: accepted with its hidden text, and typed
   expect(row('Q2')).toHaveTextContent('✎ You: Files')
   await u.click(row('Q1'))
   await u.click(accept('Q1'))
-  expect(screen.getByRole('textbox', { name: 'Your answer to Q1' })).toHaveValue('Kept')
+  expect(screen.getByRole('textbox', { name: 'Your answer to Q1' })).toHaveTextContent('Kept')
 })
 
 test('a submitted Round collapses to one read-only line, and the next Round shows', async () => {
@@ -230,6 +233,150 @@ test('an Idea row with a groom run going shows where it is, and the badge reopen
   cleanup()
   render(<IdeaRow idea={idea!} run={{ idea: IDEA, state: 'waiting', skill: 'check', round: 1, unanswered: 1 }} />)
   expect(screen.getByText('needs your answer')).toBeTruthy()
+})
+
+// Ticket #74: every piece of reply text through the one Markdown renderer.
+const RICH = [
+  'See **this**, `code` and [the docs](https://example.com/docs).',
+  '',
+  '| Store | Size |',
+  '| --- | --- |',
+  '| SQLite | small |',
+  '',
+  '<img src="x" onerror="alert(1)"> <script>alert(2)</script>',
+  '',
+  '[run](javascript:alert(3)) [local](file:///etc/passwd) [same site](/_/api/stop) [mail](mailto:a@example.com)',
+  '',
+  '![shot](docs/shot.png) ![web](https://example.com/web.png) ![plain](http://example.com/plain.png)',
+  '![abs](/etc/shot.png) ![win](C:/Users/shot.png) ![out](../shot.png) ![data](data:image/png;base64,AAAA) ![file](file:///shot.png)',
+].join('\n')
+
+const openCard = async (id: string) => {
+  await user().click(await screen.findByRole('button', { name: new RegExp(`^${id} `) }))
+
+  return screen.getByRole('button', { name: `Close ${id}` }).closest('li') as HTMLElement
+}
+
+const isSafe = (where: HTMLElement) => {
+  expect(where.querySelector('script')).toBeNull()
+  expect(where.querySelector('[onerror]')).toBeNull()
+  expect(where).toHaveTextContent('<img src="x" onerror="alert(1)">')
+  expect(within(where).getByRole('link', { name: 'the docs' })).toHaveAttribute('href', 'https://example.com/docs')
+  expect(within(where).getByRole('link', { name: 'mail' })).toHaveAttribute('href', 'mailto:a@example.com')
+  for (const name of ['run', 'local', 'same site']) {
+    expect(within(where).queryByRole('link', { name })).toBeNull()
+    expect(where).toHaveTextContent(name)
+  }
+
+  const images = Object.fromEntries([...where.querySelectorAll('img')].map(img => [img.getAttribute('alt'), img.getAttribute('src')]))
+
+  expect(images).toEqual({
+    shot: '/_/api/projects/app/files/docs/shot.png',
+    web: 'https://example.com/web.png',
+    plain: 'http://example.com/plain.png',
+  })
+}
+
+test('question text and its recommendation render Markdown with tables, and nothing in them can run or reach the machine', async () => {
+  mount(runWith(turnOf(null, roundOf('', ask('Q1', 'Rich', { text: RICH, recommended: RICH })))))
+  const card = await openCard('Q1')
+  const [text, recommended] = [card.querySelector('.qcard-text') as HTMLElement, card.querySelector('.qcard-rec') as HTMLElement]
+
+  for (const where of [text, recommended]) {
+    expect(within(where).getByText('this', { selector: 'strong' })).toBeTruthy()
+    expect(within(where).getByText('code', { selector: 'code' })).toBeTruthy()
+    expect(within(where).getByRole('table')).toHaveTextContent('SQLite')
+    isSafe(where)
+  }
+})
+
+test('choices render as Markdown on their chips, and a chip still fills the answer with the choice as written', async () => {
+  mount(runWith(turnOf(null, roundOf('', ask('Q1', 'Store', { choices: ['**Postgres** with `pgx`', '<b>raw</b> [site](javascript:alert(1))'] })))))
+  const card = await openCard('Q1')
+  const chips = within(card).getByRole('group', { name: 'Other answers to Q1' })
+  const [first, second] = within(chips).getAllByRole('button')
+
+  expect(within(first!).getByText('Postgres', { selector: 'strong' })).toBeTruthy()
+  expect(within(first!).getByText('pgx', { selector: 'code' })).toBeTruthy()
+  expect(second).toHaveTextContent('<b>raw</b> site')
+  expect(second!.querySelector('b, a')).toBeNull()
+  await user().click(first!)
+  const field = within(card).getByRole('textbox', { name: 'Your answer to Q1' })
+
+  expect(within(field).getByText('Postgres', { selector: 'strong' })).toBeTruthy()
+  expect(within(field).getByText('pgx', { selector: 'code' })).toBeTruthy()
+})
+
+test('Side chat entries render the same Markdown, just as safely', async () => {
+  mount(runWith(turnOf(null, roundOf(RICH, ask('Q1', 'Offline first')))))
+  await screen.findByText('Offline first')
+  const chat = screen.getByRole('region', { name: 'Side chat' })
+  const entry = chat.querySelector('.chat-entry') as HTMLElement
+
+  expect(within(entry).getByRole('table')).toHaveTextContent('SQLite')
+  isSafe(entry)
+})
+
+test('the footer counts the tokens of every stage, cache reads apart, and hovering the total breaks it down by stage', async () => {
+  api = fakeApi(runWith(turnOf(null, ROUND_1)))
+  api.tokens = { ...NO_TOKENS, rounds: { input: 12_300, output: 4_500, cacheRead: 250_000 }, spec: { input: 700, output: 300, cacheRead: 0 } }
+  vi.stubGlobal('fetch', api.fetch)
+  render(<GroomingFlyout project={PROJECT} idea={IDEA} isStarting={false} onClose={() => undefined} />)
+
+  const footer = await screen.findByRole('contentinfo')
+
+  await waitFor(() => expect(footer).toHaveTextContent('17.8k tokens'))
+  expect(footer).toHaveTextContent('13k in')
+  expect(footer).toHaveTextContent('4.8k out')
+  expect(footer).toHaveTextContent('250k cache reads')
+  expect(footer).not.toHaveTextContent('$')
+
+  const total = within(footer).getByRole('button', { name: /17\.8k tokens/ })
+
+  await user().hover(total)
+  const breakdown = await screen.findByRole('tooltip')
+  const rows = within(breakdown).getAllByRole('row').map(one => one.textContent)
+
+  expect(rows).toEqual([
+    'StageInOutCache reads',
+    'Rounds12.3k4.5k250k',
+    'Prototype000',
+    'Spec7003000',
+    'Tickets000',
+    'Build000',
+    'UAT000',
+  ])
+})
+
+test('the footer shows the tokens so far while the run works', async () => {
+  api = fakeApi(runWith(turnOf(null, null)))
+  vi.stubGlobal('fetch', api.fetch)
+  render(<GroomingFlyout project={PROJECT} idea={IDEA} isStarting={false} onClose={() => undefined} />)
+  const footer = await screen.findByRole('contentinfo')
+
+  await waitFor(() => expect(footer).toHaveTextContent('0 tokens'))
+  api.tokens = { ...NO_TOKENS, rounds: { input: 900, output: 100, cacheRead: 0 } }
+  await act(() => vi.advanceTimersByTimeAsync(1500))
+  await waitFor(() => expect(footer).toHaveTextContent('1k tokens'))
+})
+
+test('a groom run that would be billed to an API key warns first, and starts only on Go on anyway', async () => {
+  api = fakeApi(null)
+  api.isApiKey = true
+  vi.stubGlobal('fetch', api.fetch)
+  render(<GroomingFlyout project={PROJECT} idea={IDEA} isStarting onClose={() => undefined} />)
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('billed to it')
+  expect(api.run).toBeNull()
+  await user().click(screen.getByRole('button', { name: 'Go on anyway' }))
+
+  await waitFor(() => expect(api.run).not.toBeNull())
+  const started = api.sent.filter(one => one.method === 'POST' && one.path === '/_/api/projects/app/runs').map(one => one.body)
+
+  expect(started).toEqual([
+    { skill: 'groom', idea: IDEA, isBillingAccepted: false },
+    { skill: 'groom', idea: IDEA, isBillingAccepted: true },
+  ])
 })
 
 test('Accept remaining ticks only the unanswered questions, and Undo unticks only what it ticked', async () => {
@@ -310,4 +457,348 @@ test('Submit with every question answered sends without asking', async () => {
   await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
   await waitFor(() => expect(api.to('answer')).toHaveLength(1))
   expect(screen.queryByRole('alertdialog')).toBeNull()
+})
+
+// ---------------------------------------------------------------- The Markdown composer
+const answerField = async (id: string) => {
+  await user().click(await screen.findByRole('button', { name: new RegExp(`^${id} `) }))
+
+  return screen.getByRole('textbox', { name: `Your answer to ${id}` })
+}
+
+test('typing a closing mark formats in place, and the Markdown is what is sent', async () => {
+  mount()
+  const field = await answerField('Q3')
+  const u = user()
+
+  await u.type(field, 'Use **SQLite** now')
+  expect(within(field).getByText('SQLite', { selector: 'strong' })).toBeTruthy()
+  expect(field).not.toHaveTextContent('*')
+  await u.type(field, ', *always*, `db.sqlite` and [[the docs](https://example.com/d)')
+  expect(within(field).getByText('always', { selector: 'em' })).toBeTruthy()
+  expect(within(field).getByText('db.sqlite', { selector: 'code' })).toBeTruthy()
+  expect(within(field).getByText('the docs', { selector: 'a' })).toBeTruthy()
+
+  await u.click(accept('Q1'))
+  await u.click(accept('Q2'))
+  await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
+  await waitFor(() => expect(api.to('answer')).toHaveLength(1))
+  expect(api.to('answer')[0]).toMatchObject({ answers: [{ kind: 'accepted' }, { kind: 'accepted' }, { kind: 'text', text: 'Use **SQLite** now, *always*, `db.sqlite` and [the docs](https://example.com/d)' }] })
+})
+
+test('a lone star, or stars round spaces, stay as typed', async () => {
+  mount()
+  const field = await answerField('Q3')
+
+  await user().type(field, '2 * 3 * 4 and *x')
+  expect(within(field).queryByText(/./, { selector: 'em' })).toBeNull()
+  expect(field).toHaveTextContent('2 * 3 * 4 and *x')
+})
+
+test('`- ` or `1. ` at a line start begins a list, and Enter makes new lines and items', async () => {
+  mount()
+  const field = await answerField('Q3')
+  const u = user()
+
+  await u.type(field, 'Steps:{Enter}- one{Enter}two{Enter}{Enter}1. first{Enter}second{Enter}{Enter}Done - really')
+  expect(within(field).getAllByRole('listitem').map(item => item.textContent?.replace(/\u200b/g, ''))).toEqual(['one', 'two', 'first', 'second'])
+  expect(field.querySelector('ul')).not.toBeNull()
+  expect(field.querySelector('ol')).not.toBeNull()
+
+  await u.click(screen.getByRole('button', { name: 'Close Q3' }))
+  await act(() => vi.advanceTimersByTimeAsync(600))
+  await waitFor(() => expect(api.to('draft').at(-1)).toMatchObject({ answers: [null, null, { kind: 'text', text: 'Steps:\n\n- one\n- two\n\n1. first\n2. second\n\nDone - really' }] }))
+})
+
+test('Ctrl/Cmd+B and Ctrl/Cmd+I toggle bold and italic', async () => {
+  mount()
+  const field = await answerField('Q3')
+  const u = user()
+
+  await u.type(field, 'plain ')
+  await u.keyboard('{Control>}b{/Control}loud{Control>}b{/Control} then {Meta>}i{/Meta}soft{Meta>}i{/Meta} end')
+  expect(within(field).getByText('loud', { selector: 'strong' })).toBeTruthy()
+  expect(within(field).getByText('soft', { selector: 'em' })).toBeTruthy()
+
+  // On a selection: formats it, and again takes it off.
+  const word = Array.from(field.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent!.includes('end'))!
+  const range = document.createRange()
+
+  range.setStart(word, word.textContent!.indexOf('end'))
+  range.setEnd(word, word.textContent!.indexOf('end') + 3)
+  document.getSelection()!.removeAllRanges()
+  document.getSelection()!.addRange(range)
+  await u.keyboard('{Control>}b{/Control}')
+  expect(within(field).getByText('end', { selector: 'strong' })).toBeTruthy()
+  await u.keyboard('{Control>}b{/Control}')
+  expect(within(field).queryByText('end', { selector: 'strong' })).toBeNull()
+
+  await u.click(screen.getByRole('button', { name: 'Close Q3' }))
+  await act(() => vi.advanceTimersByTimeAsync(600))
+  await waitFor(() => expect(api.to('draft').at(-1)).toMatchObject({ answers: [null, null, { kind: 'text', text: 'plain **loud** then *soft* end' }] }))
+})
+
+test('pasted Markdown is formatted at once, and raw HTML stays text', async () => {
+  mount()
+  const field = await answerField('Q3')
+  const u = user()
+
+  await u.click(field)
+  await u.paste('Keep **this** and <b onclick="x()">that</b> ')
+  expect(within(field).getByText('this', { selector: 'strong' })).toBeTruthy()
+  expect(field.querySelector('b')).toBeNull()
+  expect(field).toHaveTextContent('Keep this and <b onclick="x()">that</b>')
+
+  await u.paste('\n- one\n- two')
+  expect(within(field).getAllByRole('listitem').map(item => item.textContent)).toEqual(['one', 'two'])
+
+  await u.click(screen.getByRole('button', { name: 'Close Q3' }))
+  await act(() => vi.advanceTimersByTimeAsync(600))
+  await waitFor(() => expect(api.to('draft').at(-1)).toMatchObject({ answers: [null, null, { kind: 'text', text: 'Keep **this** and <b onclick="x()">that</b>\n\n- one\n- two' }] }))
+})
+
+test('the field grows from one line to ten, then scrolls', async () => {
+  mount()
+  const field = await answerField('Q3')
+
+  expect(field).toHaveAttribute('aria-multiline', 'true')
+  expect(field.style.minHeight).toContain('1lh')
+  expect(field.style.maxHeight).toContain('10lh')
+  expect(field.style.overflowY).toBe('auto')
+  expect(field.style.height).toBe('')
+})
+
+test('a choice chip fills the field with that choice and clears accept', async () => {
+  mount()
+  const u = user()
+
+  await u.click(accept(await screen.findByText('Q1').then(() => 'Q1')))
+  await u.click(row('Q1'))
+  await u.click(screen.getByRole('button', { name: 'Later' }))
+  expect(accept('Q1')).not.toBeChecked()
+  const field = screen.getByRole('textbox', { name: 'Your answer to Q1' })
+
+  expect(field).toHaveTextContent(/^Later$/)
+  await u.type(field, ' **please**')
+  await u.click(screen.getByRole('button', { name: 'No' }))
+  expect(field).toHaveTextContent(/^No$/)
+
+  await u.click(accept('Q2'))
+  await u.click(accept('Q3'))
+  await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
+  await waitFor(() => expect(api.to('answer')).toHaveLength(1))
+  expect(api.to('answer')[0]).toMatchObject({ answers: [{ kind: 'text', text: 'No' }, { kind: 'accepted' }, { kind: 'accepted' }] })
+})
+
+test('with a send action, Enter sends and Shift+Enter starts a new line, focus staying put', async () => {
+  const sent: string[] = []
+
+  function Chat() {
+    const [text, setText] = React.useState('')
+
+    return (
+      <Composer
+        label="Message"
+        placeholder="Say something"
+        value={text}
+        onChange={setText}
+        onSend={() => {
+          sent.push(text)
+          setText('')
+        }}
+      />
+    )
+  }
+
+  render(<Chat />)
+  const field = screen.getByRole('textbox', { name: 'Message' })
+  const u = user()
+
+  expect(field).toHaveAttribute('data-placeholder', 'Say something')
+  await u.type(field, 'one{Shift>}{Enter}{/Shift}**two**{Enter}')
+  expect(sent).toEqual(['one\n**two**'])
+  expect(field).toHaveTextContent(/^$/)
+  expect(document.activeElement).toBe(field)
+})
+
+const chat = () => screen.getByRole('region', { name: 'Side chat' })
+const chatField = () => within(chat()).getByRole('textbox', { name: 'Message the run' })
+
+test('the Side chat field sends on Enter, starts a new line on Shift+Enter, and keeps focus', async () => {
+  mount()
+  const u = user()
+
+  await screen.findByText('Offline first')
+  await u.click(chatField())
+  await u.keyboard('Why SQLite?{Shift>}{Enter}{/Shift}And offline?')
+  expect(chatField()).toHaveTextContent(/Why SQLite\?\s*And offline\?/)
+  expect(api.to('reply')).toHaveLength(0)
+
+  await u.keyboard('{Enter}')
+  await waitFor(() => expect(api.to('reply')).toHaveLength(1))
+  expect(api.to('reply')[0]).toMatchObject({ id: 'run-1', round: 1, text: expect.stringMatching(/^Why SQLite\?\n+And offline\?$/) })
+  expect(chatField()).toHaveTextContent(/^$/)
+  expect(document.activeElement).toBe(chatField())
+  // What the user said shows in the Round's group.
+  expect(within(chat()).getByText(/Why SQLite\?/, { selector: '.chat-you *' })).toBeTruthy()
+})
+
+test('sending from the Side chat saves the open Round’s drafts first and never submits them', async () => {
+  mount()
+  const u = user()
+
+  await u.click(await screen.findByRole('button', { name: /^Q1 / }))
+  await u.type(screen.getByRole('textbox', { name: 'Your answer to Q1' }), 'Only on desktop')
+  await u.click(accept('Q2'))
+  // Sent before the typing pause has saved them.
+  await u.type(chatField(), 'Why?{Enter}')
+
+  await waitFor(() => expect(api.to('reply')).toHaveLength(1))
+  expect(api.to('reply')[0]).toMatchObject({ answers: [{ kind: 'text', text: 'Only on desktop' }, { kind: 'accepted' }, null] })
+  expect(api.to('answer')).toHaveLength(0)
+})
+
+test('a message sent while the run works shows as queued, in the group of the Round it was sent in', async () => {
+  mount(runWith(turnOf(null, ROUND_1), turnOf([{ kind: 'accepted' }, { kind: 'accepted' }, { kind: 'accepted' }], null)))
+  const u = user()
+
+  await u.type(await within(chat()).findByRole('textbox', { name: 'Message the run' }), 'Ship it in March.{Enter}')
+  await waitFor(() => expect(api.to('reply')).toHaveLength(1))
+  expect(api.to('reply')[0]).toMatchObject({ round: 2, text: 'Ship it in March.', answers: [] })
+
+  const entry = await within(chat()).findByText('Ship it in March.')
+  const group = entry.closest('.chat-group') as HTMLElement
+
+  expect(within(group).getByRole('button', { name: 'Round 2' })).toBeTruthy()
+  expect(entry.closest('.chat-you')).toHaveTextContent('queued')
+})
+
+test('a message the run was sent shows in the group of the Round it was said in, not as queued', async () => {
+  const aside = { ...turnOf(null, ROUND_1), aside: { text: 'Why SQLite?', round: 1 } }
+
+  mount(runWith(turnOf(null, ROUND_1), aside))
+  const entry = await within(chat()).findByText('Why SQLite?')
+  const group = entry.closest('.chat-group') as HTMLElement
+
+  expect(within(group).getByRole('button', { name: 'Round 1' })).toBeTruthy()
+  expect(entry.closest('.chat-you')).not.toHaveTextContent('queued')
+})
+
+// ---------------------------------------------------------------- Lookups
+
+const AT = '2026-12-22T12:00:00.000Z'
+const submit = () => within(rounds()).getByRole('button', { name: 'Submit' })
+const poll = () => act(() => vi.advanceTimersByTimeAsync(1100))
+
+// Round 1 with two Lookups still running.
+const looking = () => {
+  const turn = turnOf(null, structuredClone(ROUND_1))
+
+  turn.lookups = [lookupOf('l1', 'Read the ADRs'), lookupOf('l2', 'Search past Ideas')]
+
+  return runWith(turn)
+}
+
+test('while Lookups run, the foot of the Round counts them, each with its label and running time, and Submit waits', async () => {
+  vi.setSystemTime(new Date('2026-12-22T12:01:05.000Z'))
+  mount(looking())
+  const u = user()
+
+  await screen.findByText('Offline first')
+  const agents = screen.getByRole('list', { name: 'Running agents' })
+  const items = within(agents).getAllByRole('listitem')
+
+  expect(screen.getByText('2 agents running')).toHaveAttribute('aria-live', 'polite')
+  expect(items[0]).toHaveTextContent('Read the ADRs')
+  expect(items[0]).toHaveTextContent('1:05')
+  expect(items[1]).toHaveTextContent('Search past Ideas')
+
+  for (const id of ['Q1', 'Q2', 'Q3']) {
+    await u.click(accept(id))
+  }
+
+  expect(submit()).toBeDisabled()
+  expect(within(rounds()).getByText('Waiting for 2 Lookups')).toBeTruthy()
+
+  api.change(turn => {
+    turn.lookups = turn.lookups?.map(one => ({ ...one, endedAt: AT }))
+  })
+  await poll()
+  await waitFor(() => expect(submit()).toBeEnabled())
+  expect(screen.queryByRole('list', { name: 'Running agents' })).toBeNull()
+  expect(within(rounds()).queryByText(/Waiting for/)).toBeNull()
+})
+
+test('a revised question is marked updated, its tick cleared, the typed answer kept, and its earlier wording collapsed and disabled', async () => {
+  mount(looking())
+  const u = user()
+
+  await screen.findByText('Offline first')
+  await u.click(accept('Q1'))
+  await u.click(accept('Q3'))
+  await u.click(row('Q2'))
+  await u.type(screen.getByRole('textbox', { name: 'Your answer to Q2' }), 'Files')
+  await u.click(screen.getByRole('button', { name: 'Close Q2' }))
+  await act(() => vi.advanceTimersByTimeAsync(600))
+
+  // A Lookup ends: the server revised Q1 and Q2 and kept what was typed.
+  api.change(turn => {
+    const [q1, q2] = turn.reply?.questions ?? []
+
+    turn.reply!.questions[0] = { ...ask('Q1', 'Offline first, on every page'), mark: 'updated', earlier: [{ title: q1!.title, text: q1!.text, recommended: q1!.recommended, choices: q1!.choices }] }
+    turn.reply!.questions[1] = { ...ask('Q2', 'Which store, and where'), mark: 'updated', earlier: [{ title: q2!.title, text: q2!.text, recommended: q2!.recommended, choices: q2!.choices }] }
+    turn.drafts = [null, { kind: 'text', text: 'Files' }, { kind: 'accepted' }]
+    turn.lookups = turn.lookups?.map(one => (one.id === 'l1' ? { ...one, endedAt: AT } : one))
+  })
+  await poll()
+
+  await waitFor(() => expect(row('Q1')).toHaveTextContent('Offline first, on every page'))
+  expect(row('Q1')).toHaveTextContent('updated')
+  expect(accept('Q1')).not.toBeChecked()
+  expect(row('Q2')).toHaveTextContent('updated')
+  expect(row('Q2')).toHaveTextContent('✎ You: Files')
+  // What the Lookup left alone keeps what was given here.
+  expect(accept('Q3')).toBeChecked()
+  expect(row('Q3')).not.toHaveTextContent('updated')
+
+  await u.click(row('Q1'))
+  const earlier = screen.getByRole('button', { name: 'Earlier wording' })
+
+  expect(earlier).toHaveAttribute('aria-expanded', 'false')
+  await u.click(earlier)
+  expect(earlier).toHaveAttribute('aria-expanded', 'true')
+  const before = screen.getByRole('group', { name: 'Earlier wording of Q1' })
+
+  expect(before).toHaveAttribute('aria-disabled', 'true')
+  expect(before).toHaveTextContent('Offline first')
+  expect(before).toHaveTextContent('Yes to offline first')
+  expect(within(before).queryByRole('checkbox')).toBeNull()
+  expect(within(before).queryByRole('textbox')).toBeNull()
+  // The card stays open.
+  expect(screen.getByRole('button', { name: 'Offline first, on every page', expanded: true })).toBeTruthy()
+})
+
+test('a question a Lookup added is marked new; a withdrawn one stays greyed and is never sent', async () => {
+  const turn = turnOf(null, roundOf('', ask('Q1', 'Offline first'), ask('Q2', 'Which store'), { ...ask('Q4', 'Migrate old data'), mark: 'new' }))
+
+  turn.withdrawn = [ask('Q3', 'Sync how')]
+  turn.drafts = [null, null, null]
+  mount(runWith(turn))
+  const u = user()
+
+  await screen.findByText('Offline first')
+  expect(row('Q4')).toHaveTextContent('new')
+  const gone = screen.getByText('Sync how').closest('li')
+
+  expect(gone).toHaveAttribute('aria-disabled', 'true')
+  expect(gone).toHaveTextContent('withdrawn')
+  expect(screen.queryByRole('checkbox', { name: 'Accept Q3' })).toBeNull()
+
+  for (const id of ['Q1', 'Q2', 'Q4']) {
+    await u.click(accept(id))
+  }
+
+  await u.click(submit())
+  await waitFor(() => expect(api.to('answer')).toHaveLength(1))
+  expect(api.to('answer')[0]).toMatchObject({ answers: [{ kind: 'accepted' }, { kind: 'accepted' }, { kind: 'accepted' }] })
 })

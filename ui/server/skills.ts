@@ -10,7 +10,7 @@ import { BUILD_REPLY, CHECK_REPLY, GROOM_REPLY } from './reply.ts'
 import type { ChangeFormat, ReplyFormat } from './reply.ts'
 import { IDEA_STATUSES } from './derive.ts'
 import { isClosingStatus } from './shared.ts'
-import type { Change, HarnessId, IdeaState, IdeaStatus } from './types.ts'
+import type { Change, HarnessId, IdeaState, IdeaStatus, RunStage } from './types.ts'
 
 export type SkillTarget = {
   idea: number
@@ -50,6 +50,9 @@ export type SkillEntry = {
   tools?: 'own'
   // The harnesses it can run on; left out, every one.
   harnesses?: readonly HarnessId[]
+  // The flyout stage its tokens count for; none for a skill outside it,
+  // such as Check. A turn may name another (`RunTurn.stage`).
+  stage?: RunStage
 }
 
 // Every skill the UI can run, by the name the browser gives it.
@@ -162,6 +165,7 @@ export const SKILLS = {
     writeCommands: () => [],
     writeSkills: [],
     follows: [],
+    stage: 'rounds',
   },
   // Build it: implements the Idea from its spec and tickets, or from the Idea
   // alone, with the chain the terminal follows (as ideaCommands in derive.ts
@@ -176,6 +180,7 @@ export const SKILLS = {
     writeCommands: () => [],
     writeSkills: [],
     follows: ['groom'],
+    stage: 'build',
     tools: 'own',
     // On Codex its shell can't yet run under the same guard through app-server.
     harnesses: ['claude'],

@@ -12,15 +12,18 @@ import type { Command } from './commands.ts'
 import type { Deps } from './deps.ts'
 import type { Harness, RunningTurn, TurnEnd, TurnRequest } from './harness.ts'
 import { harnessOf, harnessStatuses } from './harness-list.ts'
+import { changesOf, revise } from './lookups.ts'
 import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
 import type { FoundIdea } from './project.ts'
 import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
 import { ANSWER_LENGTH } from './shared.ts'
+import { addTokens, NO_TOKENS, stageTokens } from './tokens.ts'
 import { readSettings } from './settings.ts'
 import { isAsChanged, isRunnable, singleStatus, skillOf, SKILLS } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
-import type { Answer, Change, Draft, Drafts, HarnessId, IdeaState, RunnableSkill, RunRead, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Written } from './types.ts'
+import type { LookupRequest } from './reply.ts'
+import type { Answer, Change, Draft, Drafts, HarnessId, IdeaState, Lookup, RunnableSkill, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, Tokens, Written } from './types.ts'
 
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 const STEPS_KEPT = 500
@@ -301,6 +304,9 @@ type Chain = { run: SkillRun; earlier: SkillRun[] }
 export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // The turns this server has a program working on, by the run's file.
   const live = new Map<string, Live>()
+  // The Lookups this server has a program working on, by the run's file and
+  // the Lookup's id.
+  const looking = new Map<string, Map<string, RunningTurn>>()
   // The ended runs before each file's latest, oldest first, as last read or
   // started. They never change, so a save writes them as they are.
   const chains = new Map<string, SkillRun[]>()
@@ -375,8 +381,18 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     }
 
     const { run, earlier } = chain
+    const mine = looking.get(path)
 
     chains.set(path, earlier)
+    // A Lookup's program ended with the server that started it.
+    run.turns.forEach(turn =>
+      turn.lookups?.forEach(one => {
+        if (one.endedAt === null && mine?.has(one.id) !== true) {
+          one.endedAt = now()
+          one.error = 'The server stopped before it ended.'
+        }
+      }),
+    )
 
     // Its program ended with the server that started it.
     return { run: run.state === 'working' && !live.has(path) ? { ...run, state: 'interrupted' } : run, earlier, problem: null }
@@ -502,6 +518,12 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     }
 
     const skill = entryOf(run)
+    const { lookups } = skill.reply
+    const canLook = lookups !== undefined && harnessOf(run.harness).canBranch
+    const schema = skill.reply.schema(skill.change(target))
+    // The answers are to the last Round asked before this turn, and come
+    // after what that Round's Lookups changed in it.
+    const asked = run.turns.findLast(one => one.reply !== null)
     const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null }
     const working: Live = { run, turn: null, isStopping: false }
 
@@ -545,6 +567,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       turn.prompts = [...(turn.prompts ?? []), { id, tool, text, askedAt: now(), answer: null, answeredAt: null }]
       void save(path, run).catch(() => undefined)
     }
+    const given = inputOf(skill, turn, asked?.reply?.questions ?? [], target, writeCommands)
+    const changes = turn.answers === null ? null : changesOf(asked)
 
     working.turn = harnessOf(run.harness).turn(
       deps,
@@ -554,10 +578,9 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         ...(skill.tools === 'own' ? { tools: 'own' as const } : {}),
         model: run.model,
         conversation: run.conversation,
-        // The answers are to the last Round asked before this turn.
-        input: inputOf(skill, turn, run.turns.slice(0, -1).findLast(one => one.reply !== null)?.reply?.questions ?? [], target, writeCommands),
-        instructions: skill.reply.instructions,
-        schema: skill.reply.schema(skill.change(target)),
+        input: changes === null || !('text' in given) ? given : { text: `${changes}\n${given.text}` },
+        instructions: lookups === undefined ? skill.reply.instructions : `${skill.reply.instructions}\n${canLook ? lookups.branched : lookups.foreground}`,
+        schema: canLook ? lookups.withLookups(schema) : schema,
         commands: [...skill.readCommands(target), ...writeCommands],
         skills: [...skill.readSkills, ...(turn.change === null ? [] : skill.writeSkills)],
       },
@@ -568,6 +591,10 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         },
         onStep,
         onPermission,
+        onTokens: tokens => {
+          turn.tokens = tokens
+          void save(path, run).catch(() => undefined)
+        },
       },
     )
 
@@ -587,12 +614,133 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
           turn.written = typeof found === 'string' ? { idea: null, error: found, isAsAccepted: false } : { idea: found, error: null, isAsAccepted: singleStatus(found) === 'uat' }
         }
 
+        // A Round goes out at once; its Lookups run while it is answered.
+        const requests = canLook && run.state === 'waiting' && turn.reply !== null && 'reply' in end && !working.isStopping && !isClosing ? lookups.requested(end.reply) : []
+
+        if (requests.length > 0) {
+          turn.lookups = requests.map(({ label }) => ({ id: randomUUID(), label, startedAt: now(), endedAt: null, error: null }))
+        }
+
         if (!working.isStopping) {
           await save(path, run).catch(() => undefined)
         }
 
+        requests.forEach((request, at) => {
+          const lookup = turn.lookups?.[at]
+
+          if (lookup !== undefined) {
+            startLookup(path, run, entry, target, lookup, request)
+          }
+        })
         release()
+
+        if (run.state === 'waiting' && (run.queued ?? []).length > 0) {
+          void sendQueued(path, entry, run.idea).catch(() => undefined)
+        }
       })
+  }
+
+  // Runs one Lookup of the Round `run` has open, on a branch of its
+  // conversation. When it ends, its reply revises that Round if it is still
+  // the one open; the conversation itself stays as it was.
+  const startLookup = (path: string, run: SkillRun, entry: Entry, target: SkillTarget, lookup: Lookup, { task }: LookupRequest): void => {
+    const skill = entryOf(run)
+    const format = skill.reply.lookups
+
+    if (format === undefined) {
+      return
+    }
+
+    const mine = looking.get(path) ?? looking.set(path, new Map()).get(path)!
+    // What it used so far, as the harness last told it.
+    let used: Tokens | null = null
+    const running = harnessOf(run.harness).turn(
+      deps,
+      {
+        cwd: entry.path,
+        model: run.model,
+        conversation: run.conversation,
+        isBranch: true,
+        input: { text: format.input(task) },
+        instructions: format.instructions,
+        schema: format.schema,
+        commands: skill.readCommands(target),
+        skills: skill.readSkills,
+      },
+      {
+        onConversation: () => undefined,
+        onStep: () => undefined,
+        onTokens: tokens => {
+          used = tokens
+        },
+      },
+    )
+
+    mine.set(lookup.id, running)
+
+    void running.done
+      .catch((error: unknown): TurnEnd => ({ error: error instanceof Error ? error.message : String(error) }))
+      .then(end =>
+        inOrder(path, async () => {
+          // A stopping server leaves it as it is: the next one says it ended.
+          if (isClosing) {
+            return
+          }
+
+          const found = (await load(entry, run.idea)).run
+          const turn = found?.turns.find(one => one.lookups?.some(({ id }) => id === lookup.id))
+          const saved = turn?.lookups?.find(({ id }) => id === lookup.id)
+
+          mine.delete(lookup.id)
+
+          if (found === null || turn === undefined || saved === undefined) {
+            return
+          }
+
+          // Its tokens count with the Round's turn, even when it was stopped.
+          if (used !== null) {
+            turn.tokens = addTokens(turn.tokens ?? NO_TOKENS, used)
+          }
+
+          if (saved.endedAt !== null) {
+            return save(path, found).catch(() => undefined)
+          }
+
+          const reply = 'error' in end ? end.error : format.parse(end.reply)
+
+          saved.endedAt = now()
+
+          if (typeof reply === 'string') {
+            saved.error = 'error' in end ? reply : `The Lookup's reply can't be used: ${reply}.`
+          } else if (found.state !== 'waiting' || found.turns.at(-1) !== turn) {
+            saved.error = 'The Round had moved on when it ended.'
+          } else {
+            const changes = revise(turn, reply)
+
+            if (changes !== null) {
+              saved.changes = changes
+            }
+          }
+
+          await save(path, found).catch(() => undefined)
+        }),
+      )
+      .catch(() => undefined)
+  }
+
+  // Ends the Lookups of `run` that are running, and says so in it.
+  const stopLookups = async (path: string, run: SkillRun): Promise<void> => {
+    const mine = looking.get(path)
+
+    run.turns.forEach(turn =>
+      turn.lookups?.forEach(one => {
+        if (one.endedAt === null) {
+          one.endedAt = now()
+          one.error = 'Stopped.'
+        }
+      }),
+    )
+    await Promise.allSettled([...(mine?.values() ?? [])].map(running => running.stop()))
   }
 
   // Whether the harness can take a turn now, as its status tells it. A turn
@@ -664,6 +812,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       working.isStopping = true
       await working.turn?.stop()
     }
+
+    await stopLookups(path, run)
 
     if (turn !== undefined && turn.change !== null && turn.written === null) {
       turn.written = writtenOf(turn.change, await look(entry, run.idea))
@@ -808,6 +958,15 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       const { run, asked } = found
       const { answers } = request
       const questions = asked.reply?.questions ?? []
+      const running = (asked.lookups ?? []).filter(one => one.endedAt === null).length
+
+      // The Round may still change, so nothing is sent yet.
+      if (running > 0) {
+        return {
+          reason: 'lookups',
+          error: `${running} Lookup${running === 1 ? ' is' : 's are'} still running, so the Round may change. Submit once ${running === 1 ? 'it ends' : 'they end'}.`,
+        }
+      }
 
       if (!(await readSettings(deps, entry.path)).effective.enabled) {
         return { reason: 'off', error: 'Skill runs are off. Turn them on in Settings.' }
@@ -853,12 +1012,50 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     })
   }
 
+  // Sends the oldest of what the user said while the last turn worked, now
+  // that it has ended with a Round open. When it can't be sent yet, it waits
+  // for the user's next message, which sends it first.
+  const sendQueued = (path: string, entry: Entry, idea: number): Promise<void> =>
+    inOrder(path, async () => {
+      const run = await read(entry, idea)
+      const [first, ...rest] = run?.queued ?? []
+
+      if (run === null || first === undefined || run.state !== 'waiting' || !(await readSettings(deps, entry.path)).effective.enabled) {
+        return
+      }
+
+      const before = await look(entry, idea)
+
+      if (typeof before === 'string' || (await isReadyFor(run, false)) !== null) {
+        return
+      }
+
+      run.queued = rest
+      await startTurn(path, run, entry, await targetOf(entry, idea), { answers: null, aside: { text: first.text, round: run.turns.length }, before, isOutdated: false, change: null, writeCommands: [] })
+    })
+
   // Starts a turn that can only read, with what the user says instead of
   // finishing the Round, which stays open with the answers given so far.
+  // Said while a turn works, it waits in the run's queue until the turn
+  // ends; what waits there is sent before it.
   const reply = (entry: Entry, idea: number, request: AsideRequest): Promise<SkillRun | StartProblem | null | 'stale' | 'incomplete'> => {
     const path = pathOf(deps.dataDir, entry, idea)
 
     return inOrder(path, async () => {
+      const working = await find(entry, idea, request.id)
+
+      if (working?.state === 'working' && request.round === working.turns.length) {
+        // No Round is open, so there are no drafts to keep.
+        if (request.answers.length > 0) {
+          return 'incomplete'
+        }
+
+        working.queued = [...(working.queued ?? []), { text: request.text, round: request.round }]
+        await save(path, working)
+
+        return working
+      }
+
       const found = await findRound(entry, idea, request)
 
       if (found === null || typeof found === 'string') {
@@ -884,8 +1081,11 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return unready
       }
 
+      const [first = request, ...rest] = [...(run.queued ?? []), { text: request.text, round: request.round }]
+
       asked.drafts = request.answers
-      await startTurn(path, run, entry, target, { answers: null, aside: { text: request.text, round: request.round }, before, isOutdated: false, change: null, writeCommands: [] })
+      run.queued = rest
+      await startTurn(path, run, entry, target, { answers: null, aside: { text: first.text, round: request.round }, before, isOutdated: false, change: null, writeCommands: [] })
 
       return run
     })
@@ -999,6 +1199,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return 'stale'
       }
 
+      await stopLookups(path, run)
       run.state = 'declined'
       run.endedAt = now()
       await save(path, run)
@@ -1054,15 +1255,23 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // stay saved as they are, so the next server finds them interrupted.
   const close = async (): Promise<void> => {
     isClosing = true
-    await Promise.allSettled(
-      [...live.values()].map(working => {
+    await Promise.allSettled([
+      ...[...live.values()].map(working => {
         working.isStopping = true
 
         return working.turn?.stop()
       }),
-    )
+      ...[...looking.values()].flatMap(mine => [...mine.values()].map(running => running.stop())),
+    ])
     await Promise.allSettled([...queues.values(), ...saves.values()])
   }
 
-  return { read: open, overview, start, answer, draft, reply, retry, stop, decline, permit, close, isWorking: () => live.size > 0 }
+  // The page's read: the chain, and its tokens per stage.
+  const view = async (entry: Entry, idea: number): Promise<RunView> => {
+    const found = await open(entry, idea)
+
+    return found.run === null ? found : { ...found, tokens: stageTokens([...found.earlier, found.run], skill => skills[skill]?.stage) }
+  }
+
+  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, permit, close, isWorking: () => live.size > 0 }
 }

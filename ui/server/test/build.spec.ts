@@ -312,3 +312,19 @@ test('with the stand-in Claude, a Build asks for each permission in the page and
   assert.deepEqual(seen.answers.map(one => one.response.response.behavior), ['allow', 'deny'])
   assert.equal(seen.cwd.replaceAll('\\', '/').toLowerCase(), run.worktree?.path.toLowerCase())
 })
+
+test("a Build's tokens count under the Build stage", async () => {
+  const on = await server()
+
+  await runOf(await start(on, { skill: 'build', idea: 42 }))
+  on.programs[0]?.print(
+    { type: 'system', subtype: 'init', session_id: 'talk-1' },
+    result(DONE, { modelUsage: { 'claude-haiku-5-5': { inputTokens: 120, outputTokens: 30, cacheReadInputTokens: 900, cacheCreationInputTokens: 0, webSearchRequests: 0, costUSD: 0.01, contextWindow: 200000 } } }),
+  )
+  on.programs[0]?.end()
+  await settled(on)
+  const { tokens } = (await (await on.get('/_/api/projects/app/ideas/42/run')).json()) as { tokens: Record<string, { input: number; output: number; cacheRead: number }> }
+
+  assert.deepEqual(tokens.build, { input: 120, output: 30, cacheRead: 900 })
+  assert.deepEqual(tokens.rounds, { input: 0, output: 0, cacheRead: 0 })
+})

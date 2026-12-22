@@ -4,7 +4,7 @@
 
 import type { Command } from './commands.ts'
 import type { Deps } from './deps.ts'
-import type { HarnessId, HarnessStatus, RunStep } from './types.ts'
+import type { HarnessId, HarnessStatus, RunStep, Tokens } from './types.ts'
 
 export type TurnRequest = {
   // The project's folder, or a Build's worktree.
@@ -12,6 +12,8 @@ export type TurnRequest = {
   model: string | null
   // The conversation to continue, or null to begin one.
   conversation: string | null
+  // Run on a branched copy of `conversation`, which stays as it was.
+  isBranch?: boolean
   // A skill of the plugin with its arguments, or what the user answered.
   input: { skill: string; args: string } | { text: string }
   // The reply format, in words and as a JSON schema.
@@ -39,6 +41,9 @@ export type TurnEvents = {
   // A permission prompt, in a turn with the harness's own tools. It waits
   // for `permit` with the same id.
   onPermission?: (ask: PermissionAsk) => void
+  // The tokens the turn has used so far, sub-agents included, each time the
+  // harness tells more.
+  onTokens?: (tokens: Tokens) => void
 }
 
 export type TurnEnd = { reply: unknown } | { error: string }
@@ -53,6 +58,8 @@ export type RunningTurn = {
 
 export type Harness = {
   id: HarnessId
+  // Whether a turn can run on a branched copy of a conversation.
+  canBranch: boolean
   status: (deps: Deps) => Promise<HarnessStatus>
   turn: (deps: Deps, request: TurnRequest, events: TurnEvents) => RunningTurn
 }

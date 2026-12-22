@@ -19,6 +19,33 @@ export type ReplyFormat = {
   instructions: string
   schema: (change: ChangeFormat) => Record<string, unknown>
   parse: (raw: unknown, change: ChangeFormat, isRoundOpen: boolean) => RunReply | string
+  // A format whose Rounds Lookups may revise.
+  lookups?: LookupFormat
+}
+
+// What a Lookup is asked to look into, as the Round's reply names it.
+export type LookupRequest = { label: string; task: string }
+
+// A Lookup's reply: only the questions it adds or revises (`replaces` names
+// the id a revision replaces), and the ids it withdraws.
+export type LookupReply = { info: string; questions: (Question & { replaces: string | null })[]; withdrawn: string[] }
+
+// How a format's Rounds get their Lookups. Where the harness can branch a
+// conversation, the Round's reply names them and each runs as a turn of its
+// own; where it can't, the agent does its fact-finding before it replies.
+export type LookupFormat = {
+  // Added to the turn's instructions, and the schema with `lookups` in it,
+  // where the harness branches.
+  branched: string
+  withLookups: (schema: Record<string, unknown>) => Record<string, unknown>
+  requested: (raw: unknown) => LookupRequest[]
+  // Added to the turn's instructions where it can't.
+  foreground: string
+  // A Lookup's own turn.
+  instructions: string
+  schema: Record<string, unknown>
+  input: (task: string) => string
+  parse: (raw: unknown) => LookupReply | string
 }
 
 const text = { type: 'string' } as const
@@ -227,8 +254,104 @@ const parseGroomReply = (raw: unknown, _change: ChangeFormat, isRoundOpen: boole
   return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info, summary }
 }
 
+// ---------------------------------------------------------------- Lookups
+
+type Schema = { properties: Record<string, Record<string, unknown>>; required: string[] }
+
+// A grooming question as its Round's schema has it.
+const groomQuestion = (): Record<string, unknown> & Schema => (groomSchema() as unknown as Schema).properties.questions?.items as Record<string, unknown> & Schema
+
+const LOOKUPS_SCHEMA = {
+  type: 'array',
+  description:
+    'Fact-finding still to do after this Round is asked, such as reading files, past Issues or ADRs: one item per Lookup. Each runs on its own copy of this conversation once the Round is shown, and may revise it. Empty when there is none.',
+  items: {
+    type: 'object',
+    properties: {
+      label: { ...text, description: 'A few plain words the user sees while it runs.' },
+      task: { ...text, description: 'What to find out, and which questions it may change, for the copy of you that runs it.' },
+    },
+    required: ['label', 'task'],
+    additionalProperties: false,
+  },
+}
+
+const withLookups = (schema: Record<string, unknown>): Record<string, unknown> => {
+  const { properties, required } = schema as unknown as Schema
+
+  return { ...schema, properties: { ...properties, lookups: LOOKUPS_SCHEMA }, required: [...required, 'lookups'] }
+}
+
+const requested = (raw: unknown): LookupRequest[] =>
+  isObject(raw) && Array.isArray(raw.lookups)
+    ? raw.lookups.flatMap(one => (isObject(one) && isText(one.label) && isText(one.task) && one.label.trim() !== '' && one.task.trim() !== '' ? [{ label: one.label.trim(), task: one.task.trim() }] : []))
+    : []
+
+const lookupSchema = (): Record<string, unknown> => {
+  const question = groomQuestion()
+
+  return {
+    type: 'object',
+    properties: {
+      info: { ...text, description: 'Markdown: what you found, for the user. Empty when there is nothing to say.' },
+      questions: {
+        type: 'array',
+        description: 'Only the questions you add or revise. Empty when the Round stays as it is.',
+        items: {
+          ...question,
+          properties: {
+            ...question.properties,
+            replaces: { type: ['string', 'null'], description: 'The id of the question this one revises, or null for a new question.' },
+          },
+          required: [...question.required, 'replaces'],
+        },
+      },
+      withdrawn: { type: 'array', items: text, description: 'The ids of the questions that no longer need asking.' },
+    },
+    required: ['info', 'questions', 'withdrawn'],
+    additionalProperties: false,
+  }
+}
+
+const LOOKUP_INSTRUCTIONS = [
+  'You are a Lookup: a copy of the grooming conversation, branched off once its Round was shown to the user. You do one piece of fact-finding, and your structured reply revises that open Round. The user sees nothing else you write.',
+  '- Reply with only what your findings change: a question you revise, with replaces set to its id, worded in full again; a new question, with replaces null and the next id after every id asked so far; and in withdrawn, the ids of questions that no longer need asking. Leave everything else out. When nothing changes, give no questions and nothing withdrawn.',
+  '- Put what you found in info, as Markdown. Never narrate your tools, and start no Lookups or sub-agents of your own.',
+  '- Nothing may be written in this run: no status change, no file edit.',
+  "- Commands run only through the run tool, and only the ones it lists. When one is refused, don't look for another way: go on without it.",
+].join('\n')
+
+const parseLookupReply = (raw: unknown): LookupReply | string => {
+  if (!isObject(raw) || !isText(raw.info) || !Array.isArray(raw.questions) || !Array.isArray(raw.withdrawn) || !raw.withdrawn.every(isText)) {
+    return 'it is not in the format of a Lookup'
+  }
+
+  const questions = raw.questions.map(one => {
+    const question = parseGroomQuestion(one)
+    const replaces = isObject(one) ? one.replaces : undefined
+
+    return isText(question) ? question : replaces === null || (isText(replaces) && QUESTION_ID.test(replaces)) ? { ...question, replaces } : 'one of its questions replaces no id'
+  })
+  const problem = questions.find(isText)
+
+  return problem ?? { info: raw.info, questions: questions as LookupReply['questions'], withdrawn: raw.withdrawn as string[] }
+}
+
+const GROOM_LOOKUPS: LookupFormat = {
+  branched:
+    "- Ask the Round as soon as you have it. Fact-finding that can wait (reading more files, past Issues, ADRs) goes in lookups, one item each: every Lookup runs on its own copy of this conversation while the user answers, and may revise the Round. Do it yourself only when the Round can't be asked without it. You will be told what they changed with the answers.",
+  withLookups,
+  requested,
+  foreground: '- Do all your fact-finding (reading files, past Issues, ADRs) before you reply: the Round you give is final until the user answers it.',
+  instructions: LOOKUP_INSTRUCTIONS,
+  schema: lookupSchema(),
+  input: task => `Your Lookup: ${task}\n\nReply with only what it changes in the open Round.`,
+  parse: parseLookupReply,
+}
+
 // Grooming's reply format. It proposes no change, so its change format goes unused.
-export const GROOM_REPLY: ReplyFormat = { instructions: GROOM_INSTRUCTIONS, schema: groomSchema, parse: parseGroomReply }
+
+export const GROOM_REPLY: ReplyFormat = { instructions: GROOM_INSTRUCTIONS, schema: groomSchema, parse: parseGroomReply, lookups: GROOM_LOOKUPS }
 
 // ---------------------------------------------------------------- Build
 

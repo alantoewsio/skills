@@ -281,6 +281,14 @@ export type ProposedTicket = { key: string; title: string; body: string; blocked
 // Round: `tickets` breaks the work into a board, and `create-tickets`
 // publishes the board the user approved.
 export type TurnStep = 'tickets' | 'create-tickets'
+// The stages of an Idea's work, as the flyout's rail shows them.
+export type RunStage = 'rounds' | 'prototype' | 'spec' | 'tickets' | 'build' | 'uat'
+
+// Tokens as a harness reports them: input (cache writes included) and
+// output, with cache reads apart. No cost: that is the harness's business.
+export type Tokens = { input: number; output: number; cacheRead: number }
+
+export type StageTokens = Record<RunStage, Tokens>
 
 // One thing the agent did: a command, a file it read, or a line it wrote.
 export type RunStep = { id: string; kind: 'command' | 'tool' | 'note'; text: string; isRefused: boolean }
@@ -342,6 +350,11 @@ export type RunTurn = {
   error: RunError | null
   // The stage step this turn runs; absent for a Round's turn.
   step?: TurnStep
+  // What the turn used, sub-agents included, as far as the harness told it.
+  // Not in a file saved before it was kept.
+  tokens?: Tokens
+  // The stage the turn's tokens count for, when it isn't its skill's own.
+  stage?: RunStage
 }
 
 // A Skill run as it is saved and as the page reads it.
@@ -361,6 +374,11 @@ export type SkillRun = {
   startedAt: string
   endedAt: string | null
   turns: RunTurn[]
+  // What the user said in the Side chat while a turn worked, oldest first,
+  // each with the number of the turn it was said during. Each is sent, in
+  // order, once a turn ends with a Round open. None in a file saved before
+  // it was kept.
+  queued?: { text: string; round: number }[]
 }
 
 // Why a run didn't start. `off` leads to Settings; `billing` asks the user,
@@ -370,6 +388,10 @@ export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea'; e
 // An Idea's latest run, if it has one, and the ended runs of its chain
 // before it, oldest first. `problem` says why a saved one can't be shown.
 export type RunRead = { run: SkillRun; earlier: SkillRun[]; problem: null } | { run: null; problem: string | null }
+
+// What the page reads of an Idea's runs: the chain, and the tokens its turns
+// used per stage, for the flyout's footer. No run, no tokens.
+export type RunView = (RunRead & { run: SkillRun } & { tokens: StageTokens }) | (RunRead & { run: null })
 
 // A project's Skill runs at a glance: the ones that haven't ended, the Ideas
 // whose saved run can't be read, and when a turn that could write last ended,

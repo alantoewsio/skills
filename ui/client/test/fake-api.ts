@@ -1,7 +1,7 @@
 // A fake of the UI server's API for the browser-level tests: one Idea's Skill
 // run, kept in memory, changed by the same requests the page sends, with
 // every request recorded. A test sets what the agent replies with `reply`.
-import type { Project, Question, RunReply, RunTurn, SkillRun } from '../../server/types.ts'
+import type { Project, Question, RunReply, RunTurn, SkillRun, StageTokens } from '../../server/types.ts'
 
 export const SLUG = 'app'
 export const IDEA = 42
@@ -54,8 +54,16 @@ export const runWith = (...turns: RunTurn[]): SkillRun => ({
   turns,
 })
 
+const NONE = { input: 0, output: 0, cacheRead: 0 }
+
+export const NO_TOKENS: StageTokens = { rounds: NONE, prototype: NONE, spec: NONE, tickets: NONE, build: NONE, uat: NONE }
+
 export const fakeApi = (initial: SkillRun | null = null) => {
   let run = initial === null ? null : structuredClone(initial)
+  // What the Idea's runs used, per stage, as the run's read gives it.
+  let tokens = NO_TOKENS
+  // Whether a start is billed to an API key, so it needs the user's yes.
+  let isApiKey = false
   const sent: Sent[] = []
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const base = `/_/api/projects/${SLUG}`
@@ -66,7 +74,7 @@ export const fakeApi = (initial: SkillRun | null = null) => {
     }
 
     if (method === 'GET' && path === `${base}/ideas/${IDEA}/run`) {
-      return json(run === null ? { run: null, problem: null } : { run, earlier: [], problem: null })
+      return json(run === null ? { run: null, problem: null, tokens } : { run, earlier: [], problem: null, tokens })
     }
 
     if (method === 'GET' && path === `${base}/runs`) {
@@ -74,6 +82,10 @@ export const fakeApi = (initial: SkillRun | null = null) => {
     }
 
     if (method === 'POST' && path === `${base}/runs`) {
+      if (isApiKey && (body as { isBillingAccepted?: boolean } | null)?.isBillingAccepted !== true) {
+        return json({ reason: 'billing', error: 'Claude is signed in with an API key, so this run would be billed to it.' }, 409)
+      }
+
       run ??= runWith(turnOf(null, null))
 
       return json({ run })
@@ -94,10 +106,18 @@ export const fakeApi = (initial: SkillRun | null = null) => {
         run.turns.push({ ...turnOf(null, null), step: verb, change: verb === 'tickets' ? null : { kind: 'idea-status', idea: IDEA, from: 'grooming', to: 'has-tickets' } })
         run.state = 'working'
       } else if (verb === 'reply') {
-        const { text = '', round = 0 } = body as { text?: string; round?: number }
+        const { text, round } = body as { text: string; round: number }
 
-        run.turns.push({ ...turnOf(null, null), aside: { text, round } })
-        run.state = 'working'
+        if (run.state === 'working') {
+          run.queued = [...(run.queued ?? []), { text, round }]
+        } else {
+          if (last !== undefined) {
+            last.drafts = given.answers ?? []
+          }
+
+          run.turns.push({ ...turnOf(null, null), aside: { text, round } })
+          run.state = 'working'
+        }
       } else if (verb === 'stop') {
         run.state = 'stopped'
       }
@@ -136,6 +156,12 @@ export const fakeApi = (initial: SkillRun | null = null) => {
     },
     get run() {
       return run
+    },
+    set tokens(next: StageTokens) {
+      tokens = next
+    },
+    set isApiKey(next: boolean) {
+      isApiKey = next
     },
   }
 }

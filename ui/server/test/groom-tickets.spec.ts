@@ -69,6 +69,8 @@ test('Break into tickets runs /to-tickets-idea in the grooming conversation, and
   assert.equal(working.id, summed.id)
   assert.equal(working.state, 'working')
   assert.equal(program?.input, '/dev-skills:to-tickets-idea 42')
+  // Its tokens count for the Tickets stage.
+  assert.equal(working.turns.at(-1)?.stage, 'tickets')
   assert.equal(argv[argv.indexOf('--resume') + 1], 'talk-1')
   assert.deepEqual(unlocked(argv).commands, [])
   assert.match(argv[argv.indexOf('--append-system-prompt') + 1] ?? '', /tickets/)

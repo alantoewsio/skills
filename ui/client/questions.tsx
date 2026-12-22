@@ -6,9 +6,9 @@ import * as React from 'react'
 import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from '@ui-sdk/react/alert-dialog'
 import { Checkbox, CheckboxIndicator } from '@ui-sdk/react/checkbox'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible'
-import { Textarea } from '@ui-sdk/react/textarea'
 
 import { Button, Markdown } from './components.tsx'
+import { Composer } from './composer.tsx'
 import { answerOf, answerText, draftOf, givenOf, isAnswered, NOTHING, plain, roundLine } from './grooming.ts'
 import type { Given, Round } from './grooming.ts'
 import { ANSWER_LENGTH } from '../server/shared.ts'
@@ -74,7 +74,7 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
   onClose: () => void
 }) {
   const id = keyOf(question, at)
-  const field = React.useRef<HTMLTextAreaElement>(null)
+  const field = React.useRef<HTMLDivElement>(null)
   const wasAccepted = React.useRef(given.accepted)
 
   // Unticking accept puts focus in the answer it brings back.
@@ -113,22 +113,21 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
         <div className="qcard-chips" role="group" aria-label={`Other answers to ${id}`}>
           {question.choices.map(choice => (
             <Button key={choice} className="btn btn-small chip" disabled={isDisabled} onClick={() => onChange({ accepted: false, text: choice })}>
-              {choice}
+              <Markdown isInline text={choice} />
             </Button>
           ))}
         </div>
       )}
-      <Textarea
+      <Composer
         ref={field}
-        className="textarea qcard-answer"
-        aria-label={`Your answer to ${id}`}
+        className="qcard-answer"
+        label={`Your answer to ${id}`}
         placeholder="Your own answer"
-        rows={2}
         maxLength={ANSWER_LENGTH}
         value={given.text}
-        hidden={given.accepted}
-        disabled={isDisabled || given.accepted}
-        onChange={event => onChange({ ...given, text: event.target.value })}
+        isHidden={given.accepted}
+        isDisabled={isDisabled || given.accepted}
+        onChange={text => onChange({ ...given, text })}
       />
       <div className="qcard-foot">
         <Button className="btn btn-small" aria-label={`Close ${id}`} onClick={onClose}>
@@ -141,9 +140,11 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
 
 // The open Round: a row per question, one open at a time, and Submit. The
 // answers so far are saved as the user goes; Submit waits for that save.
-export function OpenRound({ round, isPending, onDraft, onSubmit }: {
+export function OpenRound({ round, isPending, onGiven, onDraft, onSubmit }: {
   round: Round
   isPending: boolean
+  // The drafts as they are now, before the typing pause saves them.
+  onGiven?: (drafts: Drafts) => void
   // Whether it is settled: saved, or no longer wanted.
   onDraft: (drafts: Drafts) => Promise<boolean>
   onSubmit: (answers: Answer[], saved: Promise<unknown>) => void
@@ -155,6 +156,10 @@ export function OpenRound({ round, isPending, onDraft, onSubmit }: {
   const toFocus = React.useRef<string | null>(null)
   const saved = React.useRef<Promise<unknown>>(Promise.resolve())
   const isFirst = React.useRef(true)
+
+  React.useEffect(() => {
+    onGiven?.(given.map(draftOf))
+  }, [given])
 
   React.useEffect(() => {
     if (isFirst.current) {

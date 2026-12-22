@@ -312,6 +312,9 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .fly-head-actions { display: flex; gap: 6px; flex: none; }
 .fly-body { flex: 1; min-height: 0; display: flex; }
 .fly-split { flex: 1; min-width: 0; height: 100%; }
+.fly-foot { flex: none; display: flex; align-items: center; gap: 10px; padding: 4px 10px; border-top: 1px solid var(--line); background: var(--panel-2); min-width: 0; }
+.tokens { font-size: 12px; white-space: nowrap; } .fly-foot .small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.token-table { border-collapse: collapse; } .token-table th, .token-table td { padding: 1px 6px; font-size: 11.5px; text-align: left; } .token-table .num { text-align: right; }
 .rail { flex: none; width: 40px; display: flex; flex-direction: column; gap: 4px; padding: 6px 4px; border-right: 1px solid var(--line); background: var(--panel-2); }
 .rail-btn { position: relative; width: 32px; height: 32px; border-radius: 6px; border: 1px solid transparent; background: none; color: var(--text); font-size: 15px; cursor: pointer; }
 .rail-btn[disabled] { opacity: .3; cursor: default; } .rail-btn:focus-visible { outline: 2px solid var(--accent); }
@@ -348,6 +351,17 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .qcard-rec { font-size: 12.5px; } .md-inline, .md-inline p { display: inline; margin: 0; }
 .qcard-chips { display: flex; flex-wrap: wrap; gap: 6px; } .chip { border-radius: 999px; }
 .qcard-foot { display: flex; justify-content: flex-end; }
+/* The Markdown composer: a contenteditable that keeps white space as typed;
+   its height (one line to ten, then it scrolls) is set inline. */
+.composer { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
+.composer:focus { outline: 2px solid var(--accent); border-color: transparent; }
+.composer[aria-disabled] { opacity: .6; cursor: default; }
+.composer[data-empty]::before { content: attr(data-placeholder); color: var(--muted); pointer-events: none; }
+.composer p, .composer ul, .composer ol, .composer pre, .composer blockquote, .composer table { margin: 0 0 .5em; }
+.composer > :last-child { margin-bottom: 0; }
+.composer ul, .composer ol { padding-left: 1.4em; }
+.composer a { color: var(--accent); text-decoration: underline; cursor: text; }
+.composer-image { color: var(--muted); }
 .qsubmit { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin-top: 10px; }
 .qsubmit-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .qpast { border-bottom: 1px solid var(--line); padding: 4px 0; }
@@ -357,6 +371,11 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .chat { display: flex; flex-direction: column; gap: 4px; }
 .chat-group-head { text-align: left; }
 .chat-entries { padding: 0 0 6px 10px; } .chat-entry { font-size: 13px; }
+.chat-you { border-left: 2px solid var(--accent); padding-left: 8px; }
+.chat-queued { margin-left: 6px; }
+.chat-field { padding: 6px 12px 10px; border-top: 1px solid var(--line); }
+.chat-field .composer { width: 100%; }
+.section[data-collapsed] .chat-field { display: none; }
 .badge-open { cursor: pointer; } .badge-open:hover { border-color: var(--text); color: var(--text); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 

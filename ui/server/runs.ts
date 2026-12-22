@@ -17,10 +17,11 @@ import type { FoundIdea } from './project.ts'
 import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
 import { ANSWER_LENGTH, boardOf } from './shared.ts'
+import { stageTokens } from './tokens.ts'
 import { readSettings } from './settings.ts'
 import { isAsChanged, isRunnable, singleStatus, SKILLS, ticketCommands } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
-import type { Answer, Change, Draft, Drafts, HarnessId, IdeaState, RunnableSkill, RunRead, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, TurnStep, Written } from './types.ts'
+import type { Answer, Change, Draft, Drafts, HarnessId, IdeaState, RunnableSkill, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, TurnStep, Written } from './types.ts'
 
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 const STEPS_KEPT = 500
@@ -524,7 +525,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     }
 
     const skill = entryOf(run)
-    const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null, ...(step === undefined ? {} : { step }) }
+    const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null, ...(step === undefined ? {} : { step, stage: 'tickets' as const }) }
     // Publishing tickets moves the Idea through set-idea-status, as the skill says.
     const writeSkills = turn.change === null ? [] : [...new Set([...skill.writeSkills, ...(step === 'create-tickets' ? ['set-idea-status'] : [])])]
     const working: Live = { run, turn: null, isStopping: false }
@@ -584,6 +585,10 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
           void save(path, run).catch(() => undefined)
         },
         onStep,
+        onTokens: tokens => {
+          turn.tokens = tokens
+          void save(path, run).catch(() => undefined)
+        },
       },
     )
 
@@ -600,6 +605,10 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         }
 
         release()
+
+        if (run.state === 'waiting' && (run.queued ?? []).length > 0) {
+          void sendQueued(path, entry, run.idea).catch(() => undefined)
+        }
       })
   }
 
@@ -844,12 +853,50 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     })
   }
 
+  // Sends the oldest of what the user said while the last turn worked, now
+  // that it has ended with a Round open. When it can't be sent yet, it waits
+  // for the user's next message, which sends it first.
+  const sendQueued = (path: string, entry: Entry, idea: number): Promise<void> =>
+    inOrder(path, async () => {
+      const run = await read(entry, idea)
+      const [first, ...rest] = run?.queued ?? []
+
+      if (run === null || first === undefined || run.state !== 'waiting' || !(await readSettings(deps, entry.path)).effective.enabled) {
+        return
+      }
+
+      const before = await look(entry, idea)
+
+      if (typeof before === 'string' || (await isReadyFor(run, false)) !== null) {
+        return
+      }
+
+      run.queued = rest
+      await startTurn(path, run, entry, await targetOf(entry, idea), { answers: null, aside: { text: first.text, round: run.turns.length }, before, isOutdated: false, change: null, writeCommands: [] })
+    })
+
   // Starts a turn that can only read, with what the user says instead of
   // finishing the Round, which stays open with the answers given so far.
+  // Said while a turn works, it waits in the run's queue until the turn
+  // ends; what waits there is sent before it.
   const reply = (entry: Entry, idea: number, request: AsideRequest): Promise<SkillRun | StartProblem | null | 'stale' | 'incomplete'> => {
     const path = pathOf(deps.dataDir, entry, idea)
 
     return inOrder(path, async () => {
+      const working = await find(entry, idea, request.id)
+
+      if (working?.state === 'working' && request.round === working.turns.length) {
+        // No Round is open, so there are no drafts to keep.
+        if (request.answers.length > 0) {
+          return 'incomplete'
+        }
+
+        working.queued = [...(working.queued ?? []), { text: request.text, round: request.round }]
+        await save(path, working)
+
+        return working
+      }
+
       const found = await findRound(entry, idea, request)
 
       if (found === null || typeof found === 'string') {
@@ -875,8 +922,11 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return unready
       }
 
+      const [first = request, ...rest] = [...(run.queued ?? []), { text: request.text, round: request.round }]
+
       asked.drafts = request.answers
-      await startTurn(path, run, entry, target, { answers: null, aside: { text: request.text, round: request.round }, before, isOutdated: false, change: null, writeCommands: [] })
+      run.queued = rest
+      await startTurn(path, run, entry, target, { answers: null, aside: { text: first.text, round: request.round }, before, isOutdated: false, change: null, writeCommands: [] })
 
       return run
     })
@@ -1126,5 +1176,12 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     await Promise.allSettled([...queues.values(), ...saves.values()])
   }
 
-  return { read: open, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, close, isWorking: () => live.size > 0 }
+  // The page's read: the chain, and its tokens per stage.
+  const view = async (entry: Entry, idea: number): Promise<RunView> => {
+    const found = await open(entry, idea)
+
+    return found.run === null ? found : { ...found, tokens: stageTokens([...found.earlier, found.run], skill => skills[skill]?.stage) }
+  }
+
+  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, close, isWorking: () => live.size > 0 }
 }

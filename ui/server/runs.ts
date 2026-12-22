@@ -57,14 +57,26 @@ export const parseStart = (raw: unknown, skills: SkillRegistry = SKILLS): StartR
     : null
 }
 
-export type DraftRequest = { id: string; round: number; answers: Drafts }
+// What every request about an open run names: the run, and the Round the
+// user saw when they clicked, so a stale click is told apart.
+export type RoundRequest = { id: string; round: number }
 // A request that starts a turn. `isBillingAccepted` is as in StartRequest,
 // and holds for the rest of the run.
 type Billed = { isBillingAccepted: boolean }
-export type AnswerRequest = { id: string; round: number; answers: Answer[] } & Billed
-export type AsideRequest = DraftRequest & { text: string; attachments: Attachment[] } & Billed
-export type RetryRequest = { id: string; round: number } & Billed
-export type StepRequest = { id: string; round: number } & Billed
+export type BilledRequest<T = object> = RoundRequest & Billed & T
+export type DraftRequest = RoundRequest & { answers: Drafts }
+export type AnswerRequest = BilledRequest<{ answers: Answer[] }>
+export type AsideRequest = BilledRequest<{ answers: Drafts; text: string; attachments: Attachment[] }>
+export type RetryRequest = BilledRequest
+export type StepRequest = BilledRequest
+
+// The run and Round a request names, read strictly, and the rest of it;
+// null when either is missing or of the wrong kind.
+const roundRequestOf = (raw: Record<string, unknown>): { asked: RoundRequest; rest: Record<string, unknown> } | null => {
+  const { id, round, ...rest } = raw
+
+  return typeof id === 'string' && Number.isSafeInteger(round) ? { asked: { id, round: round as number }, rest } : null
+}
 
 // The user's yes to billing, and the rest of the request; null when the yes
 // isn't a yes or a no.
@@ -166,15 +178,16 @@ export const parseDrafts = (raw: unknown): DraftRequest | null => {
     return null
   }
 
-  const { id, round, answers, ...rest } = raw as Record<string, unknown>
+  const named = roundRequestOf(raw as Record<string, unknown>)
+  const { answers, ...rest } = named?.rest ?? {}
 
-  if (Object.keys(rest).length > 0 || typeof id !== 'string' || !Number.isSafeInteger(round) || !Array.isArray(answers)) {
+  if (named === null || Object.keys(rest).length > 0 || !Array.isArray(answers)) {
     return null
   }
 
   const drafts = answers.map(parseDraft)
 
-  return drafts.some((draft, index) => draft === null && answers[index] !== null) ? null : { id, round: round as number, answers: drafts }
+  return drafts.some((draft, index) => draft === null && answers[index] !== null) ? null : { ...named.asked, answers: drafts }
 }
 
 const isSendable = (draft: Draft | null): draft is Answer => draft !== null && !('hidden' in draft)
@@ -221,9 +234,9 @@ export const parseStep = (raw: unknown): StepRequest | null => {
     return null
   }
 
-  const { id, round, ...rest } = billed.rest
+  const named = roundRequestOf(billed.rest)
 
-  return Object.keys(rest).length === 0 && typeof id === 'string' && Number.isSafeInteger(round) ? { id, round: round as number, isBillingAccepted: billed.isBillingAccepted } : null
+  return named !== null && Object.keys(named.rest).length === 0 ? { ...named.asked, isBillingAccepted: billed.isBillingAccepted } : null
 }
 
 // The skill a groom run's tickets step runs, as the terminal would.

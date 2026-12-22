@@ -184,7 +184,9 @@ const parseGroomQuestion = (raw: unknown): Question | string => {
     : { id, title: title.trim(), text: asked, recommended, choices, change: null }
 }
 
-const parseGroomReply = (raw: unknown): RunReply | string => {
+// A reply to the Side chat may leave the open Round as it is: no questions,
+// and not finished.
+const parseGroomReply = (raw: unknown, _change: ChangeFormat, isRoundOpen: boolean): RunReply | string => {
   if (!isObject(raw) || !isText(raw.info) || typeof raw.isFinished !== 'boolean' || !Array.isArray(raw.questions)) {
     return 'it is not in the format the page can show'
   }
@@ -202,7 +204,7 @@ const parseGroomReply = (raw: unknown): RunReply | string => {
     return 'it gives two questions the same id'
   }
 
-  if (raw.isFinished === questions.length > 0) {
+  if (raw.isFinished === questions.length > 0 && !(isRoundOpen && !raw.isFinished)) {
     return raw.isFinished ? 'it says it is finished and still asks something' : 'it is neither finished nor asking anything'
   }
 

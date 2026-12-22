@@ -231,3 +231,66 @@ test('an Idea row with a groom run going shows where it is, and the badge reopen
   render(<IdeaRow idea={idea!} run={{ idea: IDEA, state: 'waiting', skill: 'check', round: 1, unanswered: 1 }} />)
   expect(screen.getByText('needs your answer')).toBeTruthy()
 })
+
+const chat = () => screen.getByRole('region', { name: 'Side chat' })
+const chatField = () => within(chat()).getByRole('textbox', { name: 'Message the run' })
+
+test('the Side chat field sends on Enter, starts a new line on Shift+Enter, and keeps focus', async () => {
+  mount()
+  const u = user()
+
+  await screen.findByText('Offline first')
+  await u.click(chatField())
+  await u.keyboard('Why SQLite?{Shift>}{Enter}{/Shift}And offline?')
+  expect(chatField()).toHaveValue('Why SQLite?\nAnd offline?')
+  expect(api.to('reply')).toHaveLength(0)
+
+  await u.keyboard('{Enter}')
+  await waitFor(() => expect(api.to('reply')).toHaveLength(1))
+  expect(api.to('reply')[0]).toMatchObject({ id: 'run-1', round: 1, text: 'Why SQLite?\nAnd offline?' })
+  expect(chatField()).toHaveValue('')
+  expect(document.activeElement).toBe(chatField())
+  // What the user said shows in the Round's group.
+  expect(within(chat()).getByText(/Why SQLite\?/, { selector: '.chat-you *' })).toBeTruthy()
+})
+
+test('sending from the Side chat saves the open Round’s drafts first and never submits them', async () => {
+  mount()
+  const u = user()
+
+  await u.click(await screen.findByRole('button', { name: /^Q1 / }))
+  await u.type(screen.getByRole('textbox', { name: 'Your answer to Q1' }), 'Only on desktop')
+  await u.click(accept('Q2'))
+  // Sent before the typing pause has saved them.
+  await u.type(chatField(), 'Why?{Enter}')
+
+  await waitFor(() => expect(api.to('reply')).toHaveLength(1))
+  expect(api.to('reply')[0]).toMatchObject({ answers: [{ kind: 'text', text: 'Only on desktop' }, { kind: 'accepted' }, null] })
+  expect(api.to('answer')).toHaveLength(0)
+})
+
+test('a message sent while the run works shows as queued, in the group of the Round it was sent in', async () => {
+  mount(runWith(turnOf(null, ROUND_1), turnOf([{ kind: 'accepted' }, { kind: 'accepted' }, { kind: 'accepted' }], null)))
+  const u = user()
+
+  await u.type(await within(chat()).findByRole('textbox', { name: 'Message the run' }), 'Ship it in March.{Enter}')
+  await waitFor(() => expect(api.to('reply')).toHaveLength(1))
+  expect(api.to('reply')[0]).toMatchObject({ round: 2, text: 'Ship it in March.', answers: [] })
+
+  const entry = await within(chat()).findByText('Ship it in March.')
+  const group = entry.closest('.chat-group') as HTMLElement
+
+  expect(within(group).getByRole('button', { name: 'Round 2' })).toBeTruthy()
+  expect(entry.closest('.chat-you')).toHaveTextContent('queued')
+})
+
+test('a message the run was sent shows in the group of the Round it was said in, not as queued', async () => {
+  const aside = { ...turnOf(null, ROUND_1), aside: { text: 'Why SQLite?', round: 1 } }
+
+  mount(runWith(turnOf(null, ROUND_1), aside))
+  const entry = await within(chat()).findByText('Why SQLite?')
+  const group = entry.closest('.chat-group') as HTMLElement
+
+  expect(within(group).getByRole('button', { name: 'Round 1' })).toBeTruthy()
+  expect(entry.closest('.chat-you')).not.toHaveTextContent('queued')
+})

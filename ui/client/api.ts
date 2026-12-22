@@ -350,6 +350,25 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     answer: (run: SkillRun, answers: Answer[], isBillingAccepted: boolean) => next('answer', { id: run.id, round: run.turns.length, answers, isBillingAccepted }),
     // What the user says instead, with the answers given so far.
     reply: (run: SkillRun, text: string, answers: Drafts, isBillingAccepted: boolean) => next('reply', { id: run.id, round: run.turns.length, text, answers, isBillingAccepted }),
+    // What the user says in the Side chat: sent at once with the open
+    // Round's drafts, or queued by the server while a turn works. Whether it
+    // was taken, or the billing question when the server asks it first.
+    say: async (run: SkillRun, text: string, answers: Drafts, isBillingAccepted: boolean): Promise<StartProblem | boolean> => {
+      const { problem } = await send(`${path}/reply`, { id: run.id, round: run.turns.length, text, answers, isBillingAccepted })
+
+      if (problem === undefined) {
+        return true
+      }
+
+      if ('reason' in problem && problem.reason === 'billing') {
+        return problem
+      }
+
+      toast.error(problem.error)
+      invalidate()
+
+      return false
+    },
     // Keeps the answers given so far. Whether it is settled: saved, or no
     // longer wanted because the Round was answered or ended elsewhere.
     draft: async (run: SkillRun, answers: Drafts): Promise<boolean> => {

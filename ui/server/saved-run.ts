@@ -89,6 +89,7 @@ const parseRun = (run: unknown, idea: number, skills: SkillRegistry): SkillRun |
     startedAt: isDate,
     endedAt: orNull(isDate),
     turns: value => Array.isArray(value) && value.length > 0 && value.every(isTurnOf(idea)),
+    queued: value => value === undefined || listOf(shaped({ text: isText, round: value => Number.isSafeInteger(value) && (value as number) > 0 }))(value),
   })
 
   return isRun(run) && isObject(run) ? ({ ...run, isBillingAccepted: run.isBillingAccepted === true } as SkillRun) : null

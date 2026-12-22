@@ -531,6 +531,10 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         }
 
         release()
+
+        if (run.state === 'waiting' && (run.queued ?? []).length > 0) {
+          void sendQueued(path, entry, run.idea).catch(() => undefined)
+        }
       })
   }
 
@@ -775,12 +779,50 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     })
   }
 
+  // Sends the oldest of what the user said while the last turn worked, now
+  // that it has ended with a Round open. When it can't be sent yet, it waits
+  // for the user's next message, which sends it first.
+  const sendQueued = (path: string, entry: Entry, idea: number): Promise<void> =>
+    inOrder(path, async () => {
+      const run = await read(entry, idea)
+      const [first, ...rest] = run?.queued ?? []
+
+      if (run === null || first === undefined || run.state !== 'waiting' || !(await readSettings(deps, entry.path)).effective.enabled) {
+        return
+      }
+
+      const before = await look(entry, idea)
+
+      if (typeof before === 'string' || (await isReadyFor(run, false)) !== null) {
+        return
+      }
+
+      run.queued = rest
+      await startTurn(path, run, entry, await targetOf(entry, idea), { answers: null, aside: { text: first.text, round: run.turns.length }, before, isOutdated: false, change: null, writeCommands: [] })
+    })
+
   // Starts a turn that can only read, with what the user says instead of
   // finishing the Round, which stays open with the answers given so far.
+  // Said while a turn works, it waits in the run's queue until the turn
+  // ends; what waits there is sent before it.
   const reply = (entry: Entry, idea: number, request: AsideRequest): Promise<SkillRun | StartProblem | null | 'stale' | 'incomplete'> => {
     const path = pathOf(deps.dataDir, entry, idea)
 
     return inOrder(path, async () => {
+      const working = await find(entry, idea, request.id)
+
+      if (working?.state === 'working' && request.round === working.turns.length) {
+        // No Round is open, so there are no drafts to keep.
+        if (request.answers.length > 0) {
+          return 'incomplete'
+        }
+
+        working.queued = [...(working.queued ?? []), { text: request.text, round: request.round }]
+        await save(path, working)
+
+        return working
+      }
+
       const found = await findRound(entry, idea, request)
 
       if (found === null || typeof found === 'string') {
@@ -806,8 +848,11 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return unready
       }
 
+      const [first = request, ...rest] = [...(run.queued ?? []), { text: request.text, round: request.round }]
+
       asked.drafts = request.answers
-      await startTurn(path, run, entry, target, { answers: null, aside: { text: request.text, round: request.round }, before, isOutdated: false, change: null, writeCommands: [] })
+      run.queued = rest
+      await startTurn(path, run, entry, target, { answers: null, aside: { text: first.text, round: request.round }, before, isOutdated: false, change: null, writeCommands: [] })
 
       return run
     })

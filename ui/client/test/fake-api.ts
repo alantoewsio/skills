@@ -90,6 +90,19 @@ export const fakeApi = (initial: SkillRun | null = null) => {
       } else if (verb === 'answer') {
         run.turns.push(turnOf(given.answers ?? [], null))
         run.state = 'working'
+      } else if (verb === 'reply') {
+        const { text, round } = body as { text: string; round: number }
+
+        if (run.state === 'working') {
+          run.queued = [...(run.queued ?? []), { text, round }]
+        } else {
+          if (last !== undefined) {
+            last.drafts = given.answers ?? []
+          }
+
+          run.turns.push({ ...turnOf(null, null), aside: { text, round } })
+          run.state = 'working'
+        }
       } else if (verb === 'stop') {
         run.state = 'stopped'
       }

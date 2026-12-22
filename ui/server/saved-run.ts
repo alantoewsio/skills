@@ -39,10 +39,30 @@ const isDraft: Check = value => isAnswer(value) && (!isObject(value) || !('hidde
 
 const isIdeaState = shaped({ statuses: listOf(isStatus), isOpen: isFlag, linked: listOf(Number.isSafeInteger) })
 
+const isAbsentOr =
+  (check: Check): Check =>
+  value =>
+    value === undefined || check(value)
+
+const isWording = shaped({ title: isAbsentOr(isText), text: isText, recommended: isText, choices: listOf(isText) })
+const isLookup = shaped({ id: isText, label: isText, startedAt: isDate, endedAt: orNull(isDate), error: orNull(isText), changes: isAbsentOr(isText) })
+
 const isTurnOf = (idea: number): Check => {
   const isChange = shaped({ kind: value => value === 'idea-status', idea: value => value === idea, from: orNull(isStatus), to: isStatus })
+  const isQuestion = shaped({
+    id: isAbsentOr(isText),
+    title: isAbsentOr(isText),
+    text: isText,
+    recommended: isText,
+    choices: listOf(isText),
+    change: orNull(isChange),
+    mark: isAbsentOr(value => value === 'new' || value === 'updated'),
+    earlier: isAbsentOr(listOf(isWording)),
+  })
 
   return shaped({
+    lookups: isAbsentOr(listOf(isLookup)),
+    withdrawn: isAbsentOr(listOf(isQuestion)),
     startedAt: isDate,
     endedAt: orNull(isDate),
     answers: orNull(listOf(isAnswer)),
@@ -59,16 +79,7 @@ const isTurnOf = (idea: number): Check => {
         evidence: listOf(shaped({ text: isText, url: orNull(isText) })),
         isFinished: isFlag,
         info: value => value === undefined || isText(value),
-        questions: listOf(
-          shaped({
-            id: value => value === undefined || isText(value),
-            title: value => value === undefined || isText(value),
-            text: isText,
-            recommended: isText,
-            choices: listOf(isText),
-            change: orNull(isChange),
-          }),
-        ),
+        questions: listOf(isQuestion),
       }),
     ),
     error: orNull(shaped({ source: isText, message: isText })),

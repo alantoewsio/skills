@@ -1,6 +1,7 @@
 // The client's one way to the server: reads, and writes through the action
 // registry. Pages refetch when the tab regains focus, after any write and on
-// Refresh; only a Skill run that is working is read again and again.
+// Refresh; only a Skill run that is working, or whose Lookups are, is read
+// again and again.
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
@@ -269,8 +270,11 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     }
   }, [shown?.id, shown?.state])
 
+  // Read again while it works, and while Lookups may still change its Round.
+  const isBusy = shown?.state === 'working' || (shown?.turns.at(-1)?.lookups ?? []).some(one => one.endedAt === null)
+
   React.useEffect(() => {
-    if (shown?.state !== 'working') {
+    if (!isBusy) {
       return
     }
 
@@ -285,7 +289,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     }, POLL_MS)
 
     return () => clearInterval(timer)
-  }, [path, shown?.id, shown?.state])
+  }, [path, shown?.id, shown?.state, isBusy])
 
   const send = async (to: string, body: unknown): Promise<{ run?: SkillRun; problem?: StartProblem | { error: string } }> => {
     try {

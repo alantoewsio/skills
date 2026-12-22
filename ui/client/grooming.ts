@@ -2,31 +2,46 @@
 // its Rounds, what the user has given each question so far, and the Side
 // chat's groups. Nothing here parses the agent's Markdown into questions.
 import type { FileDiff } from './components.tsx'
-import type { Answer, DocEdit, Draft, Lookup, Question, RunTurn, SkillRun } from '../server/types.ts'
+import type { Answer, Attachment, DocEdit, Draft, Lookup, Question, RunTurn, SkillRun } from '../server/types.ts'
 
-// What the user has given one question: the accept box, and the text in its
-// answer field, which a ticked box hides and keeps.
-export type Given = { accepted: boolean; text: string }
+// What the user has given one question: the accept box, and the text and
+// files in its answer field, which a ticked box hides and keeps.
+export type Given = { accepted: boolean; text: string; attachments?: Attachment[] }
 
 export const NOTHING: Given = { accepted: false, text: '' }
+
+const filesOf = (answer: Draft): Pick<Given, 'attachments'> => ('attachments' in answer && answer.attachments !== undefined ? { attachments: answer.attachments } : {})
 
 export const givenOf = (draft: Draft | null, question: Question): Given =>
   draft === null
     ? NOTHING
     : draft.kind === 'accepted'
-      ? { accepted: true, text: 'hidden' in draft ? draft.hidden : '' }
+      ? { accepted: true, text: 'hidden' in draft ? draft.hidden : '', ...filesOf(draft) }
       : draft.kind === 'text'
-        ? { accepted: false, text: draft.text }
+        ? { accepted: false, text: draft.text, ...filesOf(draft) }
         : { accepted: false, text: question.choices[draft.choice] ?? '' }
 
-export const isAnswered = ({ accepted, text }: Given): boolean => accepted || text.trim() !== ''
+const hasFiles = ({ attachments }: Given): boolean => (attachments?.length ?? 0) > 0
 
-// What is saved as the user goes: the hidden text too, so unticking brings it back.
-export const draftOf = ({ accepted, text }: Given): Draft | null =>
-  accepted ? (text === '' ? { kind: 'accepted' } : { kind: 'accepted', hidden: text }) : text.trim() === '' ? null : { kind: 'text', text }
+export const isAnswered = (given: Given): boolean => given.accepted || given.text.trim() !== '' || hasFiles(given)
 
-// What is sent: only what the user sees. A ticked box sends no text.
-export const answerOf = ({ accepted, text }: Given): Answer | null => (accepted ? { kind: 'accepted' } : text.trim() === '' ? null : { kind: 'text', text: text.trim() })
+// What is saved as the user goes: the hidden text and files too, so unticking brings them back.
+export const draftOf = (given: Given): Draft | null => {
+  const { accepted, text } = given
+  const files = hasFiles(given) ? { attachments: given.attachments } : {}
+
+  return accepted
+    ? text === '' && !hasFiles(given)
+      ? { kind: 'accepted' }
+      : { kind: 'accepted', hidden: text, ...files }
+    : text.trim() === '' && !hasFiles(given)
+      ? null
+      : { kind: 'text', text, ...files }
+}
+
+// What is sent: only what the user sees. A ticked box sends no text, and no files.
+export const answerOf = (given: Given): Answer | null =>
+  given.accepted ? { kind: 'accepted' } : given.text.trim() === '' && !hasFiles(given) ? null : { kind: 'text', text: given.text.trim(), ...(hasFiles(given) ? { attachments: given.attachments } : {}) }
 
 // One Round: the turn that asked it, its number from 1, and the answers it
 // was sent with, or null while it is open.

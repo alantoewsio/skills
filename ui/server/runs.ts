@@ -4,7 +4,7 @@
 // its latest, is unfinished. A run is saved after every change, so a reload, a
 // second tab or the next server reads the same one.
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 import { afterBuildTurn, buildWorktree, projectKey } from './build.ts'
@@ -18,14 +18,14 @@ import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
 import type { FoundIdea } from './project.ts'
 import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
-import { ANSWER_LENGTH, boardOf } from './shared.ts'
+import { ANSWER_LENGTH, ATTACHMENT_MOST, attachmentProblem, attachmentType, boardOf, isImageType, specOf } from './shared.ts'
 import { addTokens, NO_TOKENS, stageTokens } from './tokens.ts'
 import { failuresInWords, readPlan } from './uat.ts'
 import { readSettings } from './settings.ts'
-import { isAsChanged, isRunnable, singleStatus, skillOf, SKILLS, statusCommands, ticketCommands } from './skills.ts'
+import { isAsChanged, isRunnable, singleStatus, skillOf, SKILLS, specCommands, statusCommands, ticketCommands } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
 import type { LookupRequest } from './reply.ts'
-import type { Answer, DocEdit, Draft, Drafts, EditWritten, HarnessId, IdeaState, Lookup, RunnableSkill, RunRead, RunStage, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
+import type { Answer, Attachment, DocEdit, DocsLanding, Draft, Drafts, EditWritten, HarnessId, IdeaState, Lookup, RunnableSkill, RunRead, RunStage, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
 
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 const STEPS_KEPT = 500
@@ -59,7 +59,7 @@ export type DraftRequest = { id: string; round: number; answers: Drafts }
 // and holds for the rest of the run.
 type Billed = { isBillingAccepted: boolean }
 export type AnswerRequest = { id: string; round: number; answers: Answer[] } & Billed
-export type AsideRequest = DraftRequest & { text: string } & Billed
+export type AsideRequest = DraftRequest & { text: string; attachments: Attachment[] } & Billed
 export type RetryRequest = { id: string; round: number } & Billed
 export type StepRequest = { id: string; round: number } & Billed
 
@@ -78,6 +78,48 @@ const billedOf = (raw: unknown): { isBillingAccepted: boolean; rest: Record<stri
 // What the user typed, trimmed; null when it is empty or too long.
 const parseText = (raw: unknown): string | null => (typeof raw === 'string' && raw.trim() !== '' && raw.length <= ANSWER_LENGTH ? raw.trim() : null)
 
+// The most files one answer or aside may carry.
+const ATTACHMENTS_MOST = 20
+
+// An attachment's id is the name the server stored it under: random, with
+// the extension that gave its type, so it never leads out of its folder.
+const ATTACHMENT_ID = /^[0-9a-f]{16}\.[a-z0-9]{1,12}$/
+
+const parseAttachment = (raw: unknown): Attachment | null => {
+  if (typeof raw !== 'object' || raw === null) {
+    return null
+  }
+
+  const { id, name, type, size, ...rest } = raw as Record<string, unknown>
+
+  return Object.keys(rest).length === 0 &&
+    typeof id === 'string' &&
+    ATTACHMENT_ID.test(id) &&
+    type === attachmentType(id) &&
+    typeof name === 'string' &&
+    name !== '' &&
+    name.length <= 200 &&
+    Number.isSafeInteger(size) &&
+    (size as number) >= 0 &&
+    (size as number) <= ATTACHMENT_MOST
+    ? { id, name, type: type as string, size: size as number }
+    : null
+}
+
+// The files given with an answer or an aside; none when the field is left out.
+const parseAttachments = (raw: unknown): Attachment[] | null => {
+  if (raw === undefined) {
+    return []
+  }
+
+  const all = Array.isArray(raw) && raw.length <= ATTACHMENTS_MOST ? raw.map(parseAttachment) : [null]
+
+  return all.every(one => one !== null) ? all : null
+}
+
+// Text and files, without the field for files when there are none.
+const withFiles = <T extends object>(answer: T, attachments: Attachment[]): T & { attachments?: Attachment[] } => (attachments.length === 0 ? answer : { ...answer, attachments })
+
 const parseAnswer = (raw: unknown): Answer | null => {
   if (typeof raw !== 'object' || raw === null) {
     return null
@@ -94,17 +136,21 @@ const parseAnswer = (raw: unknown): Answer | null => {
     return fields === 'choice' && Number.isSafeInteger(rest.choice) && (rest.choice as number) >= 0 ? { kind, choice: rest.choice as number } : null
   }
 
-  const text = fields === 'text' ? parseText(rest.text) : null
+  const { text: typed, attachments: files, ...other } = rest
+  const attachments = parseAttachments(files)
+  // Files alone are an answer too.
+  const text = attachments !== null && attachments.length > 0 && typeof typed === 'string' && typed.trim() === '' ? '' : parseText(typed)
 
-  return kind === 'text' && text !== null ? { kind, text } : null
+  return kind === 'text' && Object.keys(other).length === 0 && text !== null && attachments !== null ? withFiles({ kind: 'text' as const, text }, attachments) : null
 }
 
-// The same, or an acceptance that keeps the text typed before it, hidden.
+// The same, or an acceptance that keeps the text and files given before it, hidden.
 const parseDraft = (raw: unknown): Draft | null => {
   if (typeof raw === 'object' && raw !== null && (raw as Record<string, unknown>).kind === 'accepted' && 'hidden' in raw) {
-    const { kind, hidden, ...rest } = raw as Record<string, unknown>
+    const { kind, hidden, attachments: files, ...rest } = raw as Record<string, unknown>
+    const attachments = parseAttachments(files)
 
-    return Object.keys(rest).length === 0 && typeof hidden === 'string' && hidden.length <= ANSWER_LENGTH ? { kind: 'accepted', hidden } : null
+    return Object.keys(rest).length === 0 && typeof hidden === 'string' && hidden.length <= ANSWER_LENGTH && attachments !== null ? withFiles({ kind: 'accepted' as const, hidden }, attachments) : null
   }
 
   return parseAnswer(raw)
@@ -147,11 +193,12 @@ export const parseAside = (raw: unknown): AsideRequest | null => {
     return null
   }
 
-  const { text: typed, ...rest } = billed.rest
-  const text = parseText(typed)
+  const { text: typed, attachments: files, ...rest } = billed.rest
+  const attachments = parseAttachments(files)
+  const text = attachments !== null && attachments.length > 0 && typeof typed === 'string' && typed.trim() === '' ? '' : parseText(typed)
   const given = parseDrafts(rest)
 
-  return text === null || given === null ? null : { ...given, text, isBillingAccepted: billed.isBillingAccepted }
+  return text === null || given === null || attachments === null ? null : { ...given, text, attachments, isBillingAccepted: billed.isBillingAccepted }
 }
 
 // The turn to try again. Loosely read, as stop and decline are: it names a
@@ -178,11 +225,14 @@ export const parseStep = (raw: unknown): StepRequest | null => {
 
 // The skill a groom run's tickets step runs, as the terminal would.
 const TICKETS_SKILL = 'to-tickets-idea'
+const SPEC_SKILL = 'to-spec-idea'
+
 // The skill a Build's Generate test plan runs, in the Build conversation.
 const UAT_PLAN_SKILL = 'to-uat-plan-idea'
 
-// The flyout stage a step turn's tokens count for.
-const STEP_STAGE: Record<TurnStep, RunStage> = { tickets: 'tickets', 'create-tickets': 'tickets', 'uat-plan': 'uat', 'uat-failures': 'build' }
+// The flyout stage a stage step's tokens count for.
+const STEP_STAGE: Record<TurnStep, RunStage> = { tickets: 'tickets', 'create-tickets': 'tickets', spec: 'spec', 'create-spec': 'spec', 'uat-plan': 'uat', 'uat-failures': 'build' }
+const stageOfStep = (step: TurnStep): RunStage => STEP_STAGE[step]
 
 // One per question, each something that question offers.
 const isFor = (questions: readonly Question[], answers: Drafts): boolean =>
@@ -198,27 +248,33 @@ const inWords = ({ statuses, isOpen, linked }: IdeaState): string =>
 // agent's own questions and choices are named by number, not quoted: they may hold an
 // Issue's text, and Claude Code reads a file that a message names with an @.
 // A question with an id is named by it, as the agent named it.
+// The files the user attached, by their path in the run's folder.
+const filesLine = (attachments: readonly Attachment[] | undefined, folder: string): string =>
+  attachments === undefined || attachments.length === 0
+    ? ''
+    : `\nFiles they attached, in ${folder}: read each with your file tools.\n${attachments.map(file => `  - ${join(folder, file.id)} (${file.name}, ${file.type})`).join('\n')}\n`
+
 // One answer by the question it answers.
-const answerLine = (answer: Answer, which: string): string =>
+const answerLine = (answer: Answer, which: string, folder: string): string =>
   answer.kind === 'accepted'
     ? `- To ${which}: yes, to the answer you recommended.`
     : answer.kind === 'choice'
       ? `- To ${which}: not the answer you recommended, but number ${answer.choice + 1} of the other choices you gave with it.`
-      : `- To ${which}, in their own words:\n\n${answer.text}\n`
+      : `- To ${which}, in their own words:\n\n${answer.text === '' ? '(nothing but files)' : answer.text}\n${filesLine(answer.attachments, folder)}`
 
 // A Round's answers in words. When every question has an id, as a groom
 // Round's do, the answers that are not a yes come by id, then the yeses in
 // one line: "accept the rest" when every other question was accepted, the
 // accepted ids otherwise, or "yes to all" when nothing else was given.
-const answersInWords = (answers: readonly Answer[], asked: readonly Question[]): string[] => {
+const answersInWords = (answers: readonly Answer[], asked: readonly Question[], folder: string): string[] => {
   const ids = answers.map((_, index) => asked[index]?.id)
 
   if (answers.length !== asked.length || ids.some(id => id === undefined)) {
-    return answers.map((answer, index) => answerLine(answer, answers.length === 1 ? 'your question' : `question ${index + 1}`))
+    return answers.map((answer, index) => answerLine(answer, answers.length === 1 ? 'your question' : `question ${index + 1}`, folder))
   }
 
-  const own = answers.flatMap((answer, index) => (answer.kind === 'text' ? [answerLine(answer, ids[index]!)] : []))
-  const chosen = answers.flatMap((answer, index) => (answer.kind === 'choice' ? [answerLine(answer, ids[index]!)] : []))
+  const own = answers.flatMap((answer, index) => (answer.kind === 'text' ? [answerLine(answer, ids[index]!, folder)] : []))
+  const chosen = answers.flatMap((answer, index) => (answer.kind === 'choice' ? [answerLine(answer, ids[index]!, folder)] : []))
   const accepted = ids.filter((_, index) => answers[index]?.kind === 'accepted')
   const yes =
     accepted.length === 0
@@ -246,7 +302,7 @@ const editsInWords = (edits: readonly EditWritten[], asked: readonly Question[])
 // "Q1", "Q1 and Q3", or "Q1, Q3 and Q4".
 const inList = (names: readonly string[]): string => (names.length === 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`)
 
-const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], target: SkillTarget, writeCommands: readonly Command[]): TurnRequest['input'] => {
+const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], target: SkillTarget, writeCommands: readonly Command[], folder: string): TurnRequest['input'] => {
   const { answers, aside, change, isOutdated, before, step, edits = [] } = turn
 
   if (step === 'tickets') {
@@ -259,6 +315,24 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], t
 
   if (step === 'uat-failures') {
     return { text: turn.revise ?? '' }
+  }
+
+  if (step === 'spec') {
+    return { skill: SPEC_SKILL, args: String(target.idea) }
+  }
+
+  if (step === 'create-spec') {
+    return {
+      text:
+        change === null
+          ? 'Nothing may be written in this turn: the Idea is no longer as it was when the spec was drafted. Publish nothing; give the draft again in spec.'
+          : [
+              `The user approves the spec as you drafted it, with no change. That is a yes to publishing it, then moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to} and linking it as ${SPEC_SKILL} says, and this turn may make those changes and no other.`,
+              "The spec's body is in the file its command names: publish it from that file, as it is. Give the Idea's Linked line the number the spec got. Where a repo has no ready-for-agent label, use the same command without it.",
+              `For it, the run tool also runs these commands now, exactly as written but for that number, and no other that writes:\n\n${writeCommands.map(asListed).join('\n')}\n`,
+              'You may also call the Skill tool with "set-idea-status". When the spec is published and the Idea moved, set isFinished to false and spec to null, with what was published in info, and ask nothing: the grooming goes on from there. If something fails, say what in info and publish nothing more.',
+            ].join('\n'),
+    }
   }
 
   if (step === 'create-tickets') {
@@ -278,7 +352,7 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], t
   if (aside !== null) {
     return {
       text: [
-        `The user hasn't answered your questions yet. First they say:\n\n${aside.text}\n`,
+        `The user hasn't answered your questions yet. First they say:\n\n${aside.text}\n${filesLine(aside.attachments, folder)}`,
         'Nothing may be written in this turn, and this is never a yes to a change. Reply to it in message.',
         'Your questions stay open, and the user keeps the answers they have picked but not sent. To leave the questions as they are, set isFinished to false and questions to an empty list: in this turn that is allowed. When what they say changes what you need to ask, give every question that is still to be answered, the unchanged ones word for word.',
       ].join('\n'),
@@ -292,7 +366,7 @@ const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], t
   return {
     text: [
       "The user's answers:",
-      ...answersInWords(answers, asked),
+      ...answersInWords(answers, asked, folder),
       ...editsInWords(edits, asked),
       change !== null
         ? `That is a yes to moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to}, and this turn may make that one change. For it, the run tool also runs these commands now, exactly as written, and no other that writes:\n\n${writeCommands.map(asListed).join('\n')}\n\nYou may also call the Skill tool with "set-idea-status". Go on as the skill says, reading the Idea again first.`
@@ -379,6 +453,19 @@ const edited = (text: string | null, { path, before, after }: DocEdit): { text: 
 
 const isStatusChange = (change: Question['change']): change is StatusChange => change?.kind === 'idea-status'
 const isDocEdit = (change: Question['change']): change is DocEdit => change?.kind === 'doc-edit'
+
+// A run's own folder for the files the user attaches: in the data folder,
+// never the project. The run reads it, and nothing else of the data folder.
+const filesOf = (dataDir: string, entry: Entry, idea: number, run: string): string => join(folderOf(dataDir, entry), 'attachments', `idea-${idea}`, run)
+
+// Every file a turn is sent with.
+const sentFiles = (turn: Pick<RunTurn, 'answers' | 'aside'>): Attachment[] => [
+  ...(turn.answers ?? []).flatMap(answer => (answer.kind === 'text' ? (answer.attachments ?? []) : [])),
+  ...(turn.aside?.attachments ?? []),
+]
+
+// A run's id, as the browser names it in a path.
+const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 // `turn` is null for the moment between saving the turn and starting it.
 type Live = { run: SkillRun; turn: RunningTurn | null; isStopping: boolean }
@@ -649,8 +736,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     // The Round that the user's reply left open, if one started this turn.
     const open = turn.aside === null ? undefined : run.turns[turn.aside.round - 1]
     const { reply: format, change: changeFormat } = entryOf(run)
-    // Publishing a board may end with nothing more to ask.
-    const reply = 'error' in end ? null : format.parse(end.reply, changeFormat(target), open !== undefined || turn.step === 'create-tickets')
+    // Publishing a board or a spec may end with nothing more to ask.
+    const reply = 'error' in end ? null : format.parse(end.reply, changeFormat(target), open !== undefined || turn.step === 'create-tickets' || turn.step === 'create-spec')
     const proposed = reply === null || typeof reply === 'string' ? null : (reply.questions.map(question => question.change).find(isStatusChange) ?? null)
     const found = turn.change !== null || proposed !== null ? await look(entry, run.idea) : null
     const misfit = reply === null || typeof reply === 'string' ? null : await misfitOf(entry, run, reply.questions)
@@ -697,6 +784,12 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
     turn.reply = reply
     turn.drafts = reply.questions.map(question => draftFor(question, open))
+
+    // A published spec lands the grooming's glossary and ADR edits.
+    if (turn.step === 'create-spec' && turn.written?.isAsAccepted === true) {
+      turn.docs = await landDocs(entry, run, null)
+    }
+
     endTurn(run, turn, reply.isFinished ? 'finished' : 'waiting')
   }
 
@@ -714,10 +807,13 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     // The answers are to the last Round asked before this turn, and come
     // after what that Round's Lookups changed in it.
     const asked = run.turns.findLast(one => one.reply !== null)
-    const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null, ...(step === undefined ? {} : { step, stage: STEP_STAGE[step] }) }
-    // Publishing tickets moves the Idea through set-idea-status, as the skill says.
-    const writeSkills = turn.change === null ? [] : [...new Set([...skill.writeSkills, ...(step === 'create-tickets' ? ['set-idea-status'] : [])])]
+    const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null, ...(step === undefined ? {} : { step, stage: stageOfStep(step) }) }
+    // Publishing tickets or a spec moves the Idea through set-idea-status, as the skill says.
+    const writeSkills = turn.change === null ? [] : [...new Set([...skill.writeSkills, ...(step === 'create-tickets' || step === 'create-spec' ? ['set-idea-status'] : [])])]
     const branch = skill.branch?.(run.idea) ?? null
+    const folder = filesOf(deps.dataDir, entry, run.idea, run.id)
+    // The run's folder opens to its reading once the user has attached something.
+    const hasFiles = await deps.files.exists(folder)
     const working: Live = { run, turn: null, isStopping: false }
 
     run.turns.push(turn)
@@ -762,7 +858,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       turn.prompts = [...(turn.prompts ?? []), { id, tool, text, askedAt: now(), answer: null, answeredAt: null }]
       void save(path, run).catch(() => undefined)
     }
-    const given = inputOf(skill, turn, asked?.reply?.questions ?? [], target, writeCommands)
+    const given = inputOf(skill, turn, asked?.reply?.questions ?? [], target, writeCommands, folder)
     const changes = turn.answers === null ? null : changesOf(asked)
 
     working.turn = harnessOf(run.harness).turn(
@@ -775,6 +871,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         input: changes === null || !('text' in given) ? given : { text: `${changes}\n${given.text}` },
         instructions: lookups === undefined || step !== undefined ? skill.reply.instructions : `${skill.reply.instructions}\n${canLook ? lookups.branched : lookups.foreground}`,
         schema: canLook ? lookups.withLookups(schema) : schema,
+        readDirs: hasFiles ? [folder] : [],
+        images: sentFiles(turn).flatMap(file => (isImageType(file.type) ? [join(folder, file.id)] : [])),
         commands: [...skill.readCommands(target), ...writeCommands],
         skills: [...skill.readSkills, ...writeSkills],
       },
@@ -860,6 +958,9 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         schema: format.schema,
         commands: skill.readCommands(target),
         skills: skill.readSkills,
+        // The files the conversation was sent stay readable on its branch.
+        readDirs: run.turns.some(turn => sentFiles(turn).length > 0) ? [filesOf(deps.dataDir, entry, run.idea, run.id)] : [],
+        images: [],
       },
       {
         onConversation: () => undefined,
@@ -996,6 +1097,167 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     return problem
   }
 
+  // Write the spec: the next turn of the grooming conversation runs
+  // /to-spec-idea, which drafts the spec and publishes nothing.
+  const spec = (entry: Entry, idea: number, request: StepRequest) =>
+    stepTurn(entry, idea, request, async () => ({ answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'spec' as TurnStep }))
+
+  // Approve on a spec draft: one turn may publish exactly the draft the user
+  // saw, its body from a file the server writes, move the Idea to has-spec
+  // and link it. `stale` when there is no draft, or it was published.
+  const createSpec = (entry: Entry, idea: number, request: StepRequest) =>
+    stepTurn(entry, idea, request, async (run, found) => {
+      const draft = specOf(run)
+      const isPublished = draft !== null && run.turns.slice(draft.at + 1).some(turn => turn.step === 'create-spec' && turn.error === null && turn.reply !== null)
+
+      if (draft === null || isPublished) {
+        return 'stale'
+      }
+
+      const file = join(folderOf(deps.dataDir, entry), `idea-${idea}-spec.md`).replaceAll('\\', '/')
+
+      await deps.files.write(file, draft.spec.body)
+
+      const change: StatusChange = { kind: 'idea-status', idea, from: singleStatus(found), to: 'has-spec' }
+
+      return {
+        answers: null,
+        aside: null,
+        isOutdated: false,
+        change,
+        writeCommands: specCommands(draft.spec, file, change, found, await ideaLabels(deps, entry)),
+        step: 'create-spec' as TurnStep,
+      }
+    })
+
+  // The pull request of a groom run's accepted glossary and ADR edits, from
+  // its worktree on its branch: committed, pushed, opened, and merged when
+  // nothing stands in the way. Never forced: failing or running checks and
+  // a conflict stop it before the merge, and whatever GitHub refuses is told
+  // as it said it. `was` is the landing tried before, whose pull request is
+  // tried again. Null when no edit was written.
+  const landDocs = async (entry: Entry, run: SkillRun, was: DocsLanding | null): Promise<DocsLanding | null> => {
+    const files = was?.files ?? [...new Set(run.turns.flatMap(turn => (turn.edits ?? []).filter(edit => edit.error === null).map(edit => edit.path)))]
+
+    if (files.length === 0) {
+      return null
+    }
+
+    const branch = entryOf(run).branch?.(run.idea) ?? null
+    const place = await worktree(entry, run)
+    let pr = was?.pr ?? null
+    const told = (error: string): DocsLanding => ({ files, pr, isMerged: false, error })
+
+    if (branch === null || place === null || typeof place === 'string') {
+      return told(typeof place === 'string' ? place : 'this run has no worktree')
+    }
+
+    const at = async (argv: string[]) => {
+      const ran = await deps.run(argv, { cwd: place.path }).catch((error: unknown) => ({ code: 1, stdout: '', stderr: String(error) }))
+
+      return { ...ran, said: ran.stderr.trim() || ran.stdout.trim() || `${argv.slice(0, 3).join(' ')} failed` }
+    }
+
+    if (pr === null) {
+      const status = await at(['git', 'status', '--porcelain', '--', ...files])
+
+      if (status.code !== 0) {
+        return told(`the worktree couldn't be read (${status.said})`)
+      }
+
+      if (status.stdout.trim() !== '') {
+        const added = await at(['git', 'add', '--', ...files])
+        const committed = added.code === 0 ? await at(['git', 'commit', '-m', `Glossary and ADR edits from grooming #${run.idea}`]) : added
+
+        if (committed.code !== 0) {
+          return told(`the edits couldn't be committed (${committed.said})`)
+        }
+      }
+
+      const pushed = await at(['git', 'push', '-u', 'origin', branch])
+
+      if (pushed.code !== 0) {
+        return told(`${branch} couldn't be pushed (${pushed.said})`)
+      }
+
+      const created = await at([
+        'gh', 'pr', 'create', '--head', branch,
+        '--title', `Glossary and ADR edits from grooming #${run.idea}`,
+        '--body', `The glossary and ADR edits accepted while grooming #${run.idea}, one by one, in the dev-skills UI.`,
+      ])
+      const url = created.stdout.trim().split(/\s+/).find(word => /\/pull\/\d+$/.test(word)) ?? null
+
+      if (created.code !== 0 || url === null) {
+        return told(`the pull request couldn't be opened (${created.said})`)
+      }
+
+      pr = { number: Number(url.split('/').at(-1)), url }
+    }
+
+    const viewed = await at(['gh', 'pr', 'view', String(pr.number), '--json', 'state,mergeable,statusCheckRollup'])
+    let state: { state?: unknown; mergeable?: unknown; statusCheckRollup?: unknown }
+
+    try {
+      state = viewed.code === 0 ? (JSON.parse(viewed.stdout) as typeof state) : {}
+    } catch {
+      state = {}
+    }
+
+    if (viewed.code !== 0) {
+      return told(`the pull request couldn't be read (${viewed.said})`)
+    }
+
+    if (state.state === 'MERGED') {
+      return { files, pr, isMerged: true, error: null }
+    }
+
+    const checks = Array.isArray(state.statusCheckRollup) ? (state.statusCheckRollup as Record<string, unknown>[]) : []
+    const isFailing = checks.some(check => ['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'ERROR'].includes(String(check.conclusion ?? check.state ?? '')))
+    const isRunning = checks.some(check => (check.status !== undefined && check.status !== 'COMPLETED') || check.state === 'PENDING' || check.state === 'EXPECTED')
+
+    if (isFailing) {
+      return told('its checks failed')
+    }
+
+    if (state.mergeable === 'CONFLICTING') {
+      return told(`it has a conflict with the base branch`)
+    }
+
+    if (isRunning) {
+      return told('its checks are still running')
+    }
+
+    const merged = await at(['gh', 'pr', 'merge', String(pr.number), '--merge'])
+
+    return merged.code === 0 ? { files, pr, isMerged: true, error: null } : told(merged.said)
+  }
+
+  // Retry merge: the pull request of a published spec's glossary and ADR
+  // edits, tried again. No agent turn: the spec stays published once.
+  // `stale` when there is none that failed to merge, or the run is working.
+  const mergeDocs = (entry: Entry, idea: number, { id, round }: { id: string; round: number }): Promise<SkillRun | null | 'stale'> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+
+    return inOrder(path, async () => {
+      const run = await find(entry, idea, id)
+
+      if (run === null) {
+        return null
+      }
+
+      const turn = run.turns.findLast(one => one.step === 'create-spec' && one.docs != null)
+
+      if (run.state === 'working' || round !== run.turns.length || turn?.docs == null || turn.docs.isMerged) {
+        return 'stale'
+      }
+
+      turn.docs = await landDocs(entry, run, turn.docs)
+      await save(path, run)
+
+      return run
+    })
+  }
+
   // Ends an unfinished run, and its program with everything it started. When
   // that turn could write, the Idea is read to tell what was written.
   const end = async (path: string, entry: Entry, run: SkillRun, state: RunState): Promise<void> => {
@@ -1129,17 +1391,78 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // The turn whose Round `id` and `round` name, when it is the one waiting
   // and `answers` fit its questions. `stale` when that Round is no longer the
   // one waiting, and `incomplete` when an answer is not one it can take.
-  const findRound = async (entry: Entry, idea: number, { id, round, answers }: DraftRequest): Promise<{ run: SkillRun; asked: RunTurn } | null | 'stale' | 'incomplete'> => {
+  const findRound = async (entry: Entry, idea: number, { id, round, answers }: DraftRequest, extra: readonly Attachment[] = []): Promise<{ run: SkillRun; asked: RunTurn } | null | 'stale' | 'incomplete'> => {
     const run = await find(entry, idea, id)
     const asked = run?.turns.at(-1)
 
-    return run === null || asked === undefined
-      ? null
-      : run.state !== 'waiting' || round !== run.turns.length
-        ? 'stale'
-        : isFor(asked.reply?.questions ?? [], answers)
-          ? { run, asked }
-          : 'incomplete'
+    if (run === null || asked === undefined) {
+      return null
+    }
+
+    if (run.state !== 'waiting' || round !== run.turns.length) {
+      return 'stale'
+    }
+
+    return isFor(asked.reply?.questions ?? [], answers) && (await areStored(entry, run, [...answers.flatMap(one => (one !== null && 'attachments' in one ? (one.attachments ?? []) : [])), ...extra]))
+      ? { run, asked }
+      : 'incomplete'
+  }
+
+  // Whether every file named was attached to this run.
+  const areStored = async (entry: Entry, run: SkillRun, files: readonly Attachment[]): Promise<boolean> => {
+    const folder = filesOf(deps.dataDir, entry, run.idea, run.id)
+    const found = await Promise.all(files.map(file => deps.files.exists(join(folder, file.id))))
+
+    return found.every(Boolean)
+  }
+
+  // Keeps a file the user attached to the Idea's run that is going on, in
+  // that run's folder. Why not, when it can't be: a type a run can't read, or
+  // too big (`problem`), or the run is gone (null) or has ended ('stale').
+  const attach = (entry: Entry, idea: number, id: string, name: string, bytes: Buffer): Promise<Attachment | { problem: string; isTooBig: boolean } | null | 'stale'> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+
+    return inOrder(path, async () => {
+      const run = RUN_ID.test(id) ? await find(entry, idea, id) : null
+      const problem = attachmentProblem(name, bytes.length)
+      const type = attachmentType(name)
+
+      if (run === null) {
+        return null
+      }
+
+      if (isEnded(run)) {
+        return 'stale'
+      }
+
+      if (problem !== null || type === null) {
+        return { problem: problem ?? '', isTooBig: type !== null }
+      }
+
+      const extension = /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''
+      const file: Attachment = { id: `${randomBytes(8).toString('hex')}.${extension}`, name, type, size: bytes.length }
+
+      await deps.files.writeBytes(join(filesOf(deps.dataDir, entry, idea, run.id), file.id), bytes)
+
+      return file
+    })
+  }
+
+  // A file attached to the Idea's latest run, or to a run it went on from.
+  const attachment = async (entry: Entry, idea: number, id: string, file: string): Promise<{ body: Buffer; type: string } | null> => {
+    const found = await load(entry, idea)
+    const runs = found.run === null ? [] : [found.run, ...found.earlier]
+    const type = ATTACHMENT_ID.test(file) ? attachmentType(file) : null
+
+    if (type === null || !RUN_ID.test(id) || !runs.some(one => one.id === id)) {
+      return null
+    }
+
+    try {
+      return { body: await deps.files.readBytes(join(filesOf(deps.dataDir, entry, idea, id), file)), type }
+    } catch {
+      return null
+    }
   }
 
   // Starts the next turn with the user's answers. An accepted change is
@@ -1234,7 +1557,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       }
 
       run.queued = rest
-      await startTurn(path, run, entry, await targetOf(entry, idea), { answers: null, aside: { text: first.text, round: run.turns.length }, before, isOutdated: false, change: null, writeCommands: [] })
+      await startTurn(path, run, entry, await targetOf(entry, idea), { answers: null, aside: withFiles({ text: first.text, round: run.turns.length }, first.attachments ?? []), before, isOutdated: false, change: null, writeCommands: [] })
     })
 
   // Starts a turn that can only read, with what the user says instead of
@@ -1253,13 +1576,17 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
           return 'incomplete'
         }
 
-        working.queued = [...(working.queued ?? []), { text: request.text, round: request.round }]
+        if (!(await areStored(entry, working, request.attachments))) {
+          return 'incomplete'
+        }
+
+        working.queued = [...(working.queued ?? []), withFiles({ text: request.text, round: request.round }, request.attachments)]
         await save(path, working)
 
         return working
       }
 
-      const found = await findRound(entry, idea, request)
+      const found = await findRound(entry, idea, request, request.attachments)
 
       if (found === null || typeof found === 'string') {
         return found
@@ -1284,11 +1611,11 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return unready
       }
 
-      const [first = request, ...rest] = [...(run.queued ?? []), { text: request.text, round: request.round }]
+      const [first = request, ...rest] = [...(run.queued ?? []), withFiles({ text: request.text, round: request.round }, request.attachments)]
 
       asked.drafts = request.answers
       run.queued = rest
-      await startTurn(path, run, entry, target, { answers: null, aside: { text: first.text, round: request.round }, before, isOutdated: false, change: null, edits: [], writeCommands: [] })
+      await startTurn(path, run, entry, target, { answers: null, aside: withFiles({ text: first.text, round: request.round }, first.attachments ?? []), before, isOutdated: false, change: null, edits: [], writeCommands: [] })
 
       return run
     })
@@ -1351,8 +1678,10 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
       const isDone = turn.written?.isAsAccepted === true
 
-      // An approved board is never published twice: it is shown again.
-      if (change !== null && (isDone || isSame || turn.step === 'create-tickets')) {
+      // An approved board or spec is never published twice: it is shown again.
+      const isPublishing = turn.step === 'create-tickets' || turn.step === 'create-spec'
+
+      if (change !== null && (isDone || isSame || isPublishing)) {
         const asked = isDone ? turn.reply : (run.turns.at(-2)?.reply ?? null)
 
         turn.error = null
@@ -1364,8 +1693,11 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
           return question.change !== null && given?.kind === 'accepted' ? null : given
         })
-        run.state = isDone ? 'finished' : 'waiting'
-        run.endedAt = isDone ? now() : null
+        // A published spec leaves the grooming to go on.
+        const isFinished = isDone && turn.step !== 'create-spec'
+
+        run.state = isFinished ? 'finished' : 'waiting'
+        run.endedAt = isFinished ? now() : null
         await save(path, run)
 
         return run
@@ -1653,5 +1985,5 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     return found.run === null ? found : { ...found, tokens: stageTokens([...found.earlier, found.run], skill => skills[skill]?.stage) }
   }
 
-  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, uatPlan, uatFailures, permit, close, isWorking: () => live.size > 0 }
+  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, spec, createSpec, mergeDocs, uatPlan, uatFailures, permit, attach, attachment, close, isWorking: () => live.size > 0 }
 }

@@ -1,6 +1,7 @@
 // A fake of the UI server's API for the browser-level tests: one Idea's Skill
 // run, kept in memory, changed by the same requests the page sends, with
 // every request recorded. A test sets what the agent replies with `reply`.
+import { attachmentProblem, attachmentType } from '../../server/shared.ts'
 import type { HarnessId, Lookup, PermissionPrompt, Project, Question, RunReply, RunTurn, SkillRun, StageTokens, UatPlan, UatResult } from '../../server/types.ts'
 
 export const SLUG = 'app'
@@ -73,6 +74,7 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
   // The Build's UAT plan, as its pull request comment has it.
   let plan: UatPlan | null = null
   const sent: Sent[] = []
+  let attached = 0
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const base = `/_/api/projects/${SLUG}`
 
@@ -142,6 +144,18 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
     }
 
     const verb = path.startsWith(`${base}/ideas/${IDEA}/run/`) ? path.slice(`${base}/ideas/${IDEA}/run/`.length) : null
+
+    // A pasted or dropped file, kept as the server would: refused when a run can't read it.
+    if (method === 'POST' && run !== null && verb === `attachments/${run.id}`) {
+      const { name, size } = body as { name: string; size: number }
+      const problem = attachmentProblem(name, size)
+
+      attached += 1
+
+      return problem === null
+        ? json({ attachment: { id: `${String(attached).padStart(16, '0')}.${name.split('.').at(-1)?.toLowerCase()}`, name, type: attachmentType(name), size } })
+        : json({ error: problem }, problem.includes('10 MB') ? 413 : 415)
+    }
     const given = body as { answers?: never[] }
 
     if (method === 'POST' && run !== null && verb !== null) {
@@ -158,6 +172,15 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
       } else if (verb === 'uat-plan' || verb === 'uat-failures') {
         run.turns.push({ ...turnOf(null, null), step: verb, stage: verb === 'uat-plan' ? 'uat' : 'build' })
         run.state = 'working'
+      } else if (verb === 'spec' || verb === 'create-spec') {
+        run.turns.push({ ...turnOf(null, null), step: verb, change: verb === 'spec' ? null : { kind: 'idea-status', idea: IDEA, from: 'grooming', to: 'has-spec' } })
+        run.state = 'working'
+      } else if (verb === 'merge-docs') {
+        const landed = run.turns.findLast(turn => turn.docs != null)
+
+        if (landed?.docs != null) {
+          landed.docs = { ...landed.docs, isMerged: true, error: null }
+        }
       } else if (verb === 'reply') {
         const { text, round } = body as { text: string; round: number }
 
@@ -192,7 +215,9 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
   const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input instanceof Request ? input.url : input), 'http://localhost')
     const method = init?.method ?? 'GET'
-    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : null
+    // A file goes as itself, named in a header.
+    const file = init?.body instanceof Blob ? { name: decodeURIComponent(new Headers(init.headers).get('x-file-name') ?? ''), size: init.body.size } : null
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : file
 
     sent.push({ method, path: url.pathname, body })
 

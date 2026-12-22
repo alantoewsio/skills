@@ -98,6 +98,20 @@ test('a glossary edit arrives as a change in the Round, and accepting it writes 
   assert.deepEqual(unlocked(on.programs[1]?.argv).commands, [])
 })
 
+// Git on Windows (core.autocrlf) checks the worktree out with CRLF line
+// endings, while the agent writes `\n`: an edit still fits, and the file keeps
+// its own line endings.
+test('an edit written with \\n fits a glossary checked out with CRLF, and is written with CRLF', async () => {
+  const { on, run, worktree } = await groomed(GROOMING, { 'GLOSSARY.md': GLOSSARY.replaceAll('\n', '\r\n') })
+  const change = edit('GLOSSARY.md', '**Idea**: a thing to build.\n', '**Idea**: a thing to build.\n\n**Round**: questions asked together.\n')
+  const waiting = await endTurn(on, { info: '', isFinished: false, questions: [ask('Q1', { change })] })
+
+  assert.equal(waiting.turns[0]?.error, null)
+  await send(on, run, [YES])
+
+  assert.equal(on.files.get(`${worktree}/GLOSSARY.md`), '# Glossary\r\n\r\n**Idea**: a thing to build.\r\n\r\n**Round**: questions asked together.\r\n')
+})
+
 test('a new ADR is written whole, and several accepted edits are each written', async () => {
   const { on, run, worktree } = await groomed()
   const adr = edit('docs/adr/0001-offline-first.md', '', '# Offline first\n\nBecause.\n')

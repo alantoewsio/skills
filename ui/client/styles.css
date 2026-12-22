@@ -351,6 +351,17 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .qcard-rec { font-size: 12.5px; } .md-inline, .md-inline p { display: inline; margin: 0; }
 .qcard-chips { display: flex; flex-wrap: wrap; gap: 6px; } .chip { border-radius: 999px; }
 .qcard-foot { display: flex; justify-content: flex-end; }
+/* The Markdown composer: a contenteditable that keeps white space as typed;
+   its height (one line to ten, then it scrolls) is set inline. */
+.composer { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
+.composer:focus { outline: 2px solid var(--accent); border-color: transparent; }
+.composer[aria-disabled] { opacity: .6; cursor: default; }
+.composer[data-empty]::before { content: attr(data-placeholder); color: var(--muted); pointer-events: none; }
+.composer p, .composer ul, .composer ol, .composer pre, .composer blockquote, .composer table { margin: 0 0 .5em; }
+.composer > :last-child { margin-bottom: 0; }
+.composer ul, .composer ol { padding-left: 1.4em; }
+.composer a { color: var(--accent); text-decoration: underline; cursor: text; }
+.composer-image { color: var(--muted); }
 .qsubmit { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin-top: 10px; }
 .qsubmit-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .qpast { border-bottom: 1px solid var(--line); padding: 4px 0; }

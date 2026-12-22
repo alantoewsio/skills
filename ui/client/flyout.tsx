@@ -9,8 +9,9 @@ import * as React from 'react'
 import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle, AlertDialogTrigger } from '@ui-sdk/react/alert-dialog'
 import { createResizableController, Resizable, ResizableHandle, ResizablePanel } from '@ui-sdk/react/resizable'
 
-import { useHarnesses, useIdeaRun, useSettings } from './api.ts'
-import { BUILD, BuildPanel, buildUnavailable, nextHarness } from './build.tsx'
+import { useHarnesses, useIdeaRun, useSettings, useUatPlan } from './api.ts'
+import { BUILD, BuildBand, BuildPanel, buildUnavailable, isBuildGoing, nextHarness } from './build.tsx'
+import { UatActions } from './uat-actions.tsx'
 import { Button, ProjectFiles } from './components.tsx'
 import { ComposerFilesContext } from './composer.tsx'
 import { chatGroups, openRound, roundsOf, runningLookups, summaryOf } from './grooming.ts'
@@ -22,6 +23,7 @@ import { hasSpec, isSpecBusy, isSpecPublished, SpecPanel } from './spec.tsx'
 import { SharedUnderstanding } from './summary.tsx'
 import { hasTickets, isTicketsBusy, TicketsPanel } from './tickets.tsx'
 import { TokenFooter } from './token-footer.tsx'
+import { hasUat, isUatBusy, UatPanel } from './uat.tsx'
 import type { Attachment, Drafts, Project, SkillRun, StartProblem } from '../server/types.ts'
 
 export const GROOM = 'groom'
@@ -225,7 +227,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   isStarting: boolean
   onClose: () => void
 }) {
-  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, mergeDocs, permit, attach, attachmentHref, prototypeHref } = useIdeaRun(project.slug, idea, GROOM)
+  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, mergeDocs, permit, merge, sendChecks, attach, attachmentHref, prototypeHref } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
   const { data: settings } = useSettings(project.slug)
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
@@ -245,6 +247,8 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   const who = harnesses?.find(one => one.id === run?.harness)?.name ?? 'The agent'
   const builder = harnesses?.find(one => one.id === build?.harness)?.name ?? 'The agent'
   const cantBuild = buildUnavailable(nextHarness(settings, harnesses))
+  // The Build's UAT plan, read again as its turns go by.
+  const uat = useUatPlan(project.slug, idea, build !== null && hasUat(build) ? `${build.turns.length}:${build.state}` : null)
 
   // A Build that starts, or is there on opening, is the stage shown.
   React.useEffect(() => {
@@ -482,9 +486,9 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
       </header>
       <div className="fly-body">
         <Rail
-          reached={build === null ? reached : [...reached, 'build']}
+          reached={build === null ? reached : [...reached, 'build', ...(hasUat(build) ? ['uat' as const] : [])]}
           current={stage}
-          busy={build?.state === 'working' ? [...busy, 'build'] : busy}
+          busy={build?.state === 'working' ? [...busy, isUatBusy(build) ? 'uat' : 'build'] : busy}
           onPick={setStage}
         />
         {/* Images in replies may show the project's own files. */}
@@ -494,7 +498,48 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
               <Sections
                 slug={project.slug}
                 top={
-                  stage === 'build' && build !== null
+                  stage === 'uat' && build !== null && hasUat(build)
+                    ? {
+                        title: 'UAT',
+                        body: (
+                          <>
+                            {trouble !== null && (
+                              <div className="notice" role="alert">
+                                {trouble.error}
+                                {trouble.anyway !== undefined && (
+                                  <div className="run-actions">
+                                    <Button className="btn btn-small" disabled={isPending} onClick={trouble.anyway}>
+                                      Go on anyway
+                                    </Button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                            <UatPanel
+                              run={build}
+                              who={builder}
+                              plan={uat.plan}
+                              error={uat.error}
+                              isPending={isPending}
+                              onGenerate={() => void during(isBillingAccepted => step(build, 'uat-plan', isBillingAccepted))}
+                              onMark={(n, result, note) => void uat.mark(build, n, result, note)}
+                              onSendFailures={() => void during(isBillingAccepted => step(build, 'uat-failures', isBillingAccepted))}
+                            />
+                            <UatActions
+                              slug={project.slug}
+                              idea={idea}
+                              run={build}
+                              isPending={isPending}
+                              onMerge={() => merge(build)}
+                              onSendChecks={() => {
+                                setStage('build')
+                                void during(isBillingAccepted => sendChecks(build, isBillingAccepted))
+                              }}
+                            />
+                          </>
+                        ),
+                      }
+                    : stage === 'build' && build !== null
                     ? {
                         title: 'Build',
                         body: (
@@ -519,8 +564,8 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
                       : isSpec
                         ? { title: 'Spec', body: specBody }
                         : isPrototype
-                        ? { title: 'Prototype', body: prototypeBody }
-                        : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }
+                          ? { title: 'Prototype', body: prototypeBody }
+                          : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }
                 }
                 bottom={{
                   title: 'Side chat',
@@ -532,6 +577,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           </ComposerFilesContext>
         </ProjectFiles>
       </div>
+      {build !== null && isBuildGoing(build) && stage !== 'build' && <BuildBand run={build} who={builder} onShow={() => setStage('build')} />}
       <TokenFooter tokens={tokens} idea={idea} />
     </div>
   )

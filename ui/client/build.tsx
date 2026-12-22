@@ -1,8 +1,15 @@
 // The Build stage of the flyout (Stage panels Interaction spec, on Idea #8):
 // the Build run (ADR 0011) as it works, the permission prompts its harness
 // raises, each a question to allow or deny, and what it built, with its pull
-// request. #83 adds the dashboard of agents, lines and time above the reply.
+// request. Above them, its dashboard (#83): the agents at work, the lines of
+// its change and how long it has taken, kept on the finished Build; while it
+// runs and another stage is shown, the same numbers sit in a band above the
+// token footer. Both follow the Agent indicator Interaction spec.
+import * as React from 'react'
+
 import { Button, Markdown } from './components.tsx'
+import { runningLookups } from './grooming.ts'
+import { AgentIndicator } from './questions.tsx'
 import type { HarnessId, HarnessStatus, PermissionPrompt, SkillRun, SkillRunSettings } from '../server/types.ts'
 
 export const BUILD = 'build'
@@ -77,6 +84,140 @@ function Prompt({ prompt, canAnswer, onAnswer }: { prompt: PermissionPrompt; can
   )
 }
 
+// A Build still under way: at work, or waiting on the user's answer.
+export const isBuildGoing = (run: SkillRun): boolean => run.state === 'working' || run.state === 'waiting'
+
+// 0:42, 12:05, 1:02:03.
+export const duration = (ms: number): string => {
+  const seconds = Math.max(0, Math.floor(ms / 1000))
+  const hours = Math.floor(seconds / 3600)
+  const mm = Math.floor((seconds % 3600) / 60)
+  const ss = String(seconds % 60).padStart(2, '0')
+
+  return hours > 0 ? `${hours}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`
+}
+
+// How long the Build has taken, from its start to its end (or now), and how
+// much of that it spent waiting on the user: a permission prompt asked and
+// not yet answered, or a question of its reply between two turns. Overlaps
+// count once.
+export const buildTime = (run: SkillRun, now: number): { total: number; waiting: number } => {
+  const start = Date.parse(run.startedAt)
+  const last = run.turns.at(-1)
+  const ended = run.endedAt ?? (isBuildGoing(run) ? null : (last?.endedAt ?? null))
+  const end = ended === null ? now : Date.parse(ended)
+  const spans: [number, number][] = [
+    ...run.turns.flatMap(turn => turn.prompts ?? []).map((prompt): [number, number] => [Date.parse(prompt.askedAt), prompt.answeredAt === null ? end : Date.parse(prompt.answeredAt)]),
+    ...run.turns.slice(1).map((turn, at): [number, number] => [Date.parse(run.turns[at]?.endedAt ?? turn.startedAt), Date.parse(turn.startedAt)]),
+    ...(run.state === 'waiting' && last?.endedAt != null ? [[Date.parse(last.endedAt), end] as [number, number]] : []),
+  ]
+  let waiting = 0
+  let reached = start
+
+  for (const [from, to] of spans.map(([from, to]): [number, number] => [Math.max(from, start), Math.min(to, end)]).sort((a, b) => a[0] - b[0])) {
+    waiting += Math.max(0, to - Math.max(from, reached))
+    reached = Math.max(reached, to)
+  }
+
+  return { total: Math.max(0, end - start), waiting }
+}
+
+// The agents at work on the Build: its harness while a turn works, and any
+// Lookup of its turns still running.
+const agentsOf = (run: SkillRun, who: string) => {
+  const turn = run.turns.at(-1)
+
+  return [
+    ...(run.state === 'working' && turn !== undefined ? [{ id: run.id, label: who, startedAt: turn.startedAt }] : []),
+    ...run.turns.flatMap(one => runningLookups(one)),
+  ]
+}
+
+// The time now, every second while `isTicking`.
+const useNow = (isTicking: boolean): number => {
+  const [now, setNow] = React.useState(() => Date.now())
+
+  React.useEffect(() => {
+    setNow(Date.now())
+
+    if (!isTicking) {
+      return
+    }
+
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+
+    return () => clearInterval(timer)
+  }, [isTicking])
+
+  return now
+}
+
+// The numbers, one tile each. Not interactive and never focused.
+function Numbers({ run }: { run: SkillRun }) {
+  const now = useNow(isBuildGoing(run))
+  const { total, waiting } = buildTime(run, now)
+  const lines = run.lines
+
+  return (
+    <div className="stats" role="group" aria-label="Build numbers">
+      {lines !== undefined && (
+        <>
+          <span className="stat">
+            <span className="stat-n add">+{lines.added}</span> <span className="stat-l">added</span>
+          </span>
+          <span className="stat">
+            <span className="stat-n del">-{lines.removed}</span> <span className="stat-l">removed</span>
+          </span>
+          <span className="stat">
+            <span className="stat-n">~{lines.changed}</span> <span className="stat-l">changed</span>
+          </span>
+          <span className="stat">
+            <span className="stat-n">{lines.files}</span> <span className="stat-l">{lines.files === 1 ? 'file' : 'files'}</span>
+          </span>
+        </>
+      )}
+      <span className="stat">
+        <span className="stat-n">{duration(total)}</span> <span className="stat-l">total</span>
+      </span>
+      {waiting > 0 && (
+        <span className="stat">
+          <span className="stat-n">{duration(waiting)}</span> <span className="stat-l">waiting on you</span>
+        </span>
+      )}
+    </div>
+  )
+}
+
+// Build's band, above the token footer while another stage is shown: the
+// count of agents at work and the same numbers, in one line.
+export function BuildBand({ run, who, onShow }: { run: SkillRun; who: string; onShow: () => void }) {
+  const now = useNow(true)
+  const agents = agentsOf(run, who)
+  const { total, waiting } = buildTime(run, now)
+  const lines = run.lines
+
+  return (
+    <div className="fly-band" role="region" aria-label="Build progress">
+      <span className="fly-band-title">Build</span>
+      <span className="agents-count" aria-live="polite">
+        {agents.length > 0 && <span className="pulse" aria-hidden="true" />} {agents.length === 0 ? 'Waiting on you' : `${agents.length} ${agents.length === 1 ? 'agent' : 'agents'} running`}
+      </span>
+      {lines !== undefined && (
+        <span className="num">
+          <span className="add">+{lines.added}</span> <span className="del">-{lines.removed}</span> ~{lines.changed} in {lines.files} {lines.files === 1 ? 'file' : 'files'}
+        </span>
+      )}
+      <span className="num">
+        {duration(total)}
+        {waiting > 0 && <span className="muted"> ({duration(waiting)} waiting on you)</span>}
+      </span>
+      <Button className="btn btn-ghost btn-small" onClick={onShow}>
+        Show
+      </Button>
+    </div>
+  )
+}
+
 export function BuildPanel({ run, who, isPending, onPermit, onRetry }: {
   run: SkillRun
   who: string
@@ -94,6 +235,8 @@ export function BuildPanel({ run, who, isPending, onPermit, onRetry }: {
       <p className={`muted ${run.state === 'working' ? 'loading' : ''}`} role="status">
         {stateLine(run, who)}
       </p>
+      <Numbers run={run} />
+      <AgentIndicator agents={agentsOf(run, who)} idle="Idle" />
       {run.worktree !== undefined && (
         <p className="muted small">
           Worktree on <code>{run.worktree.branch}</code>

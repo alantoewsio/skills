@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { GroomingFlyout } from '../flyout.tsx'
 import { TICKETS_ROUND_1, TICKETS_SUMMARY } from '../../server/test/grilling-rounds.ts'
-import type { HarnessId, RunReply } from '../../server/types.ts'
+import type { HarnessId, RunReply, SkillRun } from '../../server/types.ts'
 import { fakeApi, IDEA, PROJECT, runWith, turnOf } from './fake-api.ts'
 
 let api: ReturnType<typeof fakeApi>
@@ -96,4 +96,149 @@ test('on Codex, Build it is disabled and says why', async () => {
 
   expect(button).toBeDisabled()
   expect(button).toHaveAttribute('aria-describedby', why.id)
+})
+
+// The Build dashboard (#83): what works, how big the change is, how long it
+// takes, with the time it waited on the user apart.
+const MINUTE = 60_000
+const AT = Date.parse('2026-12-22T12:00:00.000Z')
+const later = (minutes: number) => new Date(AT + minutes * MINUTE).toISOString()
+// The clock goes on as the test waits, so a time may be a second or so on.
+
+const startBuild = async () => {
+  mount('claude')
+  await waitFor(async () => expect(await buildIt()).toBeEnabled())
+  await userEvent.click(await buildIt())
+
+  return screen.findByRole('region', { name: 'Build' })
+}
+
+test('while Build works, its dashboard shows the agent at work, the lines and files of its change, and the time with waiting apart', async () => {
+  const panel = await startBuild()
+  const run = api.run as SkillRun
+
+  run.lines = { added: 6, removed: 1, changed: 2, files: 4, at: later(5) }
+  api.ask({ id: 'p1', tool: 'Bash', text: 'npm test' })
+  const [asked] = run.turns.at(-1)?.prompts ?? []
+
+  if (asked !== undefined) {
+    asked.askedAt = later(1)
+    asked.answer = 'allowed'
+    asked.answeredAt = later(3)
+  }
+
+  vi.setSystemTime(AT + 5 * MINUTE)
+  await tick()
+  const numbers = within(panel).getByRole('group', { name: 'Build numbers' })
+
+  await waitFor(() => expect(numbers).toHaveTextContent('+6 added'))
+  expect(numbers).toHaveTextContent('-1 removed')
+  expect(numbers).toHaveTextContent('~2 changed')
+  expect(numbers).toHaveTextContent('4 files')
+  expect(numbers).toHaveTextContent(/5:0\d total/)
+  expect(numbers).toHaveTextContent(/2:0\d waiting on you/)
+  const agents = within(panel).getByRole('list', { name: 'Running agents' })
+
+  expect(within(panel).getByText('1 agent running')).toBeTruthy()
+  expect(within(agents).getByRole('listitem')).toHaveTextContent(/5:0\d/)
+
+  // A prompt still asked counts as waiting until it is answered.
+  api.ask({ id: 'p2', tool: 'Write', text: 'src/offline.ts' })
+  const second = run.turns.at(-1)?.prompts?.[1]
+
+  if (second !== undefined) {
+    second.askedAt = later(4)
+  }
+
+  vi.setSystemTime(AT + 6 * MINUTE)
+  await tick()
+  await waitFor(() => expect(numbers).toHaveTextContent(/6:0\d total/))
+  expect(numbers).toHaveTextContent(/4:0\d waiting on you/)
+})
+
+test('the numbers stay on the finished Build, with no agent at work', async () => {
+  const panel = await startBuild()
+  const run = api.run as SkillRun
+
+  run.lines = { added: 12, removed: 3, changed: 1, files: 2, at: later(8) }
+  vi.setSystemTime(AT + 8 * MINUTE)
+  api.reply(asReply({ message: 'Built.', isFinished: true, questions: [] }))
+  run.endedAt = later(8)
+  const last = run.turns.at(-1)
+
+  if (last !== undefined) {
+    last.endedAt = later(8)
+  }
+
+  await tick()
+  await waitFor(() => expect(panel).toHaveTextContent('The Build is finished.'))
+  vi.setSystemTime(AT + 60 * MINUTE)
+  await tick()
+  const numbers = within(panel).getByRole('group', { name: 'Build numbers' })
+
+  expect(numbers).toHaveTextContent('+12 added')
+  expect(numbers).toHaveTextContent('2 files')
+  expect(numbers).toHaveTextContent('8:00 total')
+  expect(numbers).not.toHaveTextContent('waiting on you')
+  expect(within(panel).getByText('Idle')).toBeTruthy()
+  expect(within(panel).queryByRole('list', { name: 'Running agents' })).toBeNull()
+})
+
+test('on another stage, the numbers show in a band above the footer while Build runs, and go when it ends', async () => {
+  await startBuild()
+  const run = api.run as SkillRun
+
+  run.lines = { added: 6, removed: 1, changed: 2, files: 4, at: later(2) }
+  vi.setSystemTime(AT + 2 * MINUTE)
+  await tick()
+  expect(screen.queryByRole('region', { name: 'Build progress' })).toBeNull()
+
+  await userEvent.click(within(screen.getByRole('navigation', { name: 'Stages' })).getByRole('button', { name: 'Rounds' }))
+  const band = await screen.findByRole('region', { name: 'Build progress' })
+
+  expect(band).toHaveTextContent('1 agent running')
+  expect(band).toHaveTextContent('+6')
+  expect(band).toHaveTextContent('4 files')
+  expect(band).toHaveTextContent(/2:0\d/)
+  // Between the flyout's body and its token footer.
+  expect(band.previousElementSibling).toHaveClass('fly-body')
+  expect(band.nextElementSibling).toHaveClass('fly-foot')
+
+  api.reply(asReply({ message: 'Built.', isFinished: true, questions: [] }))
+  await tick()
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Build progress' })).toBeNull())
+})
+
+test('a question of the Build counts as waiting on the user, from its reply to the next turn', async () => {
+  const panel = await startBuild()
+  const run = api.run as SkillRun
+
+  vi.setSystemTime(AT + 3 * MINUTE)
+  api.reply(asReply({ message: 'Which store?', isFinished: false, questions: [] }))
+  const first = run.turns.at(-1)
+
+  if (first !== undefined) {
+    first.endedAt = later(3)
+  }
+
+  run.state = 'waiting'
+  vi.setSystemTime(AT + 7 * MINUTE)
+  await tick()
+  const numbers = within(panel).getByRole('group', { name: 'Build numbers' })
+
+  await waitFor(() => expect(numbers).toHaveTextContent(/7:0\d total/))
+  expect(numbers).toHaveTextContent(/4:0\d waiting on you/)
+  expect(within(panel).getByText('Idle')).toBeTruthy()
+
+  // Answered at 7: the next turn works, and the four minutes stay apart.
+  run.turns.push({ ...turnOf([], null), startedAt: later(7) })
+  run.state = 'working'
+  vi.setSystemTime(AT + 9 * MINUTE)
+  // A waiting run isn't polled: the page reads it again, as on focus.
+  act(() => {
+    window.dispatchEvent(new Event('focus'))
+  })
+  await tick()
+  await waitFor(() => expect(numbers).toHaveTextContent(/9:0\d total/))
+  expect(numbers).toHaveTextContent(/4:00 waiting on you/)
 })

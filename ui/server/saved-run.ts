@@ -104,7 +104,8 @@ const isTurnOf = (idea: number): Check => {
     ),
     error: orNull(shaped({ source: isText, message: isText })),
     prompts: optional(listOf(shaped({ id: isText, tool: isText, text: isText, askedAt: isDate, answer: value => value === null || value === 'allowed' || value === 'denied', answeredAt: orNull(isDate) }))),
-    step: value => value === undefined || value === 'tickets' || value === 'create-tickets' || value === 'spec' || value === 'create-spec' || value === 'prototype',
+    step: value => value === undefined || value === 'tickets' || value === 'create-tickets' || value === 'spec' || value === 'create-spec' || value === 'uat-plan' || value === 'uat-failures' || value === 'fix-checks' || value === 'prototype',
+    revise: optional(isText),
     // A page's path is read from the worktree, so it is never anything but a page there.
     pages: optional(
       listOf(
@@ -132,6 +133,8 @@ const isTurnOf = (idea: number): Check => {
   })
 }
 
+const isCount = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= 0
+
 const parseRun = (run: unknown, idea: number, skills: SkillRegistry): SkillRun | null => {
   const isRun = shaped({
     id: isText,
@@ -147,7 +150,8 @@ const parseRun = (run: unknown, idea: number, skills: SkillRegistry): SkillRun |
     endedAt: orNull(isDate),
     turns: value => Array.isArray(value) && value.length > 0 && value.every(isTurnOf(idea)),
     worktree: optional(shaped({ path: isText, branch: isText, base: isText })),
-    pr: optional(orNull(shaped({ number: Number.isSafeInteger, url: isText }))),
+    pr: optional(orNull(shaped({ number: Number.isSafeInteger, url: isText, mergedAt: optional(isDate) }))),
+    lines: optional(shaped({ added: isCount, removed: isCount, changed: isCount, files: isCount, at: isDate })),
     queued: value => value === undefined || listOf(one => shaped({ text: isText, round: round => Number.isSafeInteger(round) && (round as number) > 0 })(one) && hasFiles(one))(value),
   })
 

@@ -2,7 +2,7 @@
 // run, kept in memory, changed by the same requests the page sends, with
 // every request recorded. A test sets what the agent replies with `reply`.
 import { attachmentProblem, attachmentType } from '../../server/shared.ts'
-import type { HarnessId, Lookup, PermissionPrompt, Project, Question, RunReply, RunTurn, SkillRun, StageTokens } from '../../server/types.ts'
+import type { HarnessId, Launch, LaunchConfig, Lookup, PermissionPrompt, PrCheck, Project, Question, RunReply, RunTurn, SkillRun, StageTokens, UatPlan, UatResult } from '../../server/types.ts'
 
 export const SLUG = 'app'
 export const IDEA = 42
@@ -71,7 +71,14 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
   let tokens = NO_TOKENS
   // Whether a start is billed to an API key, so it needs the user's yes.
   let isApiKey = false
+  // The Build's UAT plan, as its pull request comment has it.
+  let plan: UatPlan | null = null
   const sent: Sent[] = []
+  // Build and launch: what the project declares, and the program launched.
+  let launchConfig: LaunchConfig | null = null
+  let launch: Launch | null = null
+  // The pull request's checks, as Merge PR reads them.
+  let checks: PrCheck[] = []
   let attached = 0
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const base = `/_/api/projects/${SLUG}`
@@ -123,6 +130,71 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
       return json({ run })
     }
 
+    if (method === 'GET' && path === `${base}/ideas/${IDEA}/run/uat`) {
+      return json({ plan, error: null })
+    }
+
+    if (method === 'POST' && path === `${base}/ideas/${IDEA}/run/uat-step`) {
+      const { step, result, note } = body as { step: number; result: UatResult; note: string }
+      const marked = plan?.steps.find(one => one.n === step)
+
+      if (plan === null || marked === undefined) {
+        return json({ error: `The UAT plan has no step ${step}.` }, 409)
+      }
+
+      marked.result = result
+      marked.note = result === 'fail' ? note.trim() || 'Failed' : ''
+
+      return json({ plan, error: null })
+    }
+
+    const launchPath = `${base}/ideas/${IDEA}/launch`
+
+    if (path === launchPath && method === 'GET') {
+      return json({ config: launchConfig, launch })
+    }
+
+    if (path === launchPath && method === 'POST') {
+      if (launchConfig === null) {
+        return json({ reason: 'no-config', error: 'The project declares no launch config.' }, 409)
+      }
+
+      launch = launch?.state === 'running' ? launch : { state: 'running', argv: launchConfig.argv, startedAt: AT, endedAt: null, code: null, lines: [] }
+
+      return json({ config: launchConfig, launch })
+    }
+
+    if (path === `${launchPath}/stop` && method === 'POST') {
+      launch = launch === null ? null : { ...launch, state: 'ended', endedAt: AT }
+
+      return json({ config: launchConfig, launch })
+    }
+
+    if (path === `${base}/launch-command` && method === 'POST') {
+      const { command } = body as { command: string | null }
+
+      launchConfig = command === null ? null : { source: 'settings', name: command, argv: command.split(' ') }
+
+      return json({ command })
+    }
+
+    if (method === 'POST' && run?.pr != null && path === `${base}/ideas/${IDEA}/run/merge`) {
+      if (checks.some(one => one.bucket === 'fail')) {
+        return json({ reason: 'checks', error: `Checks fail on #${run.pr.number}, so it wasn't merged.`, checks }, 409)
+      }
+
+      run.pr = { ...run.pr, mergedAt: AT }
+
+      return json({ run })
+    }
+
+    if (method === 'POST' && run !== null && path === `${base}/ideas/${IDEA}/run/send-checks`) {
+      run.turns.push({ ...turnOf(null, null), step: 'fix-checks', aside: { text: 'These checks fail', round: run.turns.length } })
+      run.state = 'working'
+
+      return json({ run })
+    }
+
     const verb = path.startsWith(`${base}/ideas/${IDEA}/run/`) ? path.slice(`${base}/ideas/${IDEA}/run/`.length) : null
 
     // A pasted or dropped file, kept as the server would: refused when a run can't read it.
@@ -151,6 +223,9 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
         run.state = 'working'
       } else if (verb === 'prototype') {
         run.turns.push({ ...turnOf(null, null), step: verb })
+        run.state = 'working'
+      } else if (verb === 'uat-plan' || verb === 'uat-failures') {
+        run.turns.push({ ...turnOf(null, null), step: verb, stage: verb === 'uat-plan' ? 'uat' : 'build' })
         run.state = 'working'
       } else if (verb === 'spec' || verb === 'create-spec') {
         run.turns.push({ ...turnOf(null, null), step: verb, change: verb === 'spec' ? null : { kind: 'idea-status', idea: IDEA, from: 'grooming', to: 'has-spec' } })
@@ -242,8 +317,27 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
     set tokens(next: StageTokens) {
       tokens = next
     },
+    get plan() {
+      return plan
+    },
+    set plan(next: UatPlan | null) {
+      plan = next === null ? null : structuredClone(next)
+    },
     set isApiKey(next: boolean) {
       isApiKey = next
+    },
+    set launchConfig(next: LaunchConfig | null) {
+      launchConfig = next
+    },
+    set checks(next: PrCheck[]) {
+      checks = next
+    },
+    // The launched program prints, or ends.
+    print: (...lines: string[]) => {
+      launch?.lines.push(...lines)
+    },
+    get launch() {
+      return launch
     },
   }
 }

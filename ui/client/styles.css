@@ -411,8 +411,27 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .build-prompts { list-style: none; margin: 4px 0 8px; padding: 0; display: grid; gap: 6px; }
 .build-prompt { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .build-prompt.is-asked { border-color: var(--warn); }
+.uat-area h3 { margin: 10px 0 4px; }
+.uat-steps { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.uat-step { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.uat-step.is-pass { border-color: var(--ok); }
+.uat-step.is-fail { border-color: var(--bad); }
+.uat-step p { margin: 2px 0; }
+.uat-step-head { display: flex; align-items: baseline; gap: 6px; }
+.uat-action { flex: 1; }
+.uat-result { display: inline-flex; gap: 4px; }
+.uat-pass[data-pressed] { background: var(--ok); color: var(--bg); }
+.uat-fail[data-pressed] { background: var(--bad); color: var(--bg); }
+.uat-note { display: flex; gap: 6px; margin-top: 4px; }
+.uat-note .input { flex: 1; }
 .build-prompt-head { display: flex; gap: 6px; align-items: baseline; }
 .build-prompt-text { overflow-wrap: anywhere; white-space: pre-wrap; }
+.stats { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.stat { display: flex; flex-direction: column; min-width: 64px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
+.stat-n { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; } .stat-l { font-size: 11.5px; color: var(--muted); }
+.agents-idle { font-size: 12.5px; }
+.fly-band { flex: none; display: flex; align-items: center; gap: 10px; padding: 4px 10px; border-top: 1px solid var(--line); font-size: 12.5px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.fly-band-title { font-weight: 600; } .fly-band .num { font-variant-numeric: tabular-nums; } .fly-band .btn { margin-left: auto; }
 /* Tickets stage: the board by dependency wave. */
 .waves { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(150px, 1fr); gap: 8px; overflow-x: auto; }
 .wave-head { margin: 0 0 4px; font-size: 11.5px; font-weight: 600; text-transform: uppercase; color: var(--muted); }
@@ -430,3 +449,9 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .proto-grid { display: flex; flex-wrap: wrap; gap: 12px; list-style: none; margin: 8px 0; padding: 0; }
 .proto-page { display: flex; flex-direction: column; gap: 4px; }
 .proto-page.is-rejected { opacity: .6; }
+
+/* UAT: Build and launch, and Merge PR (#86) */
+.launch-log { max-height: 260px; overflow: auto; margin: 6px 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.uat-checks { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.uat-check.is-fail .badge, .uat-check.is-cancel .badge { color: var(--bad); border-color: var(--bad); }
+.uat-check.is-pass .badge { color: var(--ok); border-color: var(--ok); }

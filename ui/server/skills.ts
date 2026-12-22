@@ -7,11 +7,11 @@ import { join } from 'node:path'
 
 import { literal } from './commands.ts'
 import type { Command } from './commands.ts'
-import { CHECK_REPLY, GROOM_REPLY } from './reply.ts'
+import { BUILD_REPLY, CHECK_REPLY, GROOM_REPLY } from './reply.ts'
 import type { ChangeFormat, ReplyFormat } from './reply.ts'
 import { IDEA_STATUSES } from './derive.ts'
 import { isClosingStatus } from './shared.ts'
-import type { IdeaState, IdeaStatus, ProposedTicket, RunStage, StatusChange } from './types.ts'
+import type { HarnessId, IdeaState, IdeaStatus, ProposedTicket, RunStage, StatusChange } from './types.ts'
 
 export type SkillTarget = {
   idea: number
@@ -23,8 +23,8 @@ export type SkillTarget = {
 }
 
 export type SkillEntry = {
-  // The plugin's skill.
-  skill: string
+  // The plugin's skill, or the one for the Idea as it is when the run starts.
+  skill: string | ((idea: IdeaState) => string)
   args: (target: SkillTarget) => string
   reply: ReplyFormat
   // What a turn may run until the user accepts a proposal: nothing here writes.
@@ -50,6 +50,13 @@ export type SkillEntry = {
   // it joins the chain and ends that run if it is unfinished. Started after
   // any other, it starts a new chain once the last run has ended.
   follows: readonly string[]
+  // 'own': the run keeps the harness's own tools, shell and sub-agents
+  // included, in its worktree (`branch`), and asks the user for each
+  // permission prompt (ADR 0011). Its commands and
+  // skills above then hold nothing back.
+  tools?: 'own'
+  // The harnesses it can run on; left out, every one.
+  harnesses?: readonly HarnessId[]
   // The flyout stage its tokens count for; none for a skill outside it,
   // such as Check. A turn may name another (`RunTurn.stage`).
   stage?: RunStage
@@ -101,7 +108,7 @@ const ideaReadCommands = ({ idea, repo, releasesRepo, pluginRoot }: SkillTarget)
 const IDEA_LABELS = ['idea', ...IDEA_STATUSES.map(status => `idea:${status}`)]
 
 // The write commands of the tracker doc's "Set status", for one move.
-const statusCommands = ({ idea, to }: StatusChange, { statuses, isOpen }: IdeaState, labels: readonly string[]): Command[] => {
+export const statusCommands = ({ idea, to }: StatusChange, { statuses, isOpen }: IdeaState, labels: readonly string[]): Command[] => {
   const id = String(idea)
   const label = `idea:${to}`
 
@@ -221,6 +228,9 @@ const docEdit: ChangeFormat = {
       : null,
 }
 
+// For a skill that proposes no change: whatever it proposes is refused.
+const NO_CHANGE: ChangeFormat = { about: 'This skill proposes no change.', schema: { type: 'null' }, parse: () => null }
+
 // Clicking Groom is the yes to moving an Idea that grooming starts on to
 // `grooming`, as /groom-idea does first; one in it, or past it, keeps its status.
 const toGrooming = ({ idea }: SkillTarget, state: IdeaState): StatusChange | null => {
@@ -260,6 +270,31 @@ export const SKILLS = {
     follows: [],
     stage: 'rounds',
   },
+  // Build it: implements the Idea from its spec and tickets, or from the Idea
+  // alone, with the chain the terminal follows (as ideaCommands in derive.ts
+  // names it). It goes on from grooming, in a conversation of its own.
+  build: {
+    skill: ({ linked }) => (linked.length === 1 ? 'implement-spec-idea' : 'implement-idea'),
+    args: ({ idea }) => String(idea),
+    reply: BUILD_REPLY,
+    readCommands: () => [],
+    readSkills: [],
+    change: () => NO_CHANGE,
+    writeCommands: () => [],
+    writeSkills: [],
+    // Build it is the yes to Build, and to nothing else: the skill moves the
+    // Idea itself, as the user's own permission rules let it.
+    startChange: () => null,
+    branch: idea => `build/idea-${idea}`,
+    follows: ['groom'],
+    stage: 'build',
+    tools: 'own',
+    // On Codex its shell can't yet run under the same guard through app-server.
+    harnesses: ['claude'],
+  },
 } satisfies SkillRegistry
+
+// The skill an entry runs for the Idea as it is.
+export const skillOf = (entry: SkillEntry, idea: IdeaState): string => (typeof entry.skill === 'string' ? entry.skill : entry.skill(idea))
 
 export const isRunnable = (name: unknown, skills: SkillRegistry = SKILLS): name is string => typeof name === 'string' && Object.hasOwn(skills, name)

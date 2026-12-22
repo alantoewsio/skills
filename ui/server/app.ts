@@ -12,7 +12,7 @@ import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotF
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
 import { SKILLS } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
-import { createRuns, parseAnswers, parseAside, parseDrafts, parseRetry, parseStart, parseStep } from './runs.ts'
+import { createRuns, parseAnswers, parseAside, parseDrafts, parsePermit, parseRetry, parseStart, parseStep } from './runs.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
 
 export const COOKIE = 'dev_skills_ui'
@@ -279,6 +279,18 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         const run = await runs.retry(entry, idea, given)
 
         return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+      }
+
+      if (method === 'POST' && verb === 'permit') {
+        const given = parsePermit(await readBody(request))
+
+        if (given === null) {
+          return reply(400, { error: 'A permission answer names the run, its prompt, and whether you allow it.' })
+        }
+
+        const run = await runs.permit(entry, idea, given)
+
+        return run === null || run === 'stale' ? noLonger(run) : reply(200, { run })
       }
 
       // A groom run's later stages: Break into tickets, and Approve on its board.

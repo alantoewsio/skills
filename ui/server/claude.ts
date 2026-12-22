@@ -1,6 +1,13 @@
 // Claude Code as a harness: the user's own `claude`, in print mode.
 //
-// It gets no shell. Its built-in tools are cut down to reading files, in the
+// A Build turn (ADR 0011) keeps Claude Code's own tools, shell and
+// sub-agents included, under its sandbox and the user's own settings and
+// permission rules, in the Build's worktree. It speaks stream-json both ways,
+// so that each permission prompt comes to the server as a control request,
+// which waits for the user's answer in the page (`--permission-prompt-tool
+// stdio`, as the Agent SDK starts it).
+//
+// Every other turn gets no shell. Its built-in tools are cut down to reading files, in the
 // project and the plugin only, and commands go through our own tool
 // (command-tool.ts), which holds the turn's list. Claude Code's permission
 // rules match a command by its start and let some commands through unasked,
@@ -54,6 +61,46 @@ const ownModel = async (deps: Deps): Promise<string | null> => {
   }
 }
 
+// A Build turn's command line: none of what holds a reading turn to our
+// command tool, and prompts asked of the server on stdin.
+const ownArgvOf = (deps: Deps, request: TurnRequest, model: string | null): string[] => [
+  'claude',
+  '--print',
+  '--input-format',
+  'stream-json',
+  '--output-format',
+  'stream-json',
+  '--verbose',
+  '--permission-prompts',
+  'host',
+  '--permission-prompt-tool',
+  'stdio',
+  '--plugin-dir',
+  deps.pluginRoot,
+  '--add-dir',
+  deps.pluginRoot,
+  '--json-schema',
+  JSON.stringify(request.schema),
+  '--append-system-prompt',
+  request.instructions,
+  ...(model === null ? [] : ['--model', model]),
+  ...(request.conversation === null ? [] : ['--resume', request.conversation]),
+]
+
+// What a permission prompt would let a tool do, in a few words.
+const promptText = (input: Record<string, unknown>): string => {
+  const said = (name: string) => (typeof input[name] === 'string' && (input[name] as string).trim() !== '' ? (input[name] as string).trim() : null)
+  const command = said('command')
+
+  if (command !== null) {
+    return said('description') === null ? command : `${said('description')}: ${command}`
+  }
+
+  const what = ['file_path', 'notebook_path', 'url', 'path', 'pattern', 'prompt'].map(said).find(one => one !== null)
+
+  return what ?? JSON.stringify(input).slice(0, 300)
+}
+
 const argvOf = (deps: Deps, request: TurnRequest, model: string | null): string[] => [
   'claude',
   '--print',
@@ -102,6 +149,8 @@ const argvOf = (deps: Deps, request: TurnRequest, model: string | null): string[
 type Block = { type?: string; id?: string; name?: string; text?: string; input?: Record<string, unknown>; tool_use_id?: string; is_error?: boolean }
 type Line = {
   type?: string
+  request_id?: string
+  request?: { subtype?: string; tool_name?: string; input?: Record<string, unknown> }
   subtype?: string
   session_id?: string
   is_error?: boolean
@@ -132,7 +181,7 @@ const stepOf = (block: Block, commands: readonly Command[]): RunStep | null => {
     return { id, kind: 'command', text: shown(argv), isRefused: !isAllowed(commands, argv) }
   }
 
-  const what = [input.file_path, input.pattern, input.path, input.skill].filter(one => typeof one === 'string').join(' in ')
+  const what = [input.command, input.file_path, input.pattern, input.path, input.skill].filter(one => typeof one === 'string').join(' in ')
 
   return { id, kind: 'tool', text: `${block.name} ${what}`.trim(), isRefused: false }
 }
@@ -143,9 +192,11 @@ const errorOf = (last: Line | null, stderr: string, code: number): string => {
   return said.join('\n') || stderr.trim() || (last?.subtype ? `Claude stopped: ${last.subtype.replaceAll('_', ' ')}.` : `Claude ended without a reply (exit code ${code}).`)
 }
 
-// Reads the lines Claude prints, one JSON object each.
+// Reads the lines Claude prints, one JSON object each. A permission prompt's
+// input is kept until the user answers it.
 const createReader = (commands: readonly Command[], events: TurnEvents) => {
   const steps = new Map<string, RunStep>()
+  const asked = new Map<string, Record<string, unknown>>()
   let last: Line | null = null
   let conversation = ''
   let texts = 0
@@ -199,6 +250,13 @@ const createReader = (commands: readonly Command[], events: TurnEvents) => {
         }
       }
 
+      if (line.type === 'control_request' && line.request?.subtype === 'can_use_tool' && typeof line.request_id === 'string') {
+        const input = line.request.input ?? {}
+
+        asked.set(line.request_id, input)
+        events.onPermission?.({ id: line.request_id, tool: line.request.tool_name ?? 'a tool', text: promptText(input) })
+      }
+
       if (line.type === 'result') {
         last = line
         line.permission_denials?.forEach(denied => refuse(denied.tool_use_id))
@@ -209,6 +267,21 @@ const createReader = (commands: readonly Command[], events: TurnEvents) => {
           tell(total)
         }
       }
+    },
+    hasReplied: () => last !== null,
+    // The control response that answers prompt `id`, or null when it was
+    // never asked or is answered.
+    answer: (id: string, isAllowed: boolean): string | null => {
+      const input = asked.get(id)
+
+      if (input === undefined) {
+        return null
+      }
+
+      asked.delete(id)
+      const response = isAllowed ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'The user denied this in the dev-skills UI.' }
+
+      return `${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: id, response } })}\n`
     },
     end: (code: number, stderr: string): TurnEnd =>
       last !== null && last.is_error !== true && last.structured_output !== undefined
@@ -255,8 +328,10 @@ export const claude: Harness = {
   turn: (deps, request, events) => {
     const reader = createReader(request.commands, events)
     const { input } = request
+    const isOwn = request.tools === 'own'
+    const said = 'skill' in input ? `/dev-skills:${input.skill} ${input.args}` : input.text
     let isStopped = false
-    let stopProgram: (() => Promise<void>) | null = null
+    let program: ReturnType<Deps['stream']> | null = null
 
     const run = async (): Promise<TurnEnd> => {
       const model = request.model ?? (await ownModel(deps))
@@ -265,16 +340,24 @@ export const claude: Harness = {
         return { error: 'Stopped.' }
       }
 
-      const program = deps.stream(argvOf(deps, request, model), {
+      const started = deps.stream((isOwn ? ownArgvOf : argvOf)(deps, request, model), {
         cwd: request.cwd,
         env: harnessEnv(deps.env),
         // On stdin, so what the user or an Issue wrote is never on a command line.
-        input: 'skill' in input ? `/dev-skills:${input.skill} ${input.args}` : input.text,
-        onLine: reader.onLine,
+        input: isOwn ? `${JSON.stringify({ type: 'user', message: { role: 'user', content: said }, parent_tool_use_id: null, session_id: '' })}\n` : said,
+        onLine: line => {
+          reader.onLine(line)
+
+          // In stream-json, Claude waits for more input once it has replied.
+          if (isOwn && reader.hasReplied()) {
+            started.endInput?.()
+          }
+        },
+        keepStdinOpen: isOwn,
       })
 
-      stopProgram = program.stop
-      const { code, stderr } = await program.done
+      program = started
+      const { code, stderr } = await started.done
 
       return reader.end(code, stderr)
     }
@@ -285,8 +368,15 @@ export const claude: Harness = {
       done,
       stop: async () => {
         isStopped = true
-        await stopProgram?.()
+        await program?.stop()
         await done
+      },
+      permit: (id, isAllowed) => {
+        const response = reader.answer(id, isAllowed)
+
+        if (response !== null) {
+          program?.write(response)
+        }
       },
     }
   },

@@ -384,6 +384,9 @@ export type RunTurn = {
   // The answers given so far to this reply's questions, one per question.
   drafts: Drafts
   error: RunError | null
+  // What the harness asked the user's leave for while the turn ran, in
+  // order: a Build's permission prompts (ADR 0011). None on any other run.
+  prompts?: PermissionPrompt[]
   // The Lookups started with this turn's Round, and the questions they
   // withdrew from it, shown greyed and never sent. Absent on a turn that
   // started none.
@@ -397,6 +400,21 @@ export type RunTurn = {
   // The stage the turn's tokens count for, when it isn't its skill's own.
   stage?: RunStage
 }
+
+// A permission prompt of a Build's harness, shown as a question to approve
+// or deny. `text` says what the tool would do; null `answer` is still asked.
+export type PermissionPrompt = {
+  id: string
+  tool: string
+  text: string
+  askedAt: string
+  answer: 'allowed' | 'denied' | null
+  answeredAt: string | null
+}
+
+// A Build's own worktree: its folder, its branch, and the commit it was made
+// from, which its lines are counted against.
+export type BuildWorktree = { path: string; branch: string; base: string }
 
 // A Skill run as it is saved and as the page reads it.
 export type SkillRun = {
@@ -415,6 +433,9 @@ export type SkillRun = {
   startedAt: string
   endedAt: string | null
   turns: RunTurn[]
+  // A Build's worktree, and the pull request it opened, once one is open.
+  worktree?: BuildWorktree
+  pr?: { number: number; url: string } | null
   // What the user said in the Side chat while a turn worked, oldest first,
   // each with the number of the turn it was said during. Each is sent, in
   // order, once a turn ends with a Round open. None in a file saved before

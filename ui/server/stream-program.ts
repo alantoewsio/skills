@@ -20,6 +20,8 @@ export type Streamed = {
   stop: () => Promise<void>
   // More input, for a program started with `keepStdinOpen`. Dropped once it has ended.
   write: (text: string) => void
+  // Ends the input of a program started with `keepStdinOpen`.
+  endInput?: () => void
 }
 
 export type Streamer = (argv: readonly string[], options: StreamOptions) => Streamed
@@ -31,6 +33,8 @@ export const realStreamer: Streamer = ([name = '', ...args], { cwd, env, input, 
   let isStopped = false
   // What was written before the program had started.
   let queued = ''
+  // Its input was ended before the program had started.
+  let isInputEnded = false
 
   const run = async (): Promise<StreamEnd> => {
     const program = await findProgram(name, env)
@@ -57,9 +61,11 @@ export const realStreamer: Streamer = ([name = '', ...args], { cwd, env, input, 
     started.stdin.on('error', () => undefined)
     started.stdio[3]?.on('error', () => undefined)
 
-    if (keepStdinOpen) {
+    if (keepStdinOpen && !isInputEnded) {
       started.stdin.write(input + queued)
       queued = ''
+    } else if (keepStdinOpen) {
+      started.stdin.end(input + queued)
     } else {
       started.stdin.end(input)
     }
@@ -100,6 +106,13 @@ export const realStreamer: Streamer = ([name = '', ...args], { cwd, env, input, 
         queued += text
       } else if (child.stdin?.writable === true) {
         child.stdin.write(text)
+      }
+    },
+    endInput: () => {
+      if (child === null) {
+        isInputEnded = true
+      } else {
+        child.stdin?.end()
       }
     },
   }

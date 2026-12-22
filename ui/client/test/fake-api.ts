@@ -1,7 +1,7 @@
 // A fake of the UI server's API for the browser-level tests: one Idea's Skill
 // run, kept in memory, changed by the same requests the page sends, with
 // every request recorded. A test sets what the agent replies with `reply`.
-import type { Lookup, Project, Question, RunReply, RunTurn, SkillRun, StageTokens } from '../../server/types.ts'
+import type { HarnessId, Lookup, PermissionPrompt, Project, Question, RunReply, RunTurn, SkillRun, StageTokens } from '../../server/types.ts'
 
 export const SLUG = 'app'
 export const IDEA = 42
@@ -61,8 +61,11 @@ const NONE = { input: 0, output: 0, cacheRead: 0 }
 
 export const NO_TOKENS: StageTokens = { rounds: NONE, prototype: NONE, spec: NONE, tickets: NONE, build: NONE, uat: NONE }
 
-export const fakeApi = (initial: SkillRun | null = null) => {
+// `harness` is the one Skill runs use in Settings, if one is chosen there.
+export const fakeApi = (initial: SkillRun | null = null, { harness = null as HarnessId | null } = {}) => {
   let run = initial === null ? null : structuredClone(initial)
+  // The ended runs of the chain before `run`, oldest first.
+  const earlier: SkillRun[] = []
   // What the Idea's runs used, per stage, as the run's read gives it.
   let tokens = NO_TOKENS
   // Whether a start is billed to an API key, so it needs the user's yes.
@@ -77,7 +80,13 @@ export const fakeApi = (initial: SkillRun | null = null) => {
     }
 
     if (method === 'GET' && path === `${base}/ideas/${IDEA}/run`) {
-      return json(run === null ? { run: null, problem: null, tokens } : { run, earlier: [], problem: null, tokens })
+      return json(run === null ? { run: null, problem: null, tokens } : { run, earlier, problem: null, tokens })
+    }
+
+    if (method === 'GET' && path === `${base}/settings`) {
+      const choices = { enabled: true, harness, models: { claude: null, codex: null } }
+
+      return json({ machine: choices, project: { enabled: null, harness: null, models: { claude: null, codex: null } }, effective: choices })
     }
 
     if (method === 'GET' && path === `${base}/runs`) {
@@ -87,6 +96,24 @@ export const fakeApi = (initial: SkillRun | null = null) => {
     if (method === 'POST' && path === `${base}/runs`) {
       if (isApiKey && (body as { isBillingAccepted?: boolean } | null)?.isBillingAccepted !== true) {
         return json({ reason: 'billing', error: 'Claude is signed in with an API key, so this run would be billed to it.' }, 409)
+      }
+
+      const { skill } = body as { skill: string }
+
+      // Build goes on from grooming: it ends the groom run and follows it.
+      if (skill === 'build' && run?.skill !== 'build') {
+        if (run !== null) {
+          earlier.push({ ...run, state: 'finished' })
+        }
+
+        run = {
+          ...runWith(turnOf(null, null)),
+          id: 'build-1',
+          skill: 'build',
+          conversation: null,
+          worktree: { path: '/data/worktrees/0123456789abcdef/idea-42', branch: 'build/idea-42', base: 'a1b2c3d' },
+          pr: null,
+        }
       }
 
       run ??= runWith(turnOf(null, null))
@@ -123,6 +150,14 @@ export const fakeApi = (initial: SkillRun | null = null) => {
         }
       } else if (verb === 'stop') {
         run.state = 'stopped'
+      } else if (verb === 'permit') {
+        const { prompt, allow } = body as { prompt: string; allow: boolean }
+        const asked = last?.prompts?.find(one => one.id === prompt)
+
+        if (asked !== undefined) {
+          asked.answer = allow ? 'allowed' : 'denied'
+          asked.answeredAt = AT
+        }
       }
 
       return json({ run })
@@ -155,6 +190,14 @@ export const fakeApi = (initial: SkillRun | null = null) => {
         last.endedAt = AT
         last.drafts = reply.questions.map(() => null)
         run.state = reply.isFinished ? 'finished' : 'waiting'
+      }
+    },
+    // The Build's harness asks for a permission.
+    ask: (prompt: Omit<PermissionPrompt, 'askedAt' | 'answer' | 'answeredAt'>) => {
+      const last = run?.turns.at(-1)
+
+      if (last !== undefined) {
+        last.prompts = [...(last.prompts ?? []), { ...prompt, askedAt: AT, answer: null, answeredAt: null }]
       }
     },
     // The open Round changes, as a Lookup that ends changes it on the server.

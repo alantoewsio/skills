@@ -371,6 +371,11 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .chat { display: flex; flex-direction: column; gap: 4px; }
 .chat-group-head { text-align: left; }
 .chat-entries { padding: 0 0 6px 10px; } .chat-entry { font-size: 13px; }
+.chat-you { border-left: 2px solid var(--accent); padding-left: 8px; }
+.chat-queued { margin-left: 6px; }
+.chat-field { padding: 6px 12px 10px; border-top: 1px solid var(--line); }
+.chat-field .composer { width: 100%; }
+.section[data-collapsed] .chat-field { display: none; }
 .badge-open { cursor: pointer; } .badge-open:hover { border-color: var(--text); color: var(--text); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 

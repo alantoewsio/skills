@@ -358,6 +358,11 @@ export type SkillRun = {
   startedAt: string
   endedAt: string | null
   turns: RunTurn[]
+  // What the user said in the Side chat while a turn worked, oldest first,
+  // each with the number of the turn it was said during. Each is sent, in
+  // order, once a turn ends with a Round open. None in a file saved before
+  // it was kept.
+  queued?: { text: string; round: number }[]
 }
 
 // Why a run didn't start. `off` leads to Settings; `billing` asks the user,

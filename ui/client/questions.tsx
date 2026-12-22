@@ -140,9 +140,11 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
 
 // The open Round: a row per question, one open at a time, and Submit. The
 // answers so far are saved as the user goes; Submit waits for that save.
-export function OpenRound({ round, isPending, onDraft, onSubmit }: {
+export function OpenRound({ round, isPending, onGiven, onDraft, onSubmit }: {
   round: Round
   isPending: boolean
+  // The drafts as they are now, before the typing pause saves them.
+  onGiven?: (drafts: Drafts) => void
   // Whether it is settled: saved, or no longer wanted.
   onDraft: (drafts: Drafts) => Promise<boolean>
   onSubmit: (answers: Answer[], saved: Promise<unknown>) => void
@@ -154,6 +156,10 @@ export function OpenRound({ round, isPending, onDraft, onSubmit }: {
   const toFocus = React.useRef<string | null>(null)
   const saved = React.useRef<Promise<unknown>>(Promise.resolve())
   const isFirst = React.useRef(true)
+
+  React.useEffect(() => {
+    onGiven?.(given.map(draftOf))
+  }, [given])
 
   React.useEffect(() => {
     if (isFirst.current) {

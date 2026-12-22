@@ -11,6 +11,7 @@ import { GroomingFlyout } from '../flyout.tsx'
 import { TICKETS_ROUND_1, TICKETS_SUMMARY } from '../../server/test/grilling-rounds.ts'
 import type { Answer, ProposedTicket, RunReply, RunTurn } from '../../server/types.ts'
 import { fakeApi, IDEA, PROJECT, runWith, turnOf } from './fake-api.ts'
+import { openStage } from './stages.ts'
 
 let api: ReturnType<typeof fakeApi>
 
@@ -58,11 +59,7 @@ test('Break into tickets runs the tickets step and shows the Tickets stage while
 
 test('the board shows the tickets by dependency wave, each card opening to its body', async () => {
   mount(...SUMMED, BOARD)
-  const stage = await screen.findByRole('button', { name: 'Tickets' })
-
-  // The rail's Tickets is enabled once the run is read; a click before then does nothing.
-  await waitFor(() => expect(stage).toBeEnabled())
-  await user().click(stage)
+  await openStage('Tickets', user())
   const shown = await panel()
   // The board renders from the run: wait for both waves, not for a time.
   const waves = await waitFor(() => {
@@ -87,7 +84,7 @@ test('the board shows the tickets by dependency wave, each card opening to its b
 
 test('Approve creates the tickets on the board', async () => {
   mount(...SUMMED, BOARD)
-  await user().click(await screen.findByRole('button', { name: 'Tickets' }))
+  await openStage('Tickets', user())
   const shown = await panel()
 
   await user().click(within(shown).getByRole('button', { name: 'Approve and create' }))
@@ -99,7 +96,7 @@ test('Approve creates the tickets on the board', async () => {
 
 test('Revise sends what to change to the grooming conversation, and the revised board replaces the old', async () => {
   mount(...SUMMED, BOARD)
-  await user().click(await screen.findByRole('button', { name: 'Tickets' }))
+  await openStage('Tickets', user())
   const shown = await panel()
   const typing = user()
 
@@ -128,7 +125,7 @@ test('created tickets say so, with what GitHub shows, and offer no Approve', asy
   }
 
   mount(...SUMMED, BOARD, created)
-  await user().click(await screen.findByRole('button', { name: 'Tickets' }))
+  await openStage('Tickets', user())
   const shown = await panel()
 
   expect(within(shown).getByText('created')).toBeTruthy()
@@ -146,7 +143,7 @@ test('the Tickets stage stays disabled on the rail until the work is broken into
 
 test('a board arriving moves no focus', async () => {
   mount(...SUMMED, { ...turnOf(null, null), step: 'tickets' })
-  await user().click(await screen.findByRole('button', { name: 'Tickets' }))
+  await openStage('Tickets', user())
   await panel()
   const focused = document.activeElement
 

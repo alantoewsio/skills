@@ -13,6 +13,7 @@ import { GroomingFlyout } from '../flyout.tsx'
 import { TICKETS_ROUND_1, TICKETS_SUMMARY } from '../../server/test/grilling-rounds.ts'
 import type { Answer, PageWritten, PrototypesKept, RunReply, RunTurn } from '../../server/types.ts'
 import { fakeApi, IDEA, PROJECT, runWith, turnOf } from './fake-api.ts'
+import { openStage } from './stages.ts'
 
 let api: ReturnType<typeof fakeApi>
 
@@ -53,8 +54,7 @@ const chat = () => screen.findByRole('region', { name: 'Side chat' })
 const poll = () => act(() => vi.advanceTimersByTimeAsync(1500))
 const rail = () => screen.getByRole('navigation', { name: 'Stages' })
 const toPrototype = async () => {
-  await screen.findByRole('navigation', { name: 'Stages' })
-  await user().click(within(rail()).getByRole('button', { name: 'Prototype' }))
+  await openStage('Prototype', user())
 
   return panel()
 }

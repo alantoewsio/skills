@@ -448,6 +448,57 @@ test('Submit with unanswered questions asks first; Go back focuses the first una
   expect(api.to('answer')[0]).toMatchObject({ answers: [{ kind: 'accepted' }, { kind: 'accepted' }, { kind: 'accepted' }] })
 })
 
+// A question that changes a doc or the Idea's status is accepted one by one
+// (story 64): neither bulk path ticks it.
+const WITH_CHANGE = roundOf(
+  'Idea #42 **Offline mode**.',
+  ask('Q1', 'Offline first'),
+  ask('Q2', 'Move to has-spec', { change: { kind: 'idea-status', idea: IDEA, from: 'grooming', to: 'has-spec' } }),
+  ask('Q3', 'Sync how'),
+)
+
+test('Accept remaining skips a question that carries a change: it stays to accept one by one', async () => {
+  mount(runWith(turnOf(null, WITH_CHANGE)))
+  const u = user()
+
+  await screen.findByText('Offline first')
+  await u.click(screen.getByRole('button', { name: 'Accept remaining recommendations' }))
+  expect(accept('Q1')).toBeChecked()
+  expect(accept('Q2')).not.toBeChecked()
+  expect(accept('Q3')).toBeChecked()
+  expect(screen.getByText('1 unanswered')).toBeTruthy()
+
+  // Only a change question left: there is nothing for the bulk toggle to tick.
+  await u.click(screen.getByRole('button', { name: 'Undo accept remaining' }))
+  await u.click(accept('Q1'))
+  await u.click(accept('Q3'))
+  expect(screen.getByRole('button', { name: 'Accept remaining recommendations' })).toBeDisabled()
+})
+
+test('Submit with an unanswered change question sends nothing and asks for it one by one', async () => {
+  mount(runWith(turnOf(null, WITH_CHANGE)))
+  const u = user()
+
+  await screen.findByText('Offline first')
+  await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
+  const dialog = await screen.findByRole('alertdialog')
+
+  expect(dialog).toHaveTextContent('Answer Q2 first')
+  expect(within(dialog).queryByRole('button', { name: 'Accept and send' })).toBeNull()
+  await u.click(within(dialog).getByRole('button', { name: 'Go back' }))
+  await waitFor(() => expect(document.activeElement).toBe(accept('Q2')))
+  expect(accept('Q1')).not.toBeChecked()
+
+  await u.click(accept('Q2'))
+  await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
+  const asked = await screen.findByRole('alertdialog')
+
+  expect(asked).toHaveTextContent('Accept the recommendation for the 2 unanswered questions?')
+  await u.click(within(asked).getByRole('button', { name: 'Accept and send' }))
+  await waitFor(() => expect(api.to('answer')).toHaveLength(1))
+  expect(api.to('answer')[0]).toMatchObject({ answers: [{ kind: 'accepted' }, { kind: 'accepted' }, { kind: 'accepted' }] })
+})
+
 test('Submit with every question answered sends without asking', async () => {
   mount()
   const u = user()

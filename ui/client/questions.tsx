@@ -341,11 +341,15 @@ export function OpenRound({ round, isPending, onGiven, onDraft, onSubmit }: {
     setOpenAt(null)
   }
   const open = given.flatMap((one, at) => (isAnswered(one) ? [] : [at]))
+  // A question that edits a doc or moves the Idea's status is accepted one
+  // by one (story 64): neither the bulk toggle nor the Submit prompt ticks it.
+  const toChange = open.filter(at => questions[at]?.change != null)
+  const bulkable = open.filter(at => !toChange.includes(at))
   const toggleBulk = () => {
-    const ticks = bulk ?? open
+    const ticks = bulk ?? bulkable
 
     setGiven(all => all.map((one, at) => (ticks.includes(at) ? { ...one, accepted: bulk === null } : one)))
-    setBulk(bulk === null ? open : null)
+    setBulk(bulk === null ? bulkable : null)
   }
   const send = (all: Given[]) => {
     const sent = saved.current
@@ -354,9 +358,10 @@ export function OpenRound({ round, isPending, onGiven, onDraft, onSubmit }: {
     saved.current = sent.then(() => onDraft(all.map(draftOf)))
     onSubmit(all.map(answerOf) as Answer[], saved.current)
   }
-  // Go back, or Escape, puts focus on the first unanswered question's accept box.
-  const backTo = () =>
-    isSending.current ? null : list.current?.querySelector<HTMLElement>(`[role="checkbox"][aria-label="Accept ${keyOf(questions[open[0] ?? 0]!, open[0] ?? 0)}"]`)
+  // Go back, or Escape, puts focus on the accept box of the first question
+  // the prompt was about.
+  const first = toChange[0] ?? open[0] ?? 0
+  const backTo = () => (isSending.current ? null : list.current?.querySelector<HTMLElement>(`[role="checkbox"][aria-label="Accept ${keyOf(questions[first]!, first)}"]`))
   const running = runningLookups(turn)
 
   return (
@@ -384,7 +389,7 @@ export function OpenRound({ round, isPending, onGiven, onDraft, onSubmit }: {
       <AgentIndicator agents={running} />
       <div className="qsubmit">
         <div className="qsubmit-row">
-          <Button className="btn" disabled={isPending || (bulk === null && open.length === 0)} onClick={toggleBulk}>
+          <Button className="btn" disabled={isPending || (bulk === null && bulkable.length === 0)} onClick={toggleBulk}>
             {bulk === null ? 'Accept remaining recommendations' : 'Undo accept remaining'}
           </Button>
           <Button
@@ -410,7 +415,7 @@ export function OpenRound({ round, isPending, onGiven, onDraft, onSubmit }: {
       <AlertDialog
         open={isAsking}
         onOpenChange={(isOpen, details) => {
-          if (!isOpen && details.returnValue === 'confirm') {
+          if (!isOpen && details.returnValue === 'confirm' && toChange.length === 0) {
             const all = given.map(one => (isAnswered(one) ? one : { ...one, accepted: true }))
 
             isSending.current = true
@@ -424,16 +429,30 @@ export function OpenRound({ round, isPending, onGiven, onDraft, onSubmit }: {
       >
         <AlertDialogBackdrop className="backdrop" />
         <AlertDialogContent className="dialog" finalFocus={backTo}>
-          <AlertDialogTitle className="dialog-title">
-            Accept the recommendation for the {open.length} unanswered {open.length === 1 ? 'question' : 'questions'}?
-          </AlertDialogTitle>
-          <AlertDialogDescription>{open.map(at => keyOf(questions[at]!, at)).join(', ')}</AlertDialogDescription>
-          <div className="dialog-actions">
-            <AlertDialogClose className="btn">Go back</AlertDialogClose>
-            <AlertDialogClose className="btn btn-primary" value="confirm">
-              Accept and send
-            </AlertDialogClose>
-          </div>
+          {toChange.length > 0 ? (
+            <>
+              <AlertDialogTitle className="dialog-title">Answer {toChange.map(at => keyOf(questions[at]!, at)).join(', ')} first</AlertDialogTitle>
+              <AlertDialogDescription>
+                {toChange.length === 1 ? 'It proposes' : 'They propose'} a change to a doc or the Idea's status, which is accepted one by one, never with the rest.
+              </AlertDialogDescription>
+              <div className="dialog-actions">
+                <AlertDialogClose className="btn">Go back</AlertDialogClose>
+              </div>
+            </>
+          ) : (
+            <>
+              <AlertDialogTitle className="dialog-title">
+                Accept the recommendation for the {open.length} unanswered {open.length === 1 ? 'question' : 'questions'}?
+              </AlertDialogTitle>
+              <AlertDialogDescription>{open.map(at => keyOf(questions[at]!, at)).join(', ')}</AlertDialogDescription>
+              <div className="dialog-actions">
+                <AlertDialogClose className="btn">Go back</AlertDialogClose>
+                <AlertDialogClose className="btn btn-primary" value="confirm">
+                  Accept and send
+                </AlertDialogClose>
+              </div>
+            </>
+          )}
         </AlertDialogContent>
       </AlertDialog>
     </div>

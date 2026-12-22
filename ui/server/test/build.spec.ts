@@ -16,7 +16,7 @@ import { fake, registryWith, when } from './harness.ts'
 import { install } from './real-programs.ts'
 import type { Fake } from './harness.ts'
 import { TICKETS_ROUND_1, TICKETS_SUMMARY } from './grilling-rounds.ts'
-import { answers, idea, read, result, runOf, server, SETTINGS, settled, start, tell } from './run-driver.ts'
+import { answers, idea, read, result, runOf, server, SETTINGS, settled, start, tell, use } from './run-driver.ts'
 import type { RunsOverview, SkillRun } from '../types.ts'
 
 const SPEC = idea({ body: 'Score: 3\nLinked: #65\n\nWork offline.' })
@@ -341,6 +341,45 @@ test('with the stand-in Claude, a Build asks for each permission in the page and
   assert.equal(seen.message.message.content, '/dev-skills:implement-idea 42')
   assert.deepEqual(seen.answers.map(one => one.response.response.behavior), ['allow', 'deny'])
   assert.equal(seen.cwd.replaceAll('\\', '/').toLowerCase(), run.worktree?.path.toLowerCase())
+})
+
+// The dashboard's running agents (#83): the run's main agent plus each
+// sub-agent it starts, from its Task (or Agent) tool call to that call's
+// result.
+const toolResult = (id: string) => ({ type: 'user', session_id: 'talk-1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'done' }] } })
+
+test("a Build's sub-agents show as running from their Task call to its result, with their label", async () => {
+  const on = await server()
+
+  await start(on, { skill: 'build', idea: 42 })
+  on.programs[0]?.print(
+    { type: 'system', subtype: 'init', session_id: 'talk-1' },
+    use('toolu_a', 'Task', { description: 'Write the offline tests', subagent_type: 'general-purpose', prompt: 'Write them.' }),
+    use('toolu_b', 'Agent', { subagent_type: 'Explore', prompt: 'Find the store.' }),
+    use('toolu_c', 'Bash', { command: 'npm test' }),
+  )
+  const started = await until(on, one => (one.turns.at(-1)?.agents ?? []).length === 2)
+
+  assert.deepEqual(
+    started.turns.at(-1)?.agents?.map(({ id, label, endedAt }) => ({ id, label, endedAt })),
+    [
+      { id: 'toolu_a', label: 'Write the offline tests', endedAt: null },
+      { id: 'toolu_b', label: 'Explore', endedAt: null },
+    ],
+  )
+  assert.ok(started.turns.at(-1)?.agents?.every(one => one.startedAt === '2026-12-17T12:00:00.000Z'))
+
+  on.programs[0]?.print(toolResult('toolu_a'), toolResult('toolu_c'))
+  const one = await until(on, run => (run.turns.at(-1)?.agents ?? []).filter(agent => agent.endedAt === null).length === 1)
+
+  assert.equal(one.turns.at(-1)?.agents?.find(agent => agent.endedAt === null)?.id, 'toolu_b')
+
+  // A turn that ends, ends its sub-agents with it.
+  on.programs[0]?.print(result(DONE))
+  on.programs[0]?.end()
+  const done = await settled(on)
+
+  assert.ok(done.turns.at(-1)?.agents?.every(agent => agent.endedAt !== null))
 })
 
 test("a Build's tokens count under the Build stage", async () => {

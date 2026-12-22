@@ -162,6 +162,28 @@ test('while Build works, its dashboard shows the agent at work, the lines and fi
   expect(numbers).toHaveTextContent(/4:0\d waiting on you/)
 })
 
+test("the dashboard lists each running sub-agent beside the Build's main agent, by its label", async () => {
+  const panel = await startBuild()
+  const run = api.run as SkillRun
+  const turn = run.turns.at(-1)
+
+  if (turn !== undefined) {
+    turn.agents = [
+      { id: 'toolu_a', label: 'Write the offline tests', startedAt: later(1), endedAt: null },
+      { id: 'toolu_b', label: 'Explore', startedAt: later(1), endedAt: later(2) },
+    ]
+  }
+
+  vi.setSystemTime(AT + 3 * MINUTE)
+  await tick()
+  await waitFor(() => expect(within(panel).getByText('2 agents running')).toBeTruthy())
+  const agents = within(panel).getByRole('list', { name: 'Running agents' })
+
+  expect(within(agents).getAllByRole('listitem')).toHaveLength(2)
+  expect(agents).toHaveTextContent('Write the offline tests')
+  expect(agents).not.toHaveTextContent('Explore')
+})
+
 test('the numbers stay on the finished Build, with no agent at work', async () => {
   const panel = await startBuild()
   const run = api.run as SkillRun

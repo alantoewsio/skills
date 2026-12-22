@@ -288,6 +288,10 @@ export type Wording = { title?: string; text: string; recommended: string; choic
 // revise. It is running while `endedAt` is null; `error` says why one ended
 // without changing anything. `changes` says, for the run's next turn, what
 // it changed in the Round.
+// A sub-agent a turn's agent started: `label` is its description, or its
+// type when it has none; `endedAt` null while it runs.
+export type SubAgent = { id: string; label: string; startedAt: string; endedAt: string | null }
+
 // `task` is what it was asked, kept so a restarted server can run it again.
 export type Lookup = { id: string; label: string; task?: string; startedAt: string; endedAt: string | null; error: string | null; changes?: string }
 
@@ -436,6 +440,9 @@ export type RunTurn = {
   // withdrew from it, shown greyed and never sent. Absent on a turn that
   // started none.
   lookups?: Lookup[]
+  // The sub-agents the turn's harness started, from their start to their
+  // end (a Build's dashboard shows those still running). Absent when none.
+  agents?: SubAgent[]
   withdrawn?: Question[]
   // The stage step this turn runs; absent for a Round's turn.
   step?: TurnStep

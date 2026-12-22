@@ -50,6 +50,8 @@ export type TurnEvents = {
   // The tokens the turn has used so far, sub-agents included, each time the
   // harness tells more.
   onTokens?: (tokens: Tokens) => void
+  // A sub-agent the turn's agent starts (`isRunning`), or one that ended.
+  onAgent?: (agent: { id: string; label: string; isRunning: boolean }) => void
 }
 
 export type TurnEnd = { reply: unknown } | { error: string }

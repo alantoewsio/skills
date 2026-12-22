@@ -615,6 +615,10 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
   const endTurn = (run: SkillRun, turn: RunTurn, state: RunState) => {
     turn.endedAt = now()
+    // Its sub-agents end with it.
+    turn.agents?.forEach(agent => {
+      agent.endedAt ??= turn.endedAt
+    })
     run.state = state
     run.endedAt = FINAL.includes(state) ? turn.endedAt : null
   }
@@ -963,6 +967,17 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         onPermission,
         onTokens: tokens => {
           turn.tokens = tokens
+          void save(path, run).catch(() => undefined)
+        },
+        onAgent: ({ id, label, isRunning }) => {
+          const known = turn.agents?.find(one => one.id === id)
+
+          if (isRunning && known === undefined) {
+            turn.agents = [...(turn.agents ?? []), { id, label, startedAt: now(), endedAt: null }]
+          } else if (!isRunning && known !== undefined) {
+            known.endedAt ??= now()
+          }
+
           void save(path, run).catch(() => undefined)
         },
       },

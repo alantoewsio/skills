@@ -135,13 +135,16 @@ export const buildTime = (run: SkillRun, now: number): { total: number; waiting:
   return { total: Math.max(0, end - start), waiting }
 }
 
-// The agents at work on the Build: its harness while a turn works, and any
-// Lookup of its turns still running.
+// The agents at work on the Build: its harness while a turn works, with
+// each sub-agent it started that still runs, and any Lookup of its turns
+// still running.
 const agentsOf = (run: SkillRun, who: string) => {
   const turn = run.turns.at(-1)
+  const isWorking = run.state === 'working' && turn !== undefined
 
   return [
-    ...(run.state === 'working' && turn !== undefined ? [{ id: run.id, label: who, startedAt: turn.startedAt }] : []),
+    ...(isWorking ? [{ id: run.id, label: who, startedAt: turn.startedAt }] : []),
+    ...(isWorking ? (turn.agents ?? []).filter(agent => agent.endedAt === null) : []),
     ...run.turns.flatMap(one => runningLookups(one)),
   ]
 }

@@ -74,6 +74,7 @@ const isTurnOf = (idea: number): Check => {
 
   return shaped({
     lookups: isAbsentOr(listOf(isLookup)),
+    agents: isAbsentOr(listOf(shaped({ id: isText, label: isText, startedAt: isDate, endedAt: orNull(isDate) }))),
     withdrawn: isAbsentOr(listOf(isQuestion)),
     startedAt: isDate,
     endedAt: orNull(isDate),

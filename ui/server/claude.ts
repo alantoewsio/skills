@@ -174,6 +174,12 @@ const argvOf = (deps: Deps, request: TurnRequest, model: string | null): string[
 ]
 
 type Block = { type?: string; id?: string; name?: string; text?: string; input?: Record<string, unknown>; tool_use_id?: string; is_error?: boolean }
+
+// The tools that start a sub-agent: Claude Code's Task, named Agent since.
+const AGENT_TOOLS = new Set(['Task', 'Agent'])
+
+const agentLabel = (input: Record<string, unknown>): string =>
+  [input.description, input.subagent_type].find((one): one is string => typeof one === 'string' && one.trim() !== '')?.trim() ?? 'Sub-agent'
 type Line = {
   type?: string
   request_id?: string
@@ -224,6 +230,8 @@ const errorOf = (last: Line | null, stderr: string, code: number): string => {
 const createReader = (commands: readonly Command[], events: TurnEvents) => {
   const steps = new Map<string, RunStep>()
   const asked = new Map<string, Record<string, unknown>>()
+  // The sub-agents started and not yet ended, by their tool call's id.
+  const agents = new Set<string>()
   let last: Line | null = null
   let conversation = ''
   let texts = 0
@@ -265,6 +273,11 @@ const createReader = (commands: readonly Command[], events: TurnEvents) => {
 
       if (line.type === 'assistant' && Array.isArray(line.message?.content)) {
         for (const block of line.message.content) {
+          if (block.type === 'tool_use' && AGENT_TOOLS.has(block.name ?? '') && typeof block.id === 'string' && !agents.has(block.id)) {
+            agents.add(block.id)
+            events.onAgent?.({ id: block.id, label: agentLabel(block.input ?? {}), isRunning: true })
+          }
+
           const step = stepOf(block, commands)
 
           if (step !== null) {
@@ -273,6 +286,15 @@ const createReader = (commands: readonly Command[], events: TurnEvents) => {
 
             steps.set(known.id, known)
             events.onStep(known)
+          }
+        }
+      }
+
+      // A sub-agent ends with its tool call's result.
+      if (line.type === 'user' && Array.isArray(line.message?.content)) {
+        for (const block of line.message.content) {
+          if (block.type === 'tool_result' && typeof block.tool_use_id === 'string' && agents.delete(block.tool_use_id)) {
+            events.onAgent?.({ id: block.tool_use_id, label: '', isRunning: false })
           }
         }
       }

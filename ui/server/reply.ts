@@ -141,6 +141,10 @@ const groomSchema = (): Record<string, unknown> => ({
   properties: {
     info: { ...text, description: 'Markdown: everything you say that is not a question, such as framing, findings and recaps. Empty when there is nothing.' },
     isFinished: { type: 'boolean', description: 'True when the grooming has nothing more to ask.' },
+    summary: {
+      type: ['string', 'null'],
+      description: 'Markdown: when grilling is done, the shared understanding in full, in place of a Round. Null in every other reply, and in a Side chat reply that revises nothing.',
+    },
     questions: {
       type: 'array',
       description: 'This Round: the questions the user must answer before you go on. Empty when it is finished.',
@@ -158,15 +162,17 @@ const groomSchema = (): Record<string, unknown> => ({
       },
     },
   },
-  required: ['info', 'isFinished', 'questions'],
+  required: ['info', 'isFinished', 'summary', 'questions'],
   additionalProperties: false,
 })
 
 export const GROOM_INSTRUCTIONS = [
   'You are running a skill for a page that shows the user your structured reply. They see nothing else you write, so put everything they need in it, and end every turn with it.',
   '- Each Round of questions goes in questions, one item per question, never in info. Give each an id (Q1, Q2 and so on, numbered on across Rounds), a short title, its full text in Markdown, the answer you recommend and the other choices. The user answers each one in a later message, by its id.',
-  '- Put everything else you would say to the user (framing, findings, recaps, glossary notes) in info, as Markdown.',
-  '- When the grooming is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one.',
+  '- Put everything else you would say to the user in info, as Markdown: framing, what you found in the code or the tracker, recaps of what is settled, glossary and ADR notes, and your answer to what they say in the Side chat. Leave info empty when there is nothing to say.',
+  '- Never write, in info or anywhere else: tool narration (what you are about to read, run or check), sub-agent hand-backs and their ids, harness notices and system reminders, permission retries or refused commands, and filler such as greetings, thanks or offers to help. Say what you found, not how you found it.',
+  '- When grilling is done, put the shared understanding in summary, in place of a Round: the whole picture, settled point by point, in Markdown, with no questions and isFinished false. The user revises it through the Side chat; when they do, reply with the whole revised summary. In every other reply, summary is null.',
+  '- When the grooming is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one, or give a summary.',
   '- Nothing may be written in this run: no status change, no file edit. Where the skill says to write something, go on without it.',
   "- Commands run only through the run tool, and only the ones it lists. When one is refused, don't look for another way: go on without it, or say what is missing.",
   "- The project's issue tracker doc is docs/agents/issue-tracker.md.",
@@ -184,9 +190,21 @@ const parseGroomQuestion = (raw: unknown): Question | string => {
     : { id, title: title.trim(), text: asked, recommended, choices, change: null }
 }
 
-const parseGroomReply = (raw: unknown): RunReply | string => {
+// With `isRoundOpen` (a reply to the Side chat), asking nothing leaves the
+// open Round, or the shared understanding, as it is.
+const parseGroomReply = (raw: unknown, _change: ChangeFormat, isRoundOpen: boolean): RunReply | string => {
   if (!isObject(raw) || !isText(raw.info) || typeof raw.isFinished !== 'boolean' || !Array.isArray(raw.questions)) {
     return 'it is not in the format the page can show'
+  }
+
+  if (raw.summary !== undefined && raw.summary !== null && !isText(raw.summary)) {
+    return 'its summary is not text'
+  }
+
+  const summary = isText(raw.summary) ? raw.summary : null
+
+  if (summary !== null && (summary.trim() === '' || raw.isFinished || raw.questions.length > 0)) {
+    return summary.trim() === '' ? 'its summary is empty' : 'it gives a summary and still asks something, or is finished'
   }
 
   const questions = raw.questions.map(parseGroomQuestion)
@@ -202,11 +220,11 @@ const parseGroomReply = (raw: unknown): RunReply | string => {
     return 'it gives two questions the same id'
   }
 
-  if (raw.isFinished === questions.length > 0) {
+  if (summary === null && raw.isFinished === questions.length > 0 && !(isRoundOpen && !raw.isFinished)) {
     return raw.isFinished ? 'it says it is finished and still asks something' : 'it is neither finished nor asking anything'
   }
 
-  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info }
+  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info, summary }
 }
 
 // Grooming's reply format. It proposes no change, so its change format goes unused.

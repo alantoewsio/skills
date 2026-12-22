@@ -235,6 +235,168 @@ test('an Idea row with a groom run going shows where it is, and the badge reopen
   expect(screen.getByText('needs your answer')).toBeTruthy()
 })
 
+// Ticket #74: every piece of reply text through the one Markdown renderer.
+const RICH = [
+  'See **this**, `code` and [the docs](https://example.com/docs).',
+  '',
+  '| Store | Size |',
+  '| --- | --- |',
+  '| SQLite | small |',
+  '',
+  '<img src="x" onerror="alert(1)"> <script>alert(2)</script>',
+  '',
+  '[run](javascript:alert(3)) [local](file:///etc/passwd) [same site](/_/api/stop) [mail](mailto:a@example.com)',
+  '',
+  '![shot](docs/shot.png) ![web](https://example.com/web.png) ![plain](http://example.com/plain.png)',
+  '![abs](/etc/shot.png) ![win](C:/Users/shot.png) ![out](../shot.png) ![data](data:image/png;base64,AAAA) ![file](file:///shot.png)',
+].join('\n')
+
+const openCard = async (id: string) => {
+  await user().click(await screen.findByRole('button', { name: new RegExp(`^${id} `) }))
+
+  return screen.getByRole('button', { name: `Close ${id}` }).closest('li') as HTMLElement
+}
+
+const isSafe = (where: HTMLElement) => {
+  expect(where.querySelector('script')).toBeNull()
+  expect(where.querySelector('[onerror]')).toBeNull()
+  expect(where).toHaveTextContent('<img src="x" onerror="alert(1)">')
+  expect(within(where).getByRole('link', { name: 'the docs' })).toHaveAttribute('href', 'https://example.com/docs')
+  expect(within(where).getByRole('link', { name: 'mail' })).toHaveAttribute('href', 'mailto:a@example.com')
+  for (const name of ['run', 'local', 'same site']) {
+    expect(within(where).queryByRole('link', { name })).toBeNull()
+    expect(where).toHaveTextContent(name)
+  }
+
+  const images = Object.fromEntries([...where.querySelectorAll('img')].map(img => [img.getAttribute('alt'), img.getAttribute('src')]))
+
+  expect(images).toEqual({
+    shot: '/_/api/projects/app/files/docs/shot.png',
+    web: 'https://example.com/web.png',
+    plain: 'http://example.com/plain.png',
+  })
+}
+
+test('question text and its recommendation render Markdown with tables, and nothing in them can run or reach the machine', async () => {
+  mount(runWith(turnOf(null, roundOf('', ask('Q1', 'Rich', { text: RICH, recommended: RICH })))))
+  const card = await openCard('Q1')
+  const [text, recommended] = [card.querySelector('.qcard-text') as HTMLElement, card.querySelector('.qcard-rec') as HTMLElement]
+
+  for (const where of [text, recommended]) {
+    expect(within(where).getByText('this', { selector: 'strong' })).toBeTruthy()
+    expect(within(where).getByText('code', { selector: 'code' })).toBeTruthy()
+    expect(within(where).getByRole('table')).toHaveTextContent('SQLite')
+    isSafe(where)
+  }
+})
+
+test('choices render as Markdown on their chips, and a chip still fills the answer with the choice as written', async () => {
+  mount(runWith(turnOf(null, roundOf('', ask('Q1', 'Store', { choices: ['**Postgres** with `pgx`', '<b>raw</b> [site](javascript:alert(1))'] })))))
+  const card = await openCard('Q1')
+  const chips = within(card).getByRole('group', { name: 'Other answers to Q1' })
+  const [first, second] = within(chips).getAllByRole('button')
+
+  expect(within(first!).getByText('Postgres', { selector: 'strong' })).toBeTruthy()
+  expect(within(first!).getByText('pgx', { selector: 'code' })).toBeTruthy()
+  expect(second).toHaveTextContent('<b>raw</b> site')
+  expect(second!.querySelector('b, a')).toBeNull()
+  await user().click(first!)
+  const field = within(card).getByRole('textbox', { name: 'Your answer to Q1' })
+
+  expect(within(field).getByText('Postgres', { selector: 'strong' })).toBeTruthy()
+  expect(within(field).getByText('pgx', { selector: 'code' })).toBeTruthy()
+})
+
+test('Side chat entries render the same Markdown, just as safely', async () => {
+  mount(runWith(turnOf(null, roundOf(RICH, ask('Q1', 'Offline first')))))
+  await screen.findByText('Offline first')
+  const chat = screen.getByRole('region', { name: 'Side chat' })
+  const entry = chat.querySelector('.chat-entry') as HTMLElement
+
+  expect(within(entry).getByRole('table')).toHaveTextContent('SQLite')
+  isSafe(entry)
+})
+
+test('Accept remaining ticks only the unanswered questions, and Undo unticks only what it ticked', async () => {
+  mount()
+  const u = user()
+
+  await u.click(await screen.findByRole('button', { name: /^Q1 / }))
+  await u.type(screen.getByRole('textbox', { name: 'Your answer to Q1' }), 'Files')
+  await u.click(screen.getByRole('button', { name: 'Close Q1' }))
+  await u.click(accept('Q2'))
+  expect(screen.getByText('1 unanswered')).toBeTruthy()
+
+  const bulk = screen.getByRole('button', { name: 'Accept remaining recommendations' })
+
+  await u.click(bulk)
+  expect(accept('Q1')).not.toBeChecked()
+  expect(accept('Q2')).toBeChecked()
+  expect(accept('Q3')).toBeChecked()
+  expect(screen.queryByText(/unanswered/)).toBeNull()
+  expect(document.activeElement).toBe(bulk)
+  expect(bulk).toHaveTextContent('Undo accept remaining')
+
+  await u.click(bulk)
+  expect(accept('Q2')).toBeChecked()
+  expect(accept('Q3')).not.toBeChecked()
+  expect(row('Q1')).toHaveTextContent('✎ You: Files')
+  expect(bulk).toHaveTextContent('Accept remaining recommendations')
+  expect(screen.getByText('1 unanswered')).toBeTruthy()
+})
+
+test('changing a question the bulk toggle ticked ends its undo, and it is disabled with nothing left', async () => {
+  mount()
+  const u = user()
+
+  await screen.findByText('Offline first')
+  const bulk = screen.getByRole('button', { name: 'Accept remaining recommendations' })
+
+  await u.click(bulk)
+  await u.click(accept('Q3'))
+  expect(bulk).toHaveTextContent('Accept remaining recommendations')
+  expect(accept('Q1')).toBeChecked()
+  await u.click(bulk)
+  expect(bulk).toHaveTextContent('Undo accept remaining')
+  await u.click(bulk)
+  expect(accept('Q3')).not.toBeChecked()
+  expect(accept('Q1')).toBeChecked()
+  await u.click(accept('Q3'))
+  expect(bulk).toBeDisabled()
+})
+
+test('Submit with unanswered questions asks first; Go back focuses the first unanswered accept box', async () => {
+  mount()
+  const u = user()
+
+  await u.click(accept(await screen.findByText('Q1').then(() => 'Q1')))
+  expect(screen.getByText('2 unanswered')).toBeTruthy()
+  await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
+  const dialog = await screen.findByRole('alertdialog')
+
+  expect(dialog).toHaveTextContent('Accept the recommendation for the 2 unanswered questions?')
+  await u.click(within(dialog).getByRole('button', { name: 'Go back' }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(accept('Q2')))
+  expect(api.to('answer')).toHaveLength(0)
+
+  await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
+  await u.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Accept and send' }))
+  await waitFor(() => expect(api.to('answer')).toHaveLength(1))
+  expect(api.to('answer')[0]).toMatchObject({ answers: [{ kind: 'accepted' }, { kind: 'accepted' }, { kind: 'accepted' }] })
+})
+
+test('Submit with every question answered sends without asking', async () => {
+  mount()
+  const u = user()
+
+  await screen.findByText('Offline first')
+  await u.click(screen.getByRole('button', { name: 'Accept remaining recommendations' }))
+  await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
+  await waitFor(() => expect(api.to('answer')).toHaveLength(1))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+})
+
 // ---------------------------------------------------------------- The Markdown composer
 const answerField = async (id: string) => {
   await user().click(await screen.findByRole('button', { name: new RegExp(`^${id} `) }))

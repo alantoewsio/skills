@@ -37,7 +37,7 @@ Apply the rules below yourself, reading through the tracker doc. Move each Idea 
 
 | Status | Everything it links is | Do |
 |---|---|---|
-| `development` | closed and merged | Move to `done` |
+| `development` or `uat` | closed and merged | Move to `done` |
 | `done`, or just moved there | in a release | Move to `shipped` |
 | any | contradicting the status | Report it, change nothing |
 

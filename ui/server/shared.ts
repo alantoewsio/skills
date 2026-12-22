@@ -1,10 +1,107 @@
 // What the server and the browser client both go by. The client bundles this
 // file, so it imports types only.
 
-import type { IdeaStatus } from './types.ts'
+import type { IdeaStatus, ProposedTicket, SkillRun, SpecDraft } from './types.ts'
 
 // The longest answer, or reply, the user may type in a Skill run.
 export const ANSWER_LENGTH = 10_000
 
 // The statuses an Idea's Issue is closed in.
 export const isClosingStatus = (status: IdeaStatus): boolean => status === 'done' || status === 'shipped'
+
+// The largest file the user may attach to an answer or the Side chat.
+export const ATTACHMENT_MOST = 10 * 1024 * 1024
+
+// What a run can read, by extension: images, which Claude reads and Codex
+// takes as image input, and documents, which both read as files.
+const IMAGES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' }
+const DOCUMENTS: Record<string, string> = { pdf: 'application/pdf', md: 'text/markdown', markdown: 'text/markdown', txt: 'text/plain', csv: 'text/csv', json: 'application/json' }
+// Source code, read as plain text.
+const CODE = 'ts tsx js jsx mjs cjs mts cts py rb go rs java kt kts swift c h cc cpp hpp cs fs php sh bash zsh ps1 bat cmd sql yaml yml toml ini cfg conf xml css scss sass less vue svelte lua r scala dart ex exs erl hs ml clj pl dockerfile gradle tf proto graphql diff patch log'.split(' ')
+
+// The type an attachment named `name` is kept as, or null when a run can't read it.
+export const attachmentType = (name: string): string | null => {
+  const extension = /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() ?? ''
+
+  return IMAGES[extension] ?? DOCUMENTS[extension] ?? (CODE.includes(extension) ? 'text/plain' : null)
+}
+
+export const isImageType = (type: string): boolean => type.startsWith('image/')
+
+// Why a file can't be attached, or null when it can.
+export const attachmentProblem = (name: string, size: number): string | null =>
+  attachmentType(name) === null
+    ? `${name} can't be attached: only images (png, jpg, gif, webp) and documents (pdf, md, txt, csv, json and code files).`
+    : size > ATTACHMENT_MOST
+      ? `${name} is over 10 MB, so it wasn't attached.`
+      : null
+
+// A groom run's board of proposed tickets as last revised, and the turn that
+// gave it: the newest reply's tickets. A later Round of questions sets it
+// aside, as does nothing else. Null when there is none.
+export const boardOf = (run: SkillRun): { tickets: ProposedTicket[]; at: number } | null => {
+  for (let at = run.turns.length - 1; at >= 0; at -= 1) {
+    const reply = run.turns[at]?.reply
+
+    if (reply?.tickets != null && reply.tickets.length > 0) {
+      return { tickets: reply.tickets, at }
+    }
+
+    if ((reply?.questions.length ?? 0) > 0) {
+      return null
+    }
+  }
+
+  return null
+}
+
+// A groom run's spec draft as last revised, and the turn that gave it: the
+// newest reply's draft. A later Round of questions sets it aside, as does
+// nothing else. Null when there is none.
+export const specOf = (run: SkillRun): { spec: SpecDraft; at: number } | null => {
+  for (let at = run.turns.length - 1; at >= 0; at -= 1) {
+    const reply = run.turns[at]?.reply
+
+    if (reply?.spec != null) {
+      return { spec: reply.spec, at }
+    }
+
+    if ((reply?.questions.length ?? 0) > 0) {
+      return null
+    }
+  }
+
+  return null
+}
+
+// Where a groom run writes its prototype pages, from the worktree's root,
+// and the branch the kept ones are committed to. That branch never merges.
+export const prototypeFolder = (idea: number): string => `.scratch/prototypes/idea-${idea}`
+export const prototypeBranch = (idea: number): string => `prototype/idea-${idea}`
+
+// One prototype page of a groom run, as last given: its title, whether the
+// user rejected it, `at` the turn that last wrote its file (null when none
+// could be), and why the last write failed, if it did.
+export type Prototype = { name: string; title: string; path: string; isRejected: boolean; at: number | null; error: string | null }
+
+// Every prototype page of a groom run, in the order first given.
+export const prototypesOf = (run: SkillRun): Prototype[] => {
+  const pages = new Map<string, Prototype>()
+
+  run.turns.forEach((turn, at) => {
+    for (const page of turn.pages ?? []) {
+      const was = pages.get(page.name)
+
+      pages.set(page.name, {
+        name: page.name,
+        title: page.title,
+        path: page.path,
+        isRejected: page.isRejected,
+        at: page.isWritten && page.error === null ? at : (was?.at ?? null),
+        error: page.error,
+      })
+    }
+  })
+
+  return [...pages.values()]
+}

@@ -22,7 +22,7 @@ import {
 } from './derive.ts'
 import type { NativeLink, NativeLinks } from './derive.ts'
 import type { Deps, RunResult } from './deps.ts'
-import { parseRemote } from './registry.ts'
+import { parseRemote, repoOf } from './registry.ts'
 import { syncShippedScript } from './skills.ts'
 import type { Entry } from './registry.ts'
 import type {
@@ -260,7 +260,8 @@ const publishedRelease = async (deps: Deps, path: string): Promise<{ tag: string
 // closed one with no status was merged into another.
 // An Idea as loadIdea reads it: its state, and whether it was merged into
 // another Idea (closed with no status), which leaves it nothing to check.
-export type FoundIdea = IdeaState & { isMergedAway: boolean }
+// `base` is its title and body as read, for a write that keeps the rest.
+export type FoundIdea = IdeaState & { isMergedAway: boolean; base: { title: string; body: string } }
 
 export const loadIdea = async (deps: Deps, entry: Entry, id: number): Promise<FoundIdea | null> => {
   const out = await ok(deps, entry.path, ['gh', 'issue', 'view', String(id), '--json', ISSUE_FIELDS])
@@ -274,7 +275,7 @@ export const loadIdea = async (deps: Deps, entry: Entry, id: number): Promise<Fo
   const statuses = IDEA_STATUSES.filter(status => issue.labels.includes(`idea:${status}`))
   const isOpen = issue.state !== 'CLOSED'
 
-  return { statuses, isOpen, linked: idea.linked, isMergedAway: statuses.length === 0 && !isOpen }
+  return { statuses, isOpen, linked: idea.linked, isMergedAway: statuses.length === 0 && !isOpen, base: idea.base }
 }
 
 // The labels of the repo that Ideas use.
@@ -490,7 +491,7 @@ export const loadPrDetail = async (deps: Deps, entry: Entry, number: number): Pr
   const [view, diff, lines] = await Promise.all([
     ok(deps, path, ['gh', 'pr', 'view', String(number), '--json', 'comments,reviews,files']),
     maybe(deps, path, ['gh', 'pr', 'diff', String(number)], ''),
-    maybe(deps, path, ['gh', 'api', `repos/${entry.owner}/${entry.repo}/pulls/${number}/comments`, '--paginate'], '[]'),
+    maybe(deps, path, ['gh', 'api', `repos/${repoOf(entry)}/pulls/${number}/comments`, '--paginate'], '[]'),
   ])
   const raw = json<RawView>(view, { comments: [], reviews: [], files: [] })
   // --paginate joins pages as `][`.

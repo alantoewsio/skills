@@ -27,7 +27,7 @@ const STATUSES_FOR: Record<string, readonly IdeaStatus[]> = {
   Grooming: ['new', ...GROOMING_STATUSES, 'rejected'],
   'Writing spec for': ['new', ...GROOMING_STATUSES],
   'Writing tickets for': ['new', ...GROOMING_STATUSES],
-  Implementing: ['new', ...GROOMING_STATUSES, 'development'],
+  Implementing: ['new', ...GROOMING_STATUSES, 'development', 'uat'],
 }
 
 export type IdeaCommand =

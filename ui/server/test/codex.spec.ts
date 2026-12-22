@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -10,9 +10,9 @@ import { vetMessage } from '../codex.ts'
 import { realStreamer } from '../stream-program.ts'
 import { ALLOWED, REFUSED } from './command-cases.ts'
 import { issue } from './fixture.ts'
-import { DATA, fake, registryWith, when } from './harness.ts'
+import { fake, registryWith, TOKEN, when } from './harness.ts'
 import { install, isRunning } from './real-programs.ts'
-import type { SkillRun } from '../types.ts'
+import type { Attachment, SkillRun } from '../types.ts'
 
 // The Codex adapter through the API, against a stand-in `codex` that speaks
 // app-server's JSON lines, installed the way npm installs one, with
@@ -29,6 +29,8 @@ const setUp = async (plan: Record<string, unknown>, settings: Record<string, unk
   const project = join(root, 'my project')
   const plugin = join(root, 'plugin')
   const planFile = join(root, 'plan.json')
+  // The data folder is on disk, so what a run attaches can be put there for Codex.
+  const data = join(root, 'data')
   const log = join(root, 'log.txt')
   // Once this file is there, a listed command never ends (hanging-command.cjs).
   const hang = join(root, 'hang.pids')
@@ -64,6 +66,7 @@ const setUp = async (plan: Record<string, unknown>, settings: Record<string, unk
   const on = await fake({
     stream: realStreamer,
     pluginRoot: plugin,
+    dataDir: data,
     env: {
       PATH: `.${delimiter}${bin}${delimiter}${process.env.PATH ?? ''}`,
       SystemRoot: process.env.SystemRoot ?? '',
@@ -73,8 +76,8 @@ const setUp = async (plan: Record<string, unknown>, settings: Record<string, unk
       OPENAI_API_KEY: 'sk-not-for-runs',
     },
     files: {
-      [`${DATA}/ui-registry.json`]: registryWith({ slug: 'app', path: project }),
-      [`${DATA}/skill-run-settings.json`]: JSON.stringify({ machine: { enabled: true, harness: 'codex', ...settings } }),
+      [`${data}/ui-registry.json`]: registryWith({ slug: 'app', path: project }),
+      [`${data}/skill-run-settings.json`]: JSON.stringify({ machine: { enabled: true, harness: 'codex', ...settings } }),
       // What the server itself looks up; the files are on disk for Codex.
       [skill('planning', 'check-idea')]: '',
       [skill('planning', 'set-idea-status')]: '',
@@ -121,6 +124,7 @@ const setUp = async (plan: Record<string, unknown>, settings: Record<string, unk
   return {
     on,
     root,
+    data,
     project,
     plugin,
     until,
@@ -470,4 +474,66 @@ test('what a message from Codex means for the turn, before anything is done with
   // Notifications that say nothing about what the turn may do.
   assert.deepEqual(vetMessage({ method: 'turn/completed', params: {} }), {})
   assert.deepEqual(vetMessage({ method: 'item/agentMessage/delta', params: {} }), {})
+})
+
+test('a turn counts the tokens of each of its model calls, as Codex reports them, cached input apart', async () => {
+  const call = (inputTokens: number, cachedInputTokens: number, outputTokens: number, over: Record<string, unknown> = {}) => ({
+    totalTokens: inputTokens + outputTokens,
+    inputTokens,
+    cachedInputTokens,
+    outputTokens,
+    reasoningOutputTokens: 1,
+    ...over,
+  })
+  const setup = await setUp({ calls: [], usage: [call(1000, 800, 50), call(1200, 1100, 70), call(5, 0, 5, { turnId: 'another-turn' })] })
+  const done = await setup.until(one => one.state !== 'working')
+
+  assert.equal(done.state, 'finished', JSON.stringify(done.turns[0]?.error))
+  // Codex's input counts its cached tokens too.
+  assert.deepEqual(done.turns[0]?.tokens, { input: 300, output: 120, cacheRead: 1900 })
+})
+
+test('Codex gets attached images as image input, and reads attached documents with read_file, in the run\'s folder only', async () => {
+  const asking = { message: 'Look?', evidence: [], isFinished: false, questions: [{ text: 'How should it look?', recommended: 'Like today', choices: [], change: null }] }
+  const setup = await setUp({ calls: [], reply: asking })
+  const first = await setup.until(one => one.state !== 'working')
+  const attach = async (name: string, body: Buffer | string): Promise<Attachment> => {
+    const answer = await fetch(`${setup.on.url}/_/api/projects/app/ideas/42/run/attachments/${first.id}`, {
+      method: 'POST',
+      headers: { cookie: `dev_skills_ui=${encodeURIComponent(TOKEN)}`, 'x-file-name': encodeURIComponent(name) },
+      body: typeof body === 'string' ? body : new Uint8Array(body),
+    })
+
+    return ((await answer.json()) as { attachment: Attachment }).attachment
+  }
+  const image = await attach('mock.png', Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+  const notes = await attach('notes.md', '# Attached notes')
+
+  // The fake keeps files in memory; Codex reads them from disk.
+  for (const [path, text] of setup.on.files) {
+    if (path.includes('/attachments/')) {
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, Buffer.from(text, 'latin1'))
+    }
+  }
+
+  const folder = dirname([...setup.on.files.keys()].find(path => path.endsWith(notes.id)) ?? '')
+  const elsewhere = join(setup.data, 'skill-runs', 'other.json')
+
+  await writeFile(elsewhere, 'DATA-CONTENT')
+  const read = (path: string) => ({ tool: 'read_file', arguments: { path } })
+
+  await setup.plan({ calls: [read(join(folder, notes.id)), read(elsewhere)] })
+  const answered = await setup.on.post('/_/api/projects/app/ideas/42/run/answer', { id: first.id, round: 1, answers: [{ kind: 'text', text: 'Like this', attachments: [image, notes] }] })
+
+  assert.equal(answered.status, 200, await answered.clone().text())
+  const done = await setup.until(one => one.state !== 'working')
+  const [, second] = await setup.turns()
+  const input = sent(second?.received ?? [], 'turn/start').input as { type: string; text?: string; path?: string }[]
+  const { evidence = [] } = done.turns[1]?.reply ?? {}
+
+  assert.deepEqual(input.slice(1), [{ type: 'localImage', path: join(folder, image.id) }])
+  assert.ok(input[0]?.text?.includes(join(folder, notes.id)))
+  assert.equal(evidence[0]?.text, 'ok: # Attached notes')
+  assert.match(evidence[1]?.text ?? '', /^error: Refused: .* is outside the folders/)
 })

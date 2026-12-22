@@ -7,13 +7,36 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { runAction } from './actions.ts'
 import type { Deps } from './deps.ts'
 import { harnessStatuses } from './harness-list.ts'
+import { createLaunches, launchConfig, launchRefusal, parseCommand, saveCommand } from './launch.ts'
+import { projectFile, TEXT_TYPE } from './project-file.ts'
 import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
-import { createRuns, parseAnswers, parseAside, parseDrafts, parseRetry, parseStart } from './runs.ts'
+import { SKILLS } from './skills.ts'
+import type { SkillRegistry } from './skills.ts'
+import { PAGE_NAME } from './reply.ts'
+import { ATTACHMENT_MOST, attachmentProblem } from './shared.ts'
+import { parseAnswers, parseAside, parseDrafts, parsePermit, parseRetry, parseStart, parseStep } from './run-requests.ts'
+import { createRuns } from './runs.ts'
 import { parseServerChange, readServerSettings, writeServerSettings } from './server-settings.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
+import { parseUatStep, readPlan, writeStep } from './uat.ts'
+import type { SkillRun, UatRead } from './types.ts'
 
 export const COOKIE = 'dev_skills_ui'
+
+// What a prototype page may do, opened in a tab or framed by the flyout:
+// run its inline scripts and styles in a sandbox, and nothing else.
+const PAGE_POLICY = [
+  'sandbox allow-scripts',
+  "default-src 'none'",
+  "script-src 'unsafe-inline'",
+  "style-src 'unsafe-inline'",
+  'img-src data: blob:',
+  'font-src data:',
+  "connect-src 'none'",
+  "form-action 'none'",
+  "frame-ancestors 'self'",
+].join('; ')
 export const APP_NAME = 'dev-skills-ui'
 
 type Reply = { status: number; headers?: Record<string, string>; body?: string | Buffer; type?: string }
@@ -48,6 +71,38 @@ const readBody = async (request: IncomingMessage): Promise<unknown> => {
   return text === '' ? {} : JSON.parse(text)
 }
 
+// A file's bytes, up to `most`; null when there are more.
+const readBytes = async (request: IncomingMessage, most: number): Promise<Buffer | null> => {
+  const chunks: Buffer[] = []
+  let size = 0
+
+  for await (const chunk of request) {
+    size += (chunk as Buffer).length
+    if (size > most) {
+      // The rest is read and dropped, so the answer reaches the browser.
+      continue
+    }
+
+    chunks.push(chunk as Buffer)
+  }
+
+  return size > most ? null : Buffer.concat(chunks)
+}
+
+// The name a file was given in the browser, as the user sees it: no folder,
+// no control characters, and not too long to show.
+const fileName = (raw: string | string[] | undefined): string => {
+  let name = ''
+
+  try {
+    name = decodeURIComponent(String(raw ?? ''))
+  } catch {
+    name = String(raw ?? '')
+  }
+
+  return (name.split(/[\\/]/).at(-1) ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(-120) || 'file'
+}
+
 // A Skill run that was replaced (null), or a Round that was answered or ended
 // already, or a turn that was tried again already.
 const noLonger = (run: null | 'stale'): Reply =>
@@ -63,9 +118,11 @@ const isSameOrigin = (request: IncomingMessage): boolean => {
   return origin === undefined || origin === `http://${request.headers.host ?? ''}`
 }
 
-export const createApp = (deps: Deps) => {
+// `skills` is the registry of runnable skills; tests hand in their own.
+export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   const saveSettings = createSettingsWriter(deps)
-  const runs = createRuns(deps)
+  const runs = createRuns(deps, skills)
+  const launches = createLaunches(deps)
   let lastActive = deps.now().getTime()
 
   const route = async (request: IncomingMessage): Promise<Reply> => {
@@ -198,6 +255,23 @@ export const createApp = (deps: Deps) => {
       return reply(200, await loadProject(deps, entry, { fetch: url.searchParams.get('fetch') === '1' }))
     }
 
+    // An image a reply shows from the project, or a file it links to,
+    // read-only. Text is plain text in a sandbox: nothing in it runs.
+    if (method === 'GET' && sub === 'files' && id !== undefined) {
+      const file = await projectFile(entry.path, parts.slice(3).join('/'))
+
+      if (file === null) {
+        return reply(404, { error: 'No such file in the project.' })
+      }
+
+      return {
+        status: 200,
+        body: file.body,
+        type: file.type,
+        ...(file.type === TEXT_TYPE ? { headers: { 'content-disposition': 'inline', 'content-security-policy': "default-src 'none'; sandbox; frame-ancestors 'none'" } } : {}),
+      }
+    }
+
     if (method === 'GET' && sub === 'waiting' && id === undefined) {
       return reply(200, await loadWaiting(deps, entry))
     }
@@ -214,13 +288,68 @@ export const createApp = (deps: Deps) => {
       }
     }
 
+    // Build and launch's command for a project without a launch.json.
+    if (method === 'POST' && sub === 'launch-command' && id === undefined) {
+      const given = parseCommand(await readBody(request))
+
+      if (given === undefined) {
+        return reply(400, { error: 'A launch command is one line of words, its quotes closed, or null to clear it.' })
+      }
+
+      await saveCommand(deps, entry, given.command)
+
+      return reply(200, given)
+    }
+
+    // Build and launch: the Idea's Build's worktree, and what it runs there.
+    if (sub === 'ideas' && id !== undefined && /^\d+$/.test(id) && more === 'launch') {
+      const idea = Number(id)
+      const found = await runs.read(entry, idea)
+      const chain: SkillRun[] = found.run === null ? [] : [...found.earlier, found.run]
+      // Once merged, its worktree is gone: there is nothing left to launch.
+      const build = chain.findLast(one => one.worktree !== undefined && one.pr?.mergedAt === undefined) ?? null
+      const config = build?.worktree === undefined ? null : await launchConfig(deps, entry, build.worktree.path)
+
+      if (method === 'GET' && verb === undefined) {
+        return reply(200, { config, launch: launches.read(entry, idea) })
+      }
+
+      if (method === 'POST' && verb === undefined) {
+        const input = ((await readBody(request)) ?? {}) as { id?: unknown; argv?: unknown; isConfirmed?: unknown }
+
+        if (build?.worktree === undefined || build.id !== input.id) {
+          return reply(409, { reason: 'no-build', error: 'There is no Build worktree to launch from.' })
+        }
+
+        if (config === null) {
+          return reply(409, { reason: 'no-config', error: 'The project declares no launch config: add .claude/launch.json, or save a launch command.' })
+        }
+
+        const refusal = launchRefusal(config, input.argv, input.isConfirmed)
+
+        if (refusal === 'changed') {
+          return reply(409, { reason: 'changed', error: 'The launch config changed since it was shown: look at it again before launching.', config })
+        }
+
+        if (refusal === 'confirm') {
+          return reply(409, { reason: 'confirm', error: "The Build's worktree declared this launch config: confirm its words before launching.", config })
+        }
+
+        return reply(200, { config, launch: launches.start(entry, idea, config, build.worktree.path) })
+      }
+
+      if (method === 'POST' && verb === 'stop') {
+        return reply(200, { config, launch: await launches.stop(entry, idea) })
+      }
+    }
+
     if (method === 'GET' && sub === 'runs' && id === undefined) {
       return reply(200, await runs.overview(entry))
     }
 
     // Skill runs. The browser names a skill and an Idea, and nothing else.
     if (method === 'POST' && sub === 'runs' && id === undefined) {
-      const wanted = parseStart(await readBody(request))
+      const wanted = parseStart(await readBody(request), skills)
 
       if (wanted === null) {
         return reply(400, { error: 'A Skill run is started by the name of its skill and an Idea, and nothing else.' })
@@ -236,6 +365,54 @@ export const createApp = (deps: Deps) => {
 
       if (method === 'GET' && verb === undefined) {
         return reply(200, await runs.read(entry, idea))
+      }
+
+      // A prototype page of the groom run, read-only. It runs its own scripts
+      // in a sandbox with an opaque origin, so it can't reach this server, the
+      // cookie or the page around it, and it loads nothing from anywhere.
+      if (verb === 'prototypes' && parts.length === 7) {
+        if (method !== 'GET') {
+          return { ...reply(405, { error: 'A prototype page is read-only.' }), headers: { allow: 'GET' } }
+        }
+
+        const name = parts[6] ?? ''
+        const page = PAGE_NAME.test(name) ? await runs.prototypePage(entry, idea, name) : null
+
+        return page === null
+          ? reply(404, { error: 'No such prototype page.' })
+          : {
+              status: 200,
+              body: page,
+              type: 'text/html; charset=utf-8',
+              headers: { 'content-security-policy': PAGE_POLICY },
+            }
+      }
+
+      // A file the user pastes or drops, for the run named next.
+      if (method === 'POST' && verb === 'attachments' && parts.length === 7) {
+        const name = fileName(request.headers['x-file-name'])
+        const bytes = await readBytes(request, ATTACHMENT_MOST)
+        const kept = bytes === null ? { problem: attachmentProblem(name, ATTACHMENT_MOST + 1) ?? '', isTooBig: true } : await runs.attach(entry, idea, parts[6] ?? '', name, bytes)
+
+        if (kept === null || kept === 'stale') {
+          return noLonger(kept)
+        }
+
+        return 'problem' in kept ? reply(kept.isTooBig ? 413 : 415, { error: kept.problem }) : reply(200, { attachment: kept })
+      }
+
+      // One the user opens from its thumbnail. Text is shown as text, never run.
+      if (method === 'GET' && verb === 'attachments' && parts.length === 8) {
+        const file = await runs.attachment(entry, idea, parts[6] ?? '', parts[7] ?? '')
+
+        return file === null
+          ? reply(404, { error: 'No such attachment.' })
+          : {
+              status: 200,
+              body: file.body,
+              type: file.type.startsWith('image/') || file.type === 'application/pdf' ? file.type : 'text/plain; charset=utf-8',
+              headers: { 'content-disposition': 'inline', 'content-security-policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; object-src 'self'; frame-ancestors 'self'" },
+            }
       }
 
       if (method === 'POST' && verb === 'answer') {
@@ -281,6 +458,106 @@ export const createApp = (deps: Deps) => {
         const run = await runs.retry(entry, idea, given)
 
         return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+      }
+
+      if (method === 'POST' && verb === 'permit') {
+        const given = parsePermit(await readBody(request))
+
+        if (given === null) {
+          return reply(400, { error: 'A permission answer names the run, its prompt, and whether you allow it.' })
+        }
+
+        const run = await runs.permit(entry, idea, given)
+
+        return run === null || run === 'stale' ? noLonger(run) : reply(200, { run })
+      }
+
+      // The UAT stage: Merge PR, and Send checks to Build.
+      if (method === 'POST' && verb === 'merge') {
+        const input = ((await readBody(request)) ?? {}) as { id?: unknown; argv?: unknown; isConfirmed?: unknown }
+        const run = await runs.merge(entry, idea, String(input.id))
+
+        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+      }
+
+      if (method === 'POST' && verb === 'send-checks') {
+        const input = ((await readBody(request)) ?? {}) as { id?: unknown; isBillingAccepted?: unknown }
+        const run = await runs.sendChecks(entry, idea, { id: String(input.id), isBillingAccepted: input.isBillingAccepted === true })
+
+        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+      }
+
+      // A groom run's later stages: Prototype, Write the spec and Break into tickets, and Approve on each.
+      if (method === 'POST' && (verb === 'tickets' || verb === 'create-tickets' || verb === 'spec' || verb === 'create-spec' || verb === 'prototype')) {
+        const given = parseStep(await readBody(request))
+
+        if (given === null) {
+          return reply(400, { error: 'This step names the run and its Round, and whether you agree to a run billed to an API key.' })
+        }
+
+        const steps = { tickets: runs.tickets, 'create-tickets': runs.createTickets, spec: runs.spec, 'create-spec': runs.createSpec, prototype: runs.prototype }
+        const run = await steps[verb](entry, idea, given)
+
+        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+      }
+
+      // Retry merge on a published spec's glossary and ADR pull request.
+      if (method === 'POST' && verb === 'merge-docs') {
+        const input = ((await readBody(request)) ?? {}) as { id?: unknown; round?: unknown }
+
+        if (typeof input.id !== 'string' || !Number.isSafeInteger(input.round)) {
+          return reply(400, { error: 'Retry merge names the run and its Round.' })
+        }
+
+        const run = await runs.mergeDocs(entry, idea, { id: input.id, round: input.round as number })
+
+        return run === null || run === 'stale' ? noLonger(run) : reply(200, { run })
+      }
+
+      // A Build's UAT: Generate test plan, and Send failures to Build.
+      if (method === 'POST' && (verb === 'uat-plan' || verb === 'uat-failures')) {
+        const given = parseStep(await readBody(request))
+
+        if (given === null) {
+          return reply(400, { error: 'This step names the run and its turn, and whether you agree to a run billed to an API key.' })
+        }
+
+        const run = verb === 'uat-plan' ? await runs.uatPlan(entry, idea, given) : await runs.uatFailures(entry, idea, given)
+
+        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+      }
+
+      // The Build's UAT plan, as its pull request comment has it, and a step
+      // of it marked Pass or Fail, which edits that comment.
+      if (verb === 'uat' || verb === 'uat-step') {
+        const read = await runs.read(entry, idea)
+        const build = read.run?.skill === 'build' ? read.run : null
+
+        if (method === 'GET' && verb === 'uat') {
+          return reply(200, build?.pr == null ? ({ plan: null, error: null } satisfies UatRead) : await readPlan(deps, entry, build.pr.number))
+        }
+
+        if (method === 'POST' && verb === 'uat-step') {
+          const given = parseUatStep(await readBody(request))
+
+          if (given === null) {
+            return reply(400, { error: 'A step is marked by the run, its number, pass, fail or null, and a note.' })
+          }
+
+          if (build === null || build.id !== given.id) {
+            return noLonger(null)
+          }
+
+          const found = build.pr == null ? null : await readPlan(deps, entry, build.pr.number)
+
+          if (found?.plan == null) {
+            return reply(409, { error: found?.error ?? 'The Build has no UAT plan yet.' })
+          }
+
+          const written = await writeStep(deps, entry, found.plan.comment, given.step, given.result, given.note)
+
+          return written === 'missing' ? reply(409, { error: `The UAT plan has no step ${given.step}.` }) : reply(written.error === null ? 200 : 502, written)
+        }
       }
 
       if (method === 'POST' && (verb === 'stop' || verb === 'decline')) {
@@ -344,16 +621,20 @@ export const createApp = (deps: Deps) => {
   const idleMs = (): number => {
     const now = deps.now().getTime()
 
-    if (runs.isWorking()) {
+    if (runs.isWorking() || launches.isRunning()) {
       lastActive = now
     }
 
     return now - lastActive
   }
 
+  const close = async (): Promise<void> => {
+    await Promise.allSettled([runs.close(), launches.close()])
+  }
+
   // Whether the server has been idle for longer than its settings allow.
   // Read each time, so a change in Settings counts from the next check.
   const isIdleTooLong = async (): Promise<boolean> => idleMs() > (await readServerSettings(deps)).idleHours * 60 * 60 * 1000
 
-  return { handle, idleMs, isIdleTooLong, close: runs.close }
+  return { handle, idleMs, isIdleTooLong, close }
 }

@@ -12,8 +12,12 @@ const GROOMING = { planning: true, grooming: true, 'has-spec': true, 'has-ticket
 
 export const GROOMING_STATUSES = Object.keys(GROOMING) as GroomingStatus[]
 
-// The statuses the pane lists: `new` and every grooming status.
-export const LISTED_STATUSES: readonly ListedStatus[] = ['new', ...GROOMING_STATUSES]
+// The statuses the pane lists: `new`, every grooming status, and `uat`, where
+// the built work waits on the person.
+export const LISTED_STATUSES: readonly ListedStatus[] = ['new', ...GROOMING_STATUSES, 'uat']
+
+// Whether an Idea can still be groomed or rejected: built work (`uat`) can't.
+export const isGroomable = (idea: IdeaRow): boolean => idea.status !== 'uat'
 
 // The tracker doc's "List by status" operation, when it is one runnable
 // command: the text in its first backticks, with `<status>` still in it.
@@ -219,6 +223,10 @@ export const parseIdeas = (json: string, status: IdeaStatus): IdeaRow[] => {
   })
 }
 
+// The skill that builds an Idea: through the spec it links, else from the
+// Idea alone.
+const implementSkill = (idea: IdeaRow): string => (idea.hasSpec ? 'implement-spec-idea' : 'implement-idea')
+
 const GROOMING_STEPS = ['to-spec-idea', 'to-spec-idea-visual', 'to-tickets-idea', 'to-tickets-idea-visual', 'implement-idea']
 
 // The skills that come next for an Idea, by its status: the pane offers each
@@ -232,7 +240,11 @@ export const nextSkills = (idea: IdeaRow): readonly string[] => {
       return ['to-tickets-idea', 'to-tickets-idea-visual', 'implement-idea']
     case 'has-tickets':
       // Tickets made from a spec are built through it.
-      return [idea.hasSpec ? 'implement-spec-idea' : 'implement-idea']
+      return [implementSkill(idea)]
+    case 'uat':
+      // Plan the acceptance test, or build again: that takes the Idea back
+      // to `development` to fix what acceptance found.
+      return ['to-uat-plan-idea', implementSkill(idea)]
     default:
       return []
   }

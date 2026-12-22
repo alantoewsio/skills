@@ -3,9 +3,14 @@
 // beside the picked item's detail. The homepage lists every project.
 import * as React from 'react'
 
-import { useProject, useProjects, useWaitingRuns } from './api.ts'
-import type { Project, ProjectSummary } from './api.ts'
-import { AddIdeaButton, Button, CopyCommand, FileIssueButton, FileIssueDialog, Filter, ItemList, Pager, ProjectSearch, ProjectTabs, behindText, useProjectDirectory } from './components.tsx'
+import { useProject, useProjects, useRunsOverview } from './api.ts'
+import type { Project, ProjectSummary, RunsAtAGlance } from './api.ts'
+import { AddIdeaButton, Button, CopyCommand, FileIssueButton, FileIssueDialog, Filter, ItemList, Pager, ProjectFiles, ProjectSearch, ProjectTabs, behindText, useProjectDirectory } from './components.tsx'
+import { GROOM, GroomingFlyout, PageWithFlyout } from './flyout.tsx'
+import { BUILD } from './build.tsx'
+
+// The skills whose runs the grooming flyout shows.
+const isInFlyout = (skill: string | undefined): boolean => skill === GROOM || skill === BUILD
 import { go, href, useRoute } from './router.ts'
 import type { Section } from './router.ts'
 import { SettingsBlock } from './settings.tsx'
@@ -92,7 +97,10 @@ export function App() {
         ) : project.data.missing ? (
           <MissingProject project={project.data} />
         ) : (
-          <ProjectView key={project.data.slug} project={project.data} section={route.section} id={route.id} />
+          // Images in a project's text may show its own files.
+          <ProjectFiles key={project.data.slug} value={project.data.slug}>
+            <ProjectView project={project.data} section={route.section} id={route.id} />
+          </ProjectFiles>
         )}
       </main>
     </div>
@@ -171,13 +179,50 @@ function MissingProject({ project }: { project: Project }) {
   )
 }
 
+// The Idea whose grooming flyout is open, kept for the tab so a reload
+// opens it again. `isStarting`: opened from Groom, to start a run.
+type FlyoutOpen = { idea: number; isStarting: boolean }
+
+const useFlyout = (slug: string) => {
+  const key = `grooming-open:${slug}`
+  const [open, setOpen] = React.useState<FlyoutOpen | null>(() => {
+    const idea = Number(sessionStorage.getItem(key))
+
+    return Number.isSafeInteger(idea) && idea > 0 ? { idea, isStarting: false } : null
+  })
+  // What had focus when it opened gets it back when it closes.
+  const opener = React.useRef<HTMLElement | null>(null)
+
+  return {
+    open,
+    show: (idea: number, isStarting: boolean) => {
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      sessionStorage.setItem(key, String(idea))
+      setOpen({ idea, isStarting })
+    },
+    close: () => {
+      sessionStorage.removeItem(key)
+      setOpen(null)
+      requestAnimationFrame(() => opener.current?.isConnected && opener.current.focus())
+    },
+  }
+}
+
 function ProjectView({ project, section, id }: { project: Project; section: Section; id: string | null }) {
   const [isFiling, setFiling] = React.useState(false)
   const [openPr, setOpenPr] = React.useState<PR | null>(null)
-  const waitingRuns = useWaitingRuns(project.slug)
+  const runs = useRunsOverview(project.slug)
+  const flyout = useFlyout(project.slug)
 
   return (
-    <>
+    <PageWithFlyout
+      slug={project.slug}
+      flyout={
+        flyout.open === null ? null : (
+          <GroomingFlyout key={flyout.open.idea} project={project} idea={flyout.open.idea} isStarting={flyout.open.isStarting} onClose={flyout.close} />
+        )
+      }
+    >
       <header className="a-top">
         <h1>{project.name}</h1>
         <div className="a-top-actions">
@@ -204,7 +249,7 @@ function ProjectView({ project, section, id }: { project: Project; section: Sect
       )}
       {section === 'prs' && <PrSplit project={project} id={id} />}
       {section === 'issues' && <IssueSplit project={project} id={id} onOpenPr={setOpenPr} />}
-      {section === 'ideas' && <IdeaSplit project={project} id={id} waitingRuns={waitingRuns} onOpenPr={setOpenPr} />}
+      {section === 'ideas' && <IdeaSplit project={project} id={id} runs={runs} onOpenPr={setOpenPr} onGroom={flyout.show} />}
       {section === 'settings' && (
         <div className="a-pad">
           <SettingsBlock key={project.slug} project={project} />
@@ -212,7 +257,7 @@ function ProjectView({ project, section, id }: { project: Project; section: Sect
       )}
       <FileIssueDialog project={project} open={isFiling} onOpenChange={setFiling} />
       <PrDialog project={project} pr={openPr} onClose={() => setOpenPr(null)} />
-    </>
+    </PageWithFlyout>
   )
 }
 
@@ -308,18 +353,20 @@ function IssueSplit({ project, id, onOpenPr }: { project: Project; id: string | 
   )
 }
 
-type IdeaFilter = 'active' | 'done' | 'shipped' | 'rejected' | 'all'
+type IdeaFilter = 'active' | 'uat' | 'done' | 'shipped' | 'rejected' | 'all'
 
 const matchesIdeaFilter = (status: string, filter: IdeaFilter): boolean =>
   filter === 'all' ||
   (filter === 'active' ? ACTIVE_IDEA.has(status) : filter === 'rejected' ? status === 'rejected' || status === 'merged' : status === filter)
 
-function IdeaSplit({ project, id, waitingRuns, onOpenPr }: {
+function IdeaSplit({ project, id, runs, onOpenPr, onGroom }: {
   project: Project
   id: string | null
-  // The Ideas with a Skill run that waits for an answer.
-  waitingRuns: ReadonlySet<number>
+  // The project's unfinished Skill runs.
+  runs: RunsAtAGlance
   onOpenPr: (pr: PR) => void
+  // Opens an Idea's grooming flyout, starting a run when `isStarting`.
+  onGroom: (idea: number, isStarting: boolean) => void
 }) {
   const [filter, setFilter] = React.useState<IdeaFilter>('active')
   const ideas = project.ideas.filter(idea => matchesIdeaFilter(idea.status, filter))
@@ -336,6 +383,7 @@ function IdeaSplit({ project, id, waitingRuns, onOpenPr }: {
               onChange={setFilter}
               options={[
                 { value: 'active', label: 'Active' },
+                { value: 'uat', label: 'UAT' },
                 { value: 'done', label: 'Done' },
                 { value: 'shipped', label: 'Shipped' },
                 { value: 'rejected', label: 'Rejected' },
@@ -353,12 +401,25 @@ function IdeaSplit({ project, id, waitingRuns, onOpenPr }: {
             items={ideas.map(one => ({ ...one, value: String(one.id) }))}
             value={idea ? String(idea.id) : null}
             onChange={value => value && go(project.slug, 'ideas', value)}
-            render={one => <IdeaRow idea={one} isRunWaiting={waitingRuns.has(one.id)} />}
+            render={one => <IdeaRow idea={one} run={runs.unfinished.get(one.id)} onOpenRun={() => onGroom(one.id, false)} />}
             empty="No Ideas match."
           />
         </>
       }
-      detail={idea ? <IdeaDetail project={project} idea={idea} onOpenPr={onOpenPr} /> : <p className="empty">Pick an Idea.</p>}
+      detail={
+        idea ? (
+          <IdeaDetail
+            project={project}
+            idea={idea}
+            onOpenPr={onOpenPr}
+            // A Build goes on from grooming, in the same flyout.
+            isGrooming={isInFlyout(runs.unfinished.get(idea.id)?.skill)}
+            onGroom={() => onGroom(idea.id, !isInFlyout(runs.unfinished.get(idea.id)?.skill))}
+          />
+        ) : (
+          <p className="empty">Pick an Idea.</p>
+        )
+      }
     />
   )
 }

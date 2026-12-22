@@ -14,7 +14,7 @@ List every `new` **Idea** as a table of id, name, Score and date added. Highest 
 
 ## A status given
 
-List every Idea in that **Idea status** (`shipped`, `development` and so on) as the same table, in the same order. A word that is no Idea status gets the list of statuses.
+List every Idea in that **Idea status** (`shipped`, `uat`, `development` and so on) as the same table, in the same order. For `uat`, add a column naming the open pull request each Idea waits on. A word that is no Idea status gets the list of statuses.
 
 ## One or more ids given
 

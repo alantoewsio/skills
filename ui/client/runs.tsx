@@ -12,7 +12,7 @@ import { Button, Markdown } from './components.tsx'
 import { AnsweredQuestions, Proposal, RoundForm } from './rounds.tsx'
 import { ANSWER_LENGTH } from '../server/shared.ts'
 import { go, href } from './router.ts'
-import type { Answer, Change, HarnessId, HarnessStatus, Idea, IdeaStatus, Project, Question, RunState, RunStep, RunTurn, SkillRun, Written } from '../server/types.ts'
+import type { Answer, HarnessId, HarnessStatus, Idea, IdeaStatus, Project, Question, RunState, RunStep, RunTurn, SkillRun, StatusChange, Written } from '../server/types.ts'
 
 const BADGE: Record<RunState, { text: string; tone: string }> = {
   working: { text: 'working', tone: 'sync-ahead' },
@@ -27,7 +27,7 @@ const BADGE: Record<RunState, { text: string; tone: string }> = {
 const inWords = (statuses: IdeaStatus[]): string => statuses.join(' and ') || 'no status'
 
 // What GitHub has after a turn that could write, whatever the agent said.
-const writtenLine = ({ idea, to }: Change, { idea: found, error, isAsAccepted }: Written, before: RunTurn['before']): string => {
+const writtenLine = ({ idea, to }: StatusChange, { idea: found, error, isAsAccepted }: Written, before: RunTurn['before']): string => {
   if (found === null) {
     return `The change to ${to} may have been written, but it can't be checked: ${error}.`
   }
@@ -50,8 +50,8 @@ const writtenLine = ({ idea, to }: Change, { idea: found, error, isAsAccepted }:
 }
 
 // The run's last turn that could write, once it has ended.
-const lastWrite = (run: SkillRun): (RunTurn & { change: Change; written: Written }) | undefined =>
-  run.turns.findLast((turn): turn is RunTurn & { change: Change; written: Written } => turn.change !== null && turn.written !== null)
+const lastWrite = (run: SkillRun): (RunTurn & { change: StatusChange; written: Written }) | undefined =>
+  run.turns.findLast((turn): turn is RunTurn & { change: StatusChange; written: Written } => turn.change !== null && turn.written !== null)
 
 // A harness by the name its status gives, or by its id while that loads.
 const nameOf = (harnesses: readonly HarnessStatus[] | null, id: HarnessId): string =>
@@ -278,7 +278,7 @@ function QuestionForm({ question, isOpen, isPending, onAnswer, onEnd }: {
       <p>
         <strong>{question.text.replaceAll('`', '')}</strong>
       </p>
-      {change !== null ? (
+      {change?.kind === 'idea-status' ? (
         <Proposal change={change} isOpen={isOpen} label="Proposed for" />
       ) : (
         <p className="muted">
@@ -330,7 +330,11 @@ function QuestionForm({ question, isOpen, isPending, onAnswer, onEnd }: {
 type Trouble = { error: string; reason?: string; anyway?: { label: string; go: () => void } }
 
 export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
-  const { run, isLoaded, error, problem: damaged, start, stop, retry, decline, answer, draft, reply } = useIdeaRun(project.slug, idea.id)
+  const { run: latest, isLoaded, error, problem: damaged, start, stop, retry, decline, answer, draft, reply } = useIdeaRun(project.slug, idea.id)
+  // The Idea's latest run may be another skill's, such as a grooming, which
+  // shows elsewhere; while it is unfinished, no Check can start.
+  const run = latest?.skill === 'check' ? latest : null
+  const other = latest !== null && run === null && latest.state !== 'finished' && latest.state !== 'declined' && latest.state !== 'stopped' ? latest : null
   const { data: harnesses } = useHarnesses()
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
   const [isPending, setPending] = React.useState(false)
@@ -373,7 +377,7 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
 
   const turn = run?.turns.at(-1)
   const canRetry = run?.state === 'interrupted' || run?.state === 'failed'
-  const canCheck = isLoaded && run?.state !== 'working' && run?.state !== 'waiting'
+  const canCheck = isLoaded && other === null && run?.state !== 'working' && run?.state !== 'waiting'
   const settings = <a href={href(project.slug, 'settings')}>Settings</a>
   const questions = run?.state === 'waiting' ? (turn?.reply?.questions ?? []) : []
   const [question] = questions
@@ -406,7 +410,9 @@ export function CheckRun({ project, idea }: { project: Project; idea: Idea }) {
         )}
       </div>
       <p className={`run-status ${isUnwritten ? 'run-refused' : 'muted'}`} role="status">
-        {run === null ? (error ?? `Has your own ${harnesses?.map(one => one.name).join(' or ') ?? 'agent'} judge whether this status is right, from what is on GitHub.`) : statusLine(run, nameOf(harnesses, run.harness))}
+        {other !== null ? (
+          `This Idea has a ${other.skill === 'groom' ? 'grooming' : other.skill} run going, so it can't be checked until that ends.`
+        ) : run === null ? (error ?? `Has your own ${harnesses?.map(one => one.name).join(' or ') ?? 'agent'} judge whether this status is right, from what is on GitHub.`) : statusLine(run, nameOf(harnesses, run.harness))}
       </p>
       {run === null && damaged !== null && <div className="notice">{damaged}</div>}
       {trouble !== null && (

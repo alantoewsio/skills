@@ -6,7 +6,7 @@ import { IDEA_STATUSES } from '../derive.ts'
 import { fail, fake, when } from './harness.ts'
 import type { Fake } from './harness.ts'
 import { answers, checked, idea, read, result, RIGHT, runOf, server, settled, SETTINGS, start, tell, unlocked, WRONG } from './run-driver.ts'
-import type { Change, RunReply, RunsOverview, SkillRun } from '../types.ts'
+import type { RunReply, RunsOverview, SkillRun, StatusChange } from '../types.ts'
 
 // Answering a Round: what an accepted proposal unlocks, for how long, and
 // what the server says was written.
@@ -31,7 +31,7 @@ const github = async (first = ideaWith(['development']), labels = ALL_LABELS) =>
   return { on, now }
 }
 
-const proposing = (change: Partial<Change>): RunReply => ({
+const proposing = (change: Partial<StatusChange>): RunReply => ({
   ...WRONG,
   questions: WRONG.questions.map(question => ({ ...question, change: { kind: 'idea-status', idea: 42, from: 'development', to: 'done', ...change } })),
 })
@@ -78,7 +78,7 @@ test('Accept unlocks the exact words of that one change, and the turn after it o
 })
 
 test('the unlocked commands fit the Idea as it is: its labels, its open or closed state, and labels the repo lacks', async () => {
-  const cases: [string, Partial<Change>, string[][], string[]?][] = [
+  const cases: [string, Partial<StatusChange>, string[][], string[]?][] = [
     // Reopened, when it was closed.
     [ideaWith(['done'], { state: 'CLOSED' }), { from: 'done', to: 'development' }, [['gh', 'issue', 'edit', '42', '--remove-label', 'idea:done', '--add-label', 'idea:development'], ['gh', 'issue', 'reopen', '42']]],
     [ideaWith(['rejected'], { state: 'CLOSED' }), { from: 'rejected', to: 'new' }, [['gh', 'issue', 'edit', '42', '--remove-label', 'idea:rejected', '--add-label', 'idea:new'], ['gh', 'issue', 'reopen', '42']]],
@@ -349,10 +349,10 @@ test('the overview names the runs that have not ended, and when something may la
   const { run } = await checked(WRONG, on)
 
   await runOf(await start(on, { skill: 'check', idea: 43 }))
-  assert.deepEqual(await overview(), { unfinished: [{ idea: 42, state: 'waiting' }, { idea: 43, state: 'working' }], damaged: [], lastWriteAt: null })
+  assert.deepEqual(await overview(), { unfinished: [{ idea: 42, state: 'waiting', skill: 'check', round: 1, unanswered: 1 }, { idea: 43, state: 'working', skill: 'check', round: 1, unanswered: 0 }], damaged: [], lastWriteAt: null })
   on.programs[1]?.end()
   await settled(on, 43)
   await runOf(await respond(on, run, YES))
   await endTurn(on, RIGHT)
-  assert.deepEqual(await overview(), { unfinished: [{ idea: 43, state: 'failed' }], damaged: [], lastWriteAt: '2026-12-17T12:00:00.000Z' })
+  assert.deepEqual(await overview(), { unfinished: [{ idea: 43, state: 'failed', skill: 'check', round: 1, unanswered: 0 }], damaged: [], lastWriteAt: '2026-12-17T12:00:00.000Z' })
 })

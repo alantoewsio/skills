@@ -79,6 +79,8 @@ const ownArgvOf = (deps: Deps, request: TurnRequest, model: string | null): stri
   deps.pluginRoot,
   '--add-dir',
   deps.pluginRoot,
+  // The run's attachments, as in a run with only our tools.
+  ...request.readDirs.flatMap(dir => ['--add-dir', dir]),
   '--json-schema',
   JSON.stringify(request.schema),
   '--append-system-prompt',
@@ -125,6 +127,8 @@ const argvOf = (deps: Deps, request: TurnRequest, model: string | null): string[
   deps.pluginRoot,
   '--add-dir',
   deps.pluginRoot,
+  // The run's attachments, read with the file tools like any other file.
+  ...request.readDirs.flatMap(dir => ['--add-dir', dir]),
   '--tools',
   [...FILE_TOOLS, ...(request.skills.length === 0 ? [] : ['Skill'])].join(','),
   '--allowedTools',

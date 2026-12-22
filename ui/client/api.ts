@@ -5,7 +5,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, Answer, Drafts, HarnessId, HarnessStatus, IdeaTickets, LaunchView, MergeProblem, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StageTokens, StartProblem, UnfinishedRun, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, LaunchView, MergeProblem, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StageTokens, StartProblem, TurnStep, UnfinishedRun, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -322,7 +322,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     }
   }
 
-  const tell = async (verb: 'stop' | 'decline' | 'permit', body: Record<string, unknown>): Promise<boolean> => {
+  const tell = async (verb: 'stop' | 'decline' | 'permit' | 'merge-docs', body: Record<string, unknown>): Promise<boolean> => {
     const { problem } = await send(`${path}/${verb}`, body)
 
     if (problem !== undefined) {
@@ -336,7 +336,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
 
   // Starts the run's next turn. The problem when the server asks the user
   // about billing first; any other is shown at once, as `tell` does.
-  const next = async (verb: 'answer' | 'reply' | 'tickets' | 'create-tickets' | 'send-checks', body: Record<string, unknown>): Promise<StartProblem | null> => {
+  const next = async (verb: 'answer' | 'reply' | 'send-checks' | Exclude<TurnStep, 'fix-checks'>, body: Record<string, unknown>): Promise<StartProblem | null> => {
     const { problem } = await send(`${path}/${verb}`, body)
 
     if (problem !== undefined && 'reason' in problem && problem.reason === 'billing') {
@@ -377,14 +377,31 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     // Tries a turn that was cut off or failed again. The problem, when nothing was started.
     retry: async (run: SkillRun, isBillingAccepted: boolean) => (await send(`${path}/retry`, { id: run.id, round: run.turns.length, isBillingAccepted })).problem ?? null,
     decline: (run: SkillRun) => tell('decline', { id: run.id, round: run.turns.length }),
+    // Retry merge on a published spec's glossary and ADR pull request.
+    mergeDocs: (run: SkillRun) => tell('merge-docs', { id: run.id, round: run.turns.length }),
     // One answer per question of the Round on screen. The billing question,
     // when the server asks it first.
     answer: (run: SkillRun, answers: Answer[], isBillingAccepted: boolean) => next('answer', { id: run.id, round: run.turns.length, answers, isBillingAccepted }),
     // What the user says instead, with the answers given so far.
     reply: (run: SkillRun, text: string, answers: Drafts, isBillingAccepted: boolean) => next('reply', { id: run.id, round: run.turns.length, text, answers, isBillingAccepted }),
-    // A groom run's stage step at the Round on screen: Break into tickets,
-    // or Approve on its board. The billing question, when the server asks it first.
-    step: (run: SkillRun, verb: 'tickets' | 'create-tickets', isBillingAccepted: boolean) => next(verb, { id: run.id, round: run.turns.length, isBillingAccepted }),
+    // Keeps a file the user pasted or dropped with the run. The attachment,
+    // or why it wasn't kept, in words.
+    attach: async (run: SkillRun, file: File): Promise<Attachment | { error: string }> => {
+      try {
+        const answer = await fetch(`${path}/attachments/${run.id}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name) }, body: file })
+        const result = (await answer.json()) as { attachment: Attachment } | { error: string }
+
+        return 'attachment' in result ? result.attachment : { error: result.error }
+      } catch (failure) {
+        return { error: `${file.name} wasn't attached: ${failure instanceof Error ? failure.message : String(failure)}` }
+      }
+    },
+    // Where an attachment of the run opens.
+    attachmentHref: (run: SkillRun, attachment: Attachment) => `${path}/attachments/${run.id}/${attachment.id}`,
+    // A groom run's stage step at the Round on screen: Write the spec or
+    // Break into tickets, or Approve on the draft or the board. The billing
+    // question, when the server asks it first.
+    step: (run: SkillRun, verb: Exclude<TurnStep, 'fix-checks'>, isBillingAccepted: boolean) => next(verb, { id: run.id, round: run.turns.length, isBillingAccepted }),
     // Merge PR on a Build's pull request. Why it merged nothing, such as
     // its failing checks; null once merged.
     merge: async (run: SkillRun): Promise<MergeProblem | null> => {
@@ -397,8 +414,8 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     // What the user says in the Side chat: sent at once with the open
     // Round's drafts, or queued by the server while a turn works. Whether it
     // was taken, or the billing question when the server asks it first.
-    say: async (run: SkillRun, text: string, answers: Drafts, isBillingAccepted: boolean): Promise<StartProblem | boolean> => {
-      const { problem } = await send(`${path}/reply`, { id: run.id, round: run.turns.length, text, answers, isBillingAccepted })
+    say: async (run: SkillRun, text: string, answers: Drafts, isBillingAccepted: boolean, attachments: Attachment[] = []): Promise<StartProblem | boolean> => {
+      const { problem } = await send(`${path}/reply`, { id: run.id, round: run.turns.length, text, answers, isBillingAccepted, ...(attachments.length === 0 ? {} : { attachments }) })
 
       if (problem === undefined) {
         return true

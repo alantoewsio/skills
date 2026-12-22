@@ -235,8 +235,9 @@ export type SkillRunSettings = {
 // the Idea can then have a new run.
 export type RunState = 'working' | 'waiting' | 'interrupted' | 'failed' | 'finished' | 'declined' | 'stopped'
 
-// The skills the UI can run, by the name the browser gives them.
-export type RunnableSkill = 'check'
+// A skill the UI can run, by the name the browser gives it: a name in the
+// server's skill registry (skills.ts), such as 'check'.
+export type RunnableSkill = string
 
 // What accepting a question's recommended answer would write, as data. The
 // page draws the proposal from this, never from the agent's text.
@@ -336,9 +337,9 @@ export type SkillRun = {
 // who may start it anyway.
 export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea'; error: string }
 
-// An Idea's latest run, if it has one. `problem` says why a saved one can't
-// be shown.
-export type RunRead = { run: SkillRun; problem: null } | { run: null; problem: string | null }
+// An Idea's latest run, if it has one, and the ended runs of its chain
+// before it, oldest first. `problem` says why a saved one can't be shown.
+export type RunRead = { run: SkillRun; earlier: SkillRun[]; problem: null } | { run: null; problem: string | null }
 
 // A project's Skill runs at a glance: the ones that haven't ended, the Ideas
 // whose saved run can't be read, and when a turn that could write last ended,

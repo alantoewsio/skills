@@ -1,5 +1,6 @@
-// The reply format: what every reply of an agent holds, whatever the skill.
-// The server adds it when it starts a turn; no skill knows about it.
+// The reply formats: what a reply of an agent holds. Each runnable skill
+// names its own in skills.ts; this file holds Check's. The server adds the
+// format when it starts a turn; no skill knows about it.
 
 import type { Change, Question, RunReply } from './types.ts'
 
@@ -9,6 +10,15 @@ export type ChangeFormat = {
   about: string
   schema: Record<string, unknown>
   parse: (raw: Record<string, unknown>) => Change | null
+}
+
+// What a skill's agent is told to reply with, and how a reply is checked.
+// `parse` takes what the harness handed back and the skill's change format;
+// with `isRoundOpen`, asking nothing may leave the open Round as it is.
+export type ReplyFormat = {
+  instructions: string
+  schema: (change: ChangeFormat) => Record<string, unknown>
+  parse: (raw: unknown, change: ChangeFormat, isRoundOpen: boolean) => RunReply | string
 }
 
 const text = { type: 'string' } as const
@@ -116,3 +126,6 @@ export const parseReply = (raw: unknown, format: ChangeFormat, isRoundOpen = fal
     questions: questions as Question[],
   }
 }
+
+// Check's reply format.
+export const CHECK_REPLY: ReplyFormat = { instructions: INSTRUCTIONS, schema: replySchema, parse: parseReply }

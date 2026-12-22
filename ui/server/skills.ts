@@ -1,13 +1,16 @@
 // The fixed list of skills the UI can run. The browser names an entry and an
-// Idea; everything a run may do is decided here.
+// Idea; everything a run may do is decided here: the skill it runs, the reply
+// format its agent answers in, the commands it may read with, and what a
+// user's yes lets it write.
 
 import { join } from 'node:path'
 
 import type { Command } from './commands.ts'
-import type { ChangeFormat } from './reply.ts'
+import { CHECK_REPLY } from './reply.ts'
+import type { ChangeFormat, ReplyFormat } from './reply.ts'
 import { IDEA_STATUSES } from './derive.ts'
 import { isClosingStatus } from './shared.ts'
-import type { Change, IdeaState, IdeaStatus, RunnableSkill } from './types.ts'
+import type { Change, IdeaState, IdeaStatus } from './types.ts'
 
 export type SkillTarget = {
   idea: number
@@ -18,10 +21,11 @@ export type SkillTarget = {
   pluginRoot: string
 }
 
-type Entry = {
+export type SkillEntry = {
   // The plugin's skill.
   skill: string
   args: (target: SkillTarget) => string
+  reply: ReplyFormat
   // What a turn may run until the user accepts a proposal: nothing here writes.
   readCommands: (target: SkillTarget) => Command[]
   change: (target: SkillTarget) => ChangeFormat
@@ -31,7 +35,15 @@ type Entry = {
   writeCommands: (change: Change, idea: IdeaState, labels: readonly string[]) => Command[]
   // The plugin's skills that turn needs to make the change.
   writeSkills: readonly string[]
+  // The registry's skills whose run this one goes on from, in an Idea's
+  // chain of runs, as Build goes on from grooming. Started after one of them,
+  // it joins the chain and ends that run if it is unfinished. Started after
+  // any other, it starts a new chain once the last run has ended.
+  follows: readonly string[]
 }
+
+// Every skill the UI can run, by the name the browser gives it.
+export type SkillRegistry = Readonly<Record<string, SkillEntry>>
 
 const statusOf = (raw: unknown): IdeaStatus | null => IDEA_STATUSES.find(one => one === raw) ?? null
 
@@ -113,15 +125,17 @@ const statusChange = ({ idea }: SkillTarget): ChangeFormat => ({
   },
 })
 
-export const SKILLS: Record<RunnableSkill, Entry> = {
+export const SKILLS = {
   check: {
     skill: 'check-idea',
     args: ({ idea }) => String(idea),
+    reply: CHECK_REPLY,
     readCommands: ideaReadCommands,
     change: statusChange,
     writeCommands: statusCommands,
     writeSkills: ['set-idea-status'],
+    follows: [],
   },
-}
+} satisfies SkillRegistry
 
-export const isRunnable = (name: unknown): name is RunnableSkill => typeof name === 'string' && Object.hasOwn(SKILLS, name)
+export const isRunnable = (name: unknown, skills: SkillRegistry = SKILLS): name is string => typeof name === 'string' && Object.hasOwn(skills, name)

@@ -455,12 +455,21 @@ export type RunTurn = {
   stage?: RunStage
 }
 
+// One write a permission prompt would allow: the text of `path` it would
+// replace (empty for a new file or a whole-file write) and what with.
+export type PromptEdit = { path: string; before: string; after: string }
+
 // A permission prompt of a Build's harness, shown as a question to approve
-// or deny. `text` says what the tool would do; null `answer` is still asked.
+// or deny. `text` says what the tool would do: the command itself, or the
+// path it touches. `said` is the agent's own description of it, kept apart
+// from the command; `edits` what a file write would write. Null `answer` is
+// still asked.
 export type PermissionPrompt = {
   id: string
   tool: string
   text: string
+  said?: string
+  edits?: PromptEdit[]
   askedAt: string
   answer: 'allowed' | 'denied' | null
   answeredAt: string | null

@@ -21,7 +21,7 @@ import { isAllowed, shown, TOOL_NAME } from './commands.ts'
 import type { Command } from './commands.ts'
 import type { Deps } from './deps.ts'
 import { isModel } from './harness.ts'
-import type { Harness, TurnEnd, TurnEvents, TurnRequest } from './harness.ts'
+import type { Harness, PermissionAsk, TurnEnd, TurnEvents, TurnRequest } from './harness.ts'
 import { harnessEnv } from './programs.ts'
 import { addTokens, claudeModelUsage, claudeUsage, NO_TOKENS } from './tokens.ts'
 import type { Billing, RunStep, Tokens } from './types.ts'
@@ -89,18 +89,41 @@ const ownArgvOf = (deps: Deps, request: TurnRequest, model: string | null): stri
   ...(request.conversation === null ? [] : ['--resume', request.conversation]),
 ]
 
-// What a permission prompt would let a tool do, in a few words.
-const promptText = (input: Record<string, unknown>): string => {
-  const said = (name: string) => (typeof input[name] === 'string' && (input[name] as string).trim() !== '' ? (input[name] as string).trim() : null)
+// The most of a file write a prompt keeps to show.
+const EDIT_KEPT = 20_000
+
+const kept = (text: string): string => (text.length > EDIT_KEPT ? `${text.slice(0, EDIT_KEPT)}\n… (${text.length - EDIT_KEPT} more characters)` : text)
+
+// What a permission prompt would let a tool do: the command itself first,
+// or the path it touches; the agent's own description apart, never in
+// front of the command; and for a file write, what it would write.
+const promptOf = (input: Record<string, unknown>): Omit<PermissionAsk, 'id' | 'tool'> => {
+  const said = (name: string, from: Record<string, unknown> = input) => (typeof from[name] === 'string' && (from[name] as string).trim() !== '' ? (from[name] as string).trim() : null)
+  const raw = (name: string, from: Record<string, unknown> = input) => (typeof from[name] === 'string' ? (from[name] as string) : null)
   const command = said('command')
 
   if (command !== null) {
-    return said('description') === null ? command : `${said('description')}: ${command}`
+    const description = said('description')
+
+    return description === null ? { text: command } : { text: command, said: description }
   }
 
-  const what = ['file_path', 'notebook_path', 'url', 'path', 'pattern', 'prompt'].map(said).find(one => one !== null)
+  const path = said('file_path') ?? said('notebook_path')
+  const what = path ?? ['url', 'path', 'pattern', 'prompt'].map(name => said(name)).find(one => one !== null)
+  const text = what ?? JSON.stringify(input).slice(0, 300)
 
-  return what ?? JSON.stringify(input).slice(0, 300)
+  if (path === null) {
+    return { text }
+  }
+
+  const replacements = Array.isArray(input.edits) ? input.edits.filter((one): one is Record<string, unknown> => typeof one === 'object' && one !== null) : [input]
+  const edits = replacements.flatMap(one => {
+    const after = raw('new_string', one) ?? raw('content', one) ?? raw('new_source', one)
+
+    return after === null ? [] : [{ path, before: kept(raw('old_string', one) ?? ''), after: kept(after) }]
+  })
+
+  return edits.length === 0 ? { text } : { text, edits }
 }
 
 const argvOf = (deps: Deps, request: TurnRequest, model: string | null): string[] => [
@@ -258,7 +281,7 @@ const createReader = (commands: readonly Command[], events: TurnEvents) => {
         const input = line.request.input ?? {}
 
         asked.set(line.request_id, input)
-        events.onPermission?.({ id: line.request_id, tool: line.request.tool_name ?? 'a tool', text: promptText(input) })
+        events.onPermission?.({ id: line.request_id, tool: line.request.tool_name ?? 'a tool', ...promptOf(input) })
       }
 
       if (line.type === 'result') {

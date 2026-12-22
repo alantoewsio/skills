@@ -7,8 +7,8 @@
 // token footer. Both follow the Agent indicator Interaction spec.
 import * as React from 'react'
 
-import { Button, Markdown } from './components.tsx'
-import { runningLookups } from './grooming.ts'
+import { Button, DiffView, Markdown } from './components.tsx'
+import { editDiff, runningLookups } from './grooming.ts'
 import { AgentIndicator } from './questions.tsx'
 import type { HarnessId, HarnessStatus, PermissionPrompt, SkillRun, SkillRunSettings } from '../server/types.ts'
 
@@ -53,17 +53,30 @@ const stateLine = (run: SkillRun, who: string): string => {
   }
 }
 
-// One permission prompt. Still asked while the run works: Allow and Deny.
-// Answered, or left when the run stopped: what became of it.
+// What a prompt asks, in a few words: run a command, write a file, or the
+// path or address the tool touches.
+const askedOf = (prompt: PermissionPrompt): string =>
+  prompt.edits !== undefined ? `write: ${prompt.text}` : prompt.said !== undefined || prompt.tool === 'Bash' ? `run: ${prompt.text}` : `use: ${prompt.text}`
+
+// One permission prompt, the command or path first, the agent's own words
+// for it apart and marked as its words, and a file write as the diff it
+// would make. Still asked while the run works: Allow and Deny. Answered, or
+// left when the run stopped: what became of it.
 function Prompt({ prompt, canAnswer, onAnswer }: { prompt: PermissionPrompt; canAnswer: boolean; onAnswer: (allow: boolean) => void }) {
-  const label = `${prompt.tool} wants to: ${prompt.text}`
+  const label = `${prompt.tool} wants to ${askedOf(prompt)}`
 
   return (
     <li className={`build-prompt ${prompt.answer === null ? 'is-asked' : 'is-answered'}`} aria-label={label}>
       <div className="build-prompt-head">
         <span className="badge">{prompt.tool}</span>
-        <code className="build-prompt-text">{prompt.text}</code>
+        <code className="build-prompt-text" aria-label={prompt.edits === undefined ? 'Command' : 'Path'}>
+          {prompt.text}
+        </code>
       </div>
+      {prompt.said !== undefined && <p className="muted small build-prompt-said">The agent says: {prompt.said}</p>}
+      {(prompt.edits ?? []).map((edit, at) => (
+        <DiffView key={at} file={editDiff({ kind: 'doc-edit', ...edit })} mode="unified" comments={[]} label={`${prompt.tool} to ${edit.path}`} />
+      ))}
       {prompt.answer === null ? (
         canAnswer ? (
           <div className="stage-actions">

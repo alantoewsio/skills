@@ -70,11 +70,17 @@ test('each permission prompt shows as a question, and Allow or Deny answers it',
   await userEvent.click(await buildIt())
   await screen.findByRole('region', { name: 'Build' })
 
-  api.ask({ id: 'p1', tool: 'Bash', text: 'Run the tests: npm test' })
-  api.ask({ id: 'p2', tool: 'Write', text: 'src/offline.ts' })
+  api.ask({ id: 'p1', tool: 'Bash', text: 'npm test', said: 'Run the tests' })
+  api.ask({ id: 'p2', tool: 'Write', text: 'src/offline.ts', edits: [{ path: 'src/offline.ts', before: '', after: 'export const offline = true' }] })
   await tick()
-  const first = await screen.findByRole('listitem', { name: 'Bash wants to: Run the tests: npm test' })
-  const second = screen.getByRole('listitem', { name: 'Write wants to: src/offline.ts' })
+  const first = await screen.findByRole('listitem', { name: 'Bash wants to run: npm test' })
+  const second = screen.getByRole('listitem', { name: 'Write wants to write: src/offline.ts' })
+
+  // The command comes first; the agent's description is marked as its words.
+  expect(within(first).getByLabelText('Command')).toHaveTextContent('npm test')
+  expect(within(first).getByText(/The agent says:/)).toHaveTextContent('The agent says: Run the tests')
+  // A write shows what it would write.
+  expect(within(second).getByRole('table', { name: 'Write to src/offline.ts' })).toHaveTextContent('export const offline = true')
 
   expect(screen.getByText('2 waiting on you')).toBeTruthy()
   await userEvent.click(within(first).getByRole('button', { name: 'Allow' }))

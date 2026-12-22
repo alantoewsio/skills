@@ -113,7 +113,8 @@ test('a permission prompt shows as a question, and the answer goes back to the h
   const [prompt] = asked.turns.at(-1)?.prompts ?? []
 
   assert.equal(asked.state, 'working')
-  assert.deepEqual({ id: prompt?.id, tool: prompt?.tool, text: prompt?.text, answer: prompt?.answer }, { id: 'p1', tool: 'Bash', text: 'Run the tests: npm test', answer: null })
+  // The command itself comes first; the agent's own words for it are kept apart.
+  assert.deepEqual({ id: prompt?.id, tool: prompt?.tool, text: prompt?.text, said: prompt?.said, answer: prompt?.answer }, { id: 'p1', tool: 'Bash', text: 'npm test', said: 'Run the tests', answer: null })
   assert.deepEqual((await overview(on)).unfinished, [{ idea: 42, state: 'working', skill: 'build', round: 1, unanswered: 1 }])
 
   const allowed = await runOf(await permit(on, { id: run.id, prompt: 'p1', allow: true }))
@@ -133,8 +134,31 @@ test('a permission prompt shows as a question, and the answer goes back to the h
   const response = JSON.parse(on.programs[0]?.written.at(-1) ?? '') as { response: { response: { behavior: string; message: string } } }
 
   assert.equal(denied.turns.at(-1)?.prompts?.[1]?.text, 'src/offline.ts')
+  // A write shows what it writes, not only where.
+  assert.deepEqual(denied.turns.at(-1)?.prompts?.[1]?.edits, [{ path: 'src/offline.ts', before: '', after: 'x' }])
   assert.equal(response.response.response.behavior, 'deny')
   assert.match(response.response.response.message, /denied/)
+})
+
+test('an Edit prompt shows each replacement as before and after, and a MultiEdit every one of them', async () => {
+  const on = await server()
+
+  await start(on, { skill: 'build', idea: 42 })
+  on.programs[0]?.print(
+    { type: 'system', subtype: 'init', session_id: 'talk-1' },
+    ASK('p1', 'Edit', { file_path: 'src/a.ts', old_string: 'const a = 1', new_string: 'const a = 2' }),
+    ASK('p2', 'MultiEdit', { file_path: 'src/b.ts', edits: [{ old_string: 'x', new_string: 'y' }, { old_string: 'p', new_string: 'q' }] }),
+    ASK('p3', 'Bash', { command: 'rm -rf build' }),
+  )
+  const asked = await until(on, one => (one.turns.at(-1)?.prompts ?? []).length === 3)
+  const [edit, multi, bash] = asked.turns.at(-1)?.prompts ?? []
+
+  assert.deepEqual({ text: edit?.text, edits: edit?.edits }, { text: 'src/a.ts', edits: [{ path: 'src/a.ts', before: 'const a = 1', after: 'const a = 2' }] })
+  assert.deepEqual(multi?.edits, [
+    { path: 'src/b.ts', before: 'x', after: 'y' },
+    { path: 'src/b.ts', before: 'p', after: 'q' },
+  ])
+  assert.deepEqual({ text: bash?.text, said: bash?.said, edits: bash?.edits }, { text: 'rm -rf build', said: undefined, edits: undefined })
 })
 
 test('a permission answer that is not a yes or a no, or names no prompt, is refused', async () => {
@@ -303,7 +327,7 @@ test('with the stand-in Claude, a Build asks for each permission in the page and
   const run = await runOf(await start(on, { skill: 'build', idea: 42 }))
   const first = await until(on, one => (one.turns[0]?.prompts ?? []).length === 1)
 
-  assert.equal(first.turns[0]?.prompts?.[0]?.text, 'Run the tests: npm test')
+  assert.deepEqual({ text: first.turns[0]?.prompts?.[0]?.text, said: first.turns[0]?.prompts?.[0]?.said }, { text: 'npm test', said: 'Run the tests' })
   await runOf(await permit(on, { id: run.id, prompt: 'perm-0', allow: true }))
   const second = await until(on, one => (one.turns[0]?.prompts ?? []).length === 2)
 

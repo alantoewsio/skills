@@ -11,7 +11,7 @@ import { afterBuildTurn, buildWorktree, countLines, LINES_EVERY_MS, projectKey }
 import { asListed } from './commands.ts'
 import type { Command } from './commands.ts'
 import type { Deps } from './deps.ts'
-import type { Harness, RunningTurn, TurnEnd, TurnRequest } from './harness.ts'
+import type { Harness, PermissionAsk, RunningTurn, TurnEnd, TurnRequest } from './harness.ts'
 import { harnessOf, harnessStatuses } from './harness-list.ts'
 import { changesOf, revise } from './lookups.ts'
 import { checksOf, checksText, failing, mergeBuild } from './merge.ts'
@@ -919,8 +919,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       void save(path, run).catch(() => undefined)
     }
 
-    const onPermission = ({ id, tool, text }: { id: string; tool: string; text: string }) => {
-      turn.prompts = [...(turn.prompts ?? []), { id, tool, text, askedAt: now(), answer: null, answeredAt: null }]
+    const onPermission = (ask: PermissionAsk) => {
+      turn.prompts = [...(turn.prompts ?? []), { ...ask, askedAt: now(), answer: null, answeredAt: null }]
       void save(path, run).catch(() => undefined)
     }
     const given = inputOf(skill, turn, asked?.reply?.questions ?? [], target, writeCommands, folder)

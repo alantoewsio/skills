@@ -1,0 +1,20 @@
+<!doctype html>
+<!-- PROTOTYPE, throwaway: stands in for a prototype the grooming run built. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Flyout layouts (sample prototype)</title>
+    <style>
+      body { margin: 0; font: 14px system-ui; background: #f4f5f7; color: #111; display: grid; grid-template-columns: 1fr 40%; height: 100vh; }
+      .page { padding: 20px; } .page div { background: #fff; border-radius: 6px; height: 34px; margin: 8px 0; }
+      .fly { background: #fff; border-left: 2px solid #1f6feb; display: grid; grid-template-rows: 3fr 1fr; }
+      .top { padding: 12px; border-bottom: 4px solid #1f6feb; } .card { border: 1px solid #ccd; border-radius: 6px; height: 54px; margin: 8px 0; }
+      .chat { padding: 12px; } .bub { background: #eef; border-radius: 10px; height: 20px; width: 70%; margin: 6px 0; }
+      h1 { font-size: 16px; margin: 0 0 8px; }
+    </style>
+  </head>
+  <body>
+    <div class="page"><h1>Ideas</h1><div></div><div></div><div></div><div></div></div>
+    <div class="fly"><div class="top"><h1>Round 2</h1><div class="card"></div><div class="card"></div><div class="card"></div></div><div class="chat"><div class="bub"></div><div class="bub"></div></div></div>
+  </body>
+</html>

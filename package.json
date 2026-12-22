@@ -16,7 +16,8 @@
     "test": "node --test \"scripts/tests/*.test.mjs\"",
     "test:ui": "npm --prefix ui test",
     "build:ui": "npm --prefix ui run build",
-    "prototype:ui": "npm --prefix ui/prototype-dev-skills-ui run dev"
+    "prototype:ui": "npm --prefix ui/prototype-dev-skills-ui run dev",
+    "prototype:flyout": "node ui/node_modules/vite/bin/vite.js --config ui/prototype-grooming-flyout/vite.config.ts"
   },
   "devDependencies": {
     "@changesets/changelog-github": "^0.7.0",

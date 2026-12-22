@@ -98,22 +98,49 @@ test('a groom reply without ids, with an id twice, or in Check’s format fails'
   }
 })
 
-test('Submit sends each answer by its question’s id, and the next Round comes', async () => {
+test('Submit sends the own-words answers by id, then accept the rest, and the next Round comes', async () => {
   const { on, run } = await groomed()
   const given = [YES, typed('Files, for now.'), YES]
   const working = await runOf(await send(on, run, 'answer', { answers: given }))
   const input = on.programs[1]?.input ?? ''
 
   assert.deepEqual(working.turns.at(-1)?.answers, given)
-  assert.match(input, /To Q1: yes, to the answer you recommended/)
-  assert.match(input, /To Q2, in their own words:\n\nFiles, for now\./)
-  assert.match(input, /To Q3: yes/)
+  assert.match(input, /To Q2, in their own words:\n\nFiles, for now\.\n[^]*accept the rest/)
+  assert.ok(!input.includes('To Q1'))
   assert.ok(!input.includes('question 1'))
 
   const second = await endTurn(on, ROUND_2)
 
   assert.deepEqual(second.turns.at(-1)?.reply?.questions.map(question => question.id), ['Q4', 'Q5'])
   assert.equal(second.turns.at(-1)?.reply?.info, 'Settled: SQLite.')
+})
+
+test('a Round accepted whole is a yes to all, and one with no box ticked names no accepted ids', async () => {
+  const all = await groomed()
+
+  await runOf(await send(all.on, all.run, 'answer', { answers: [YES, YES, YES] }))
+  const yes = all.on.programs[1]?.input ?? ''
+
+  assert.match(yes, /yes to all/)
+  assert.ok(!/Q\d/.test(yes))
+
+  const none = await groomed()
+
+  await runOf(await send(none.on, none.run, 'answer', { answers: [typed('No'), typed('Files'), typed('Later')] }))
+  const own = none.on.programs[1]?.input ?? ''
+
+  assert.match(own, /To Q1, in their own words:\n\nNo\n[^]*To Q2[^]*To Q3/)
+  assert.ok(!/accept the rest|yes to all|recommended for/.test(own))
+})
+
+test('when another choice is among the answers, the accepted ones are named by id', async () => {
+  const { on, run } = await groomed()
+
+  await runOf(await send(on, run, 'answer', { answers: [typed('Online only'), { kind: 'choice', choice: 0 }, YES] }))
+  const input = on.programs[1]?.input ?? ''
+
+  assert.match(input, /To Q1, in their own words:\n\nOnline only\n[^]*To Q2: not the answer you recommended, but number 1[^]*the answer you recommended for Q3\./)
+  assert.ok(!input.includes('accept the rest'))
 })
 
 test('text kept behind a ticked accept box is a draft, and is never sent', async () => {

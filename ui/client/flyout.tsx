@@ -11,6 +11,7 @@ import { createResizableController, Resizable, ResizableHandle, ResizablePanel }
 
 import { useHarnesses, useIdeaRun, useSettings, useUatPlan } from './api.ts'
 import { BUILD, BuildBand, BuildPanel, buildUnavailable, isBuildGoing, nextHarness } from './build.tsx'
+import { UatActions } from './uat-actions.tsx'
 import { Button, ProjectFiles } from './components.tsx'
 import { ComposerFilesContext } from './composer.tsx'
 import { chatGroups, openRound, roundsOf, runningLookups, summaryOf } from './grooming.ts'
@@ -225,7 +226,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   isStarting: boolean
   onClose: () => void
 }) {
-  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, mergeDocs, permit, attach, attachmentHref } = useIdeaRun(project.slug, idea, GROOM)
+  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, mergeDocs, permit, merge, sendChecks, attach, attachmentHref } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
   const { data: settings } = useSettings(project.slug)
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
@@ -503,6 +504,17 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
                             onGenerate={() => void during(isBillingAccepted => step(build, 'uat-plan', isBillingAccepted))}
                             onMark={(n, result, note) => void uat.mark(build, n, result, note)}
                             onSendFailures={() => void during(isBillingAccepted => step(build, 'uat-failures', isBillingAccepted))}
+                          />
+                          <UatActions
+                            slug={project.slug}
+                            idea={idea}
+                            run={build}
+                            isPending={isPending}
+                            onMerge={() => merge(build)}
+                            onSendChecks={() => {
+                              setStage('build')
+                              void during(isBillingAccepted => sendChecks(build, isBillingAccepted))
+                            }}
                           />
                         </>
                       ),

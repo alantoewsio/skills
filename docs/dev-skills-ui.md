@@ -46,6 +46,8 @@ When grilling ends, **Write the spec** on the Shared understanding card runs `/t
 
 **Build it**, on the Shared understanding card, starts a Build run: `/implement-spec-idea` when the Idea links a spec, `/implement-idea` otherwise, in a conversation of its own. It ends the groom run, and the flyout's rail moves on to the **Build** stage; **Rounds** still shows the grooming. Build works in a git worktree of its own on the branch `build/idea-<n>`, made from the default branch, so your working copy is never touched. Unlike every other Skill run, it keeps your harness's own tools, shell and sub-agents included, under its sandbox and your own permission rules, and each permission prompt shows in the Build stage to **Allow** or **Deny**; the Idea's row says how many are waiting. When Build has opened its pull request, the Idea moves to `uat`. On Codex, Build it is disabled and says why: Codex's shell can't yet run under the same guard.
 
+Once the pull request is open, the rail's **UAT** stage is there to try it. **Build and launch** runs the project's launch config from the Build's worktree: `.claude/launch.json` there, or else a launch command you save for the project when it asks. What the program prints shows below it, and **Stop** ends it. **Merge PR** asks first, then merges only when the pull request's checks pass, by the repo's default merge method; it deletes the branch and the worktree and moves the Idea to `done`. When a check fails, the checks are listed, and **Send failing checks to Build** has Build go on in its own conversation to fix them.
+
 ## When to reach for it
 
 - You want to look over a project's state without spending a chat turn on it: what is open, what CI said, what shipped since the last release.
@@ -141,4 +143,5 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 - After `/dev-skills-ui stop` and `/dev-skills-ui` again, a check that was waiting for your answer is still there, at the same question.
 - **Groom** on an Idea opens the flyout with the first Round, and after you close it, the Idea's row says which Round is waiting and how many questions are unanswered.
 - **Build it** moves the flyout to the Build stage, each command Build's harness would ask you about waits there for **Allow** or **Deny**, and once its pull request is open the Idea reads `uat`.
+- **Merge PR** on the UAT stage merges nothing while a check fails, and lists the failing checks instead.
 - Opening the address from another browser, without the token, is refused.

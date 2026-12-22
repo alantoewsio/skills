@@ -327,9 +327,10 @@ export type ProposedTicket = { key: string; title: string; body: string; blocked
 // Round: `tickets` breaks the work into a board, and `create-tickets`
 // publishes the board the user approved; `spec` writes the spec draft, and
 // `create-spec` publishes the draft the user approved; in a Build,
-// `uat-plan` writes the UAT plan, and `uat-failures` sends the steps that
-// failed back to be fixed.
-export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec' | 'uat-plan' | 'uat-failures'
+// `uat-plan` writes the UAT plan, `uat-failures` sends the steps that
+// failed back to be fixed, and `fix-checks` fixes its pull request's
+// failing checks (#86).
+export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec' | 'uat-plan' | 'uat-failures' | 'fix-checks'
 // The stages of an Idea's work, as the flyout's rail shows them.
 export type RunStage = 'rounds' | 'prototype' | 'spec' | 'tickets' | 'build' | 'uat'
 
@@ -465,7 +466,8 @@ export type SkillRun = {
   turns: RunTurn[]
   // A Build's worktree, and the pull request it opened, once one is open.
   worktree?: BuildWorktree
-  pr?: { number: number; url: string } | null
+  // `mergedAt` once Merge PR merged it (#86).
+  pr?: { number: number; url: string; mergedAt?: string } | null
   // A Build's lines, counted every few seconds while it works and when each
   // of its turns ends, so the finished Build keeps them.
   lines?: BuildLines
@@ -511,3 +513,21 @@ export type UatPlan = { comment: number; url: string; steps: UatStep[]; covered:
 // The Build's plan: null when there is none yet, or it couldn't be read,
 // and then `error` says why.
 export type UatRead = { plan: UatPlan | null; error: string | null }
+// Build and launch (ticket #86): what the UAT stage runs to try the Build.
+// The worktree's `.claude/launch.json` names it, or else a command saved for
+// the project in the UI. `argv` is run as it is, never through a shell.
+export type LaunchConfig = { source: 'launch.json' | 'settings'; name: string; argv: string[] }
+
+// The program a launch started: running, or ended with its exit code (null
+// when it was stopped). `lines` are its last lines of output, oldest first.
+export type Launch = { state: 'running' | 'ended'; argv: string[]; startedAt: string; endedAt: string | null; code: number | null; lines: string[] }
+
+export type LaunchView = { config: LaunchConfig | null; launch: Launch | null }
+
+// One check of a pull request as `gh pr checks` reports it; `bucket` is
+// pass, fail, pending, skipping or cancel.
+export type PrCheck = { name: string; bucket: string; link: string }
+
+// Why Merge PR merged nothing: checks fail (each check given), still run,
+// or GitHub, or reading the repo, refused.
+export type MergeProblem = { reason: 'checks' | 'pending' | 'merge'; error: string; checks?: PrCheck[] }

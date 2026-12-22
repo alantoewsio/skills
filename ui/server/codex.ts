@@ -294,7 +294,7 @@ export const codex: Harness = {
     return { ...about, state: /Not logged in/i.test(said) ? 'signed-out' : 'unknown', billing: null }
   },
   turn: (deps, request, events) => {
-    const roots = [request.cwd, deps.pluginRoot]
+    const roots = [request.cwd, deps.pluginRoot, ...request.readDirs]
     const env = codexEnv(deps.env)
     // Aborted once the turn is over, in any way: the commands still running
     // end with everything they started, and nothing more starts.
@@ -475,7 +475,8 @@ export const codex: Harness = {
         // the conversation, so every turn sends it.
         const started = (await codex.call('turn/start', {
           threadId,
-          input: [{ type: 'text', text, text_elements: [] }],
+          // Attached images come as image input; documents are read with read_file.
+          input: [{ type: 'text', text, text_elements: [] }, ...request.images.map(path => ({ type: 'localImage', path }))],
           environments: [],
           outputSchema: request.schema,
           ...(request.model === null ? {} : { model: request.model }),

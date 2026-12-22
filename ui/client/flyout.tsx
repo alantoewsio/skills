@@ -9,8 +9,10 @@ import * as React from 'react'
 import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent, AlertDialogDescription, AlertDialogTitle, AlertDialogTrigger } from '@ui-sdk/react/alert-dialog'
 import { createResizableController, Resizable, ResizableHandle, ResizablePanel } from '@ui-sdk/react/resizable'
 
-import { useHarnesses, useIdeaRun } from './api.ts'
+import { useHarnesses, useIdeaRun, useSettings } from './api.ts'
+import { BUILD, BuildPanel, buildUnavailable, nextHarness } from './build.tsx'
 import { Button, ProjectFiles } from './components.tsx'
+import { ComposerFilesContext } from './composer.tsx'
 import { chatGroups, openRound, roundsOf, runningLookups, summaryOf } from './grooming.ts'
 import { OpenRound, PastRound } from './questions.tsx'
 import { href } from './router.ts'
@@ -19,7 +21,7 @@ import { hasSpec, isSpecBusy, isSpecPublished, SpecPanel } from './spec.tsx'
 import { SharedUnderstanding } from './summary.tsx'
 import { hasTickets, isTicketsBusy, TicketsPanel } from './tickets.tsx'
 import { TokenFooter } from './token-footer.tsx'
-import type { Drafts, Project, SkillRun, StartProblem } from '../server/types.ts'
+import type { Attachment, Drafts, Project, SkillRun, StartProblem } from '../server/types.ts'
 
 export const GROOM = 'groom'
 
@@ -161,8 +163,8 @@ function Sections({ slug, top, bottom }: { slug: string; top: SectionContent; bo
   )
 }
 
-// Stop asks first: a grooming is never ended by accident.
-function StopButton({ onStop }: { onStop: () => void }) {
+// Stop asks first: a grooming, or a Build, is never ended by accident.
+function StopButton({ onStop, isBuild = false }: { onStop: () => void; isBuild?: boolean }) {
   return (
     <AlertDialog
       onOpenChange={(open, details) => {
@@ -174,12 +176,14 @@ function StopButton({ onStop }: { onStop: () => void }) {
       <AlertDialogTrigger className="btn btn-small btn-danger">Stop</AlertDialogTrigger>
       <AlertDialogBackdrop className="backdrop" />
       <AlertDialogContent className="dialog">
-        <AlertDialogTitle className="dialog-title">Stop grooming?</AlertDialogTitle>
-        <AlertDialogDescription>The run ends here. Its Rounds stay saved, and Groom starts a new one.</AlertDialogDescription>
+        <AlertDialogTitle className="dialog-title">{isBuild ? 'Stop the Build?' : 'Stop grooming?'}</AlertDialogTitle>
+        <AlertDialogDescription>
+          {isBuild ? 'The Build ends here, with everything it started. Its worktree stays as it is.' : 'The run ends here. Its Rounds stay saved, and Groom starts a new one.'}
+        </AlertDialogDescription>
         <div className="dialog-actions">
           <AlertDialogClose className="btn">Keep going</AlertDialogClose>
           <AlertDialogClose className="btn btn-danger" value="confirm">
-            Stop grooming
+            {isBuild ? 'Stop the Build' : 'Stop grooming'}
           </AlertDialogClose>
         </div>
       </AlertDialogContent>
@@ -220,8 +224,9 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   isStarting: boolean
   onClose: () => void
 }) {
-  const { run: latest, tokens, isLoaded, start, stop, retry, answer, draft, say, step, mergeDocs } = useIdeaRun(project.slug, idea, GROOM)
+  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, mergeDocs, permit, attach, attachmentHref } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
+  const { data: settings } = useSettings(project.slug)
   const [trouble, setTrouble] = React.useState<Trouble | null>(null)
   const [isPending, setPending] = React.useState(false)
   const [stage, setStage] = React.useState<Stage>('rounds')
@@ -230,10 +235,22 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   // The open Round's drafts as they are now, for the Side chat to save.
   const given = React.useRef<Drafts | null>(null)
   const name = project.ideas.find(one => one.id === idea)?.name ?? ''
+  // The Build, when the chain has gone on from grooming to one; the groom
+  // run is then the one before it. They show as consecutive stages.
+  const build = latest?.skill === BUILD ? latest : null
   // Another skill's unfinished run keeps the Idea: an Idea has one at a time.
-  const isOther = latest !== null && latest.skill !== GROOM && !isEndedRun(latest)
-  const run = latest?.skill === GROOM ? latest : null
+  const isOther = latest !== null && latest.skill !== GROOM && build === null && !isEndedRun(latest)
+  const run = latest?.skill === GROOM ? latest : build !== null ? (earlier.findLast(one => one.skill === GROOM) ?? null) : null
   const who = harnesses?.find(one => one.id === run?.harness)?.name ?? 'The agent'
+  const builder = harnesses?.find(one => one.id === build?.harness)?.name ?? 'The agent'
+  const cantBuild = buildUnavailable(nextHarness(settings, harnesses))
+
+  // A Build that starts, or is there on opening, is the stage shown.
+  React.useEffect(() => {
+    if (build !== null) {
+      setStage('build')
+    }
+  }, [build?.id])
 
   // Opening puts focus on the title.
   React.useEffect(() => {
@@ -253,19 +270,21 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   const begin = () => during(isBillingAccepted => start(isBillingAccepted))
 
   React.useEffect(() => {
-    const isGoing = run !== null && !isEndedRun(run)
+    const isGoing = (run !== null && !isEndedRun(run)) || (build !== null && !isEndedRun(build))
 
     if (isStarting && isLoaded && !hasStarted.current && !isGoing && !isOther) {
       hasStarted.current = true
       void begin()
     }
-  }, [isStarting, isLoaded, run?.id, run?.state, isOther])
+  }, [isStarting, isLoaded, run?.id, run?.state, build?.id, isOther])
 
   const rounds = run === null ? [] : roundsOf(run)
   const open = run === null ? undefined : openRound(run)
   const line = run === null ? null : stateLine(run, who)
   const canRetry = run?.state === 'interrupted' || run?.state === 'failed'
   const summary = run === null ? null : summaryOf(run)
+  // Files pasted or dropped into an answer, or the Side chat, go with the run.
+  const composerFiles = run === null || isEndedRun(run) ? null : { attach: (file: File) => attach(run, file), hrefOf: (file: Attachment) => attachmentHref(run, file) }
   // At the shared understanding or a board, with no Round open: a next stage can start.
   const isAtStage = run?.state === 'waiting' && open === undefined
   const reached: Stage[] = run === null ? ['rounds'] : ['rounds', ...(hasSpec(run) ? ['spec' as const] : []), ...(hasTickets(run) ? ['tickets' as const] : [])]
@@ -299,7 +318,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   const canSay = run?.state === 'waiting' || run?.state === 'working'
 
   // Sends with the open Round's drafts, which it saves and never submits.
-  const sayToRun = async (text: string): Promise<boolean> => {
+  const sayToRun = async (text: string, attachments: Attachment[] = []): Promise<boolean> => {
     if (run === null) {
       return false
     }
@@ -308,7 +327,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
     let isTaken = false
 
     await during(async isBillingAccepted => {
-      const taken = await say(run, text, answers, isBillingAccepted)
+      const taken = await say(run, text, answers, isBillingAccepted, attachments)
 
       isTaken = taken === true
 
@@ -333,7 +352,15 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           )}
         </div>
       )}
-      {summary !== null && <SharedUnderstanding summary={summary} isBusy={run?.state === 'working'} next={!isAtStage ? {} : run !== null && isSpecPublished(run) ? { tickets: breakIntoTickets } : { spec: writeSpec, tickets: breakIntoTickets }} />}
+      {summary !== null && (
+        <SharedUnderstanding
+          summary={summary}
+          isBusy={run?.state === 'working' || isPending}
+          // Once Build has started, the groom run is over: it goes on there.
+          next={isAtStage ? { ...(run !== null && isSpecPublished(run) ? {} : { spec: writeSpec }), tickets: breakIntoTickets, ...(build === null ? { build: () => void during(isBillingAccepted => start(isBillingAccepted, BUILD)) } : {}) } : {}}
+          unavailable={cantBuild === null || build !== null ? {} : { build: cantBuild }}
+        />
+      )}
       {run === null && !isOther && trouble === null && <p className="muted">{isLoaded ? 'Starting the grooming…' : 'Reading the run…'}</p>}
       {rounds.filter(round => round.sent !== null).map(round => (
         <PastRound key={round.n} round={round} />
@@ -428,30 +455,58 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
         </h2>
         <div className="fly-head-actions">
           {run !== null && !isEndedRun(run) && <StopButton onStop={() => void during(() => stop(run))} />}
+          {build !== null && !isEndedRun(build) && <StopButton isBuild onStop={() => void during(() => stop(build))} />}
           <Button className="btn btn-small" onClick={onClose} title="Close the flyout. The run keeps going.">
             Close
           </Button>
         </div>
       </header>
       <div className="fly-body">
-        <Rail reached={reached} current={stage} busy={busy} onPick={setStage} />
+        <Rail
+          reached={build === null ? reached : [...reached, 'build']}
+          current={stage}
+          busy={build?.state === 'working' ? [...busy, 'build'] : busy}
+          onPick={setStage}
+        />
         {/* Images in replies may show the project's own files. */}
         <ProjectFiles value={project.slug}>
-          <Sections
-            slug={project.slug}
-            top={
-              isTickets
-                ? { title: 'Tickets', body: ticketsBody }
-                : isSpec
-                  ? { title: 'Spec', body: specBody }
-                  : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }
-            }
-            bottom={{
-              title: 'Side chat',
-              body: <SideChat groups={run === null ? [] : chatGroups(run)} isEnded={run !== null && isEndedRun(run)} />,
-              foot: <ChatField isWorking={run?.state === 'working'} isDisabled={!canSay} onSend={sayToRun} />,
-            }}
-          />
+          <ComposerFilesContext value={composerFiles}>
+            <Sections
+              slug={project.slug}
+              top={
+                stage === 'build' && build !== null
+                  ? {
+                      title: 'Build',
+                      body: (
+                        <>
+                          {trouble !== null && (
+                            <div className="notice" role="alert">
+                              {trouble.error}
+                            </div>
+                          )}
+                          <BuildPanel
+                            run={build}
+                            who={builder}
+                            isPending={isPending}
+                            onPermit={(prompt, allow) => void during(() => permit(build, prompt, allow))}
+                            onRetry={() => void during(isBillingAccepted => retry(build, isBillingAccepted))}
+                          />
+                        </>
+                      ),
+                    }
+                  : isTickets
+                    ? { title: 'Tickets', body: ticketsBody }
+                    : isSpec
+                      ? { title: 'Spec', body: specBody }
+                      : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }
+              }
+              bottom={{
+                title: 'Side chat',
+                body: <SideChat groups={run === null ? [] : chatGroups(run)} isEnded={run !== null && isEndedRun(run)} />,
+                foot: <ChatField isWorking={run?.state === 'working'} isDisabled={!canSay} onSend={sayToRun} />,
+              }}
+            />
+          </ComposerFilesContext>
         </ProjectFiles>
       </div>
       <TokenFooter tokens={tokens} idea={idea} />

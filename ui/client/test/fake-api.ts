@@ -1,7 +1,8 @@
 // A fake of the UI server's API for the browser-level tests: one Idea's Skill
 // run, kept in memory, changed by the same requests the page sends, with
 // every request recorded. A test sets what the agent replies with `reply`.
-import type { Lookup, Project, Question, RunReply, RunTurn, SkillRun, StageTokens } from '../../server/types.ts'
+import { attachmentProblem, attachmentType } from '../../server/shared.ts'
+import type { HarnessId, Lookup, PermissionPrompt, Project, Question, RunReply, RunTurn, SkillRun, StageTokens } from '../../server/types.ts'
 
 export const SLUG = 'app'
 export const IDEA = 42
@@ -61,13 +62,17 @@ const NONE = { input: 0, output: 0, cacheRead: 0 }
 
 export const NO_TOKENS: StageTokens = { rounds: NONE, prototype: NONE, spec: NONE, tickets: NONE, build: NONE, uat: NONE }
 
-export const fakeApi = (initial: SkillRun | null = null) => {
+// `harness` is the one Skill runs use in Settings, if one is chosen there.
+export const fakeApi = (initial: SkillRun | null = null, { harness = null as HarnessId | null } = {}) => {
   let run = initial === null ? null : structuredClone(initial)
+  // The ended runs of the chain before `run`, oldest first.
+  const earlier: SkillRun[] = []
   // What the Idea's runs used, per stage, as the run's read gives it.
   let tokens = NO_TOKENS
   // Whether a start is billed to an API key, so it needs the user's yes.
   let isApiKey = false
   const sent: Sent[] = []
+  let attached = 0
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const base = `/_/api/projects/${SLUG}`
 
@@ -77,7 +82,13 @@ export const fakeApi = (initial: SkillRun | null = null) => {
     }
 
     if (method === 'GET' && path === `${base}/ideas/${IDEA}/run`) {
-      return json(run === null ? { run: null, problem: null, tokens } : { run, earlier: [], problem: null, tokens })
+      return json(run === null ? { run: null, problem: null, tokens } : { run, earlier, problem: null, tokens })
+    }
+
+    if (method === 'GET' && path === `${base}/settings`) {
+      const choices = { enabled: true, harness, models: { claude: null, codex: null } }
+
+      return json({ machine: choices, project: { enabled: null, harness: null, models: { claude: null, codex: null } }, effective: choices })
     }
 
     if (method === 'GET' && path === `${base}/runs`) {
@@ -89,12 +100,42 @@ export const fakeApi = (initial: SkillRun | null = null) => {
         return json({ reason: 'billing', error: 'Claude is signed in with an API key, so this run would be billed to it.' }, 409)
       }
 
+      const { skill } = body as { skill: string }
+
+      // Build goes on from grooming: it ends the groom run and follows it.
+      if (skill === 'build' && run?.skill !== 'build') {
+        if (run !== null) {
+          earlier.push({ ...run, state: 'finished' })
+        }
+
+        run = {
+          ...runWith(turnOf(null, null)),
+          id: 'build-1',
+          skill: 'build',
+          conversation: null,
+          worktree: { path: '/data/worktrees/0123456789abcdef/idea-42', branch: 'build/idea-42', base: 'a1b2c3d' },
+          pr: null,
+        }
+      }
+
       run ??= runWith(turnOf(null, null))
 
       return json({ run })
     }
 
     const verb = path.startsWith(`${base}/ideas/${IDEA}/run/`) ? path.slice(`${base}/ideas/${IDEA}/run/`.length) : null
+
+    // A pasted or dropped file, kept as the server would: refused when a run can't read it.
+    if (method === 'POST' && run !== null && verb === `attachments/${run.id}`) {
+      const { name, size } = body as { name: string; size: number }
+      const problem = attachmentProblem(name, size)
+
+      attached += 1
+
+      return problem === null
+        ? json({ attachment: { id: `${String(attached).padStart(16, '0')}.${name.split('.').at(-1)?.toLowerCase()}`, name, type: attachmentType(name), size } })
+        : json({ error: problem }, problem.includes('10 MB') ? 413 : 415)
+    }
     const given = body as { answers?: never[] }
 
     if (method === 'POST' && run !== null && verb !== null) {
@@ -132,6 +173,14 @@ export const fakeApi = (initial: SkillRun | null = null) => {
         }
       } else if (verb === 'stop') {
         run.state = 'stopped'
+      } else if (verb === 'permit') {
+        const { prompt, allow } = body as { prompt: string; allow: boolean }
+        const asked = last?.prompts?.find(one => one.id === prompt)
+
+        if (asked !== undefined) {
+          asked.answer = allow ? 'allowed' : 'denied'
+          asked.answeredAt = AT
+        }
       }
 
       return json({ run })
@@ -143,7 +192,9 @@ export const fakeApi = (initial: SkillRun | null = null) => {
   const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input instanceof Request ? input.url : input), 'http://localhost')
     const method = init?.method ?? 'GET'
-    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : null
+    // A file goes as itself, named in a header.
+    const file = init?.body instanceof Blob ? { name: decodeURIComponent(new Headers(init.headers).get('x-file-name') ?? ''), size: init.body.size } : null
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : file
 
     sent.push({ method, path: url.pathname, body })
 
@@ -164,6 +215,14 @@ export const fakeApi = (initial: SkillRun | null = null) => {
         last.endedAt = AT
         last.drafts = reply.questions.map(() => null)
         run.state = reply.isFinished ? 'finished' : 'waiting'
+      }
+    },
+    // The Build's harness asks for a permission.
+    ask: (prompt: Omit<PermissionPrompt, 'askedAt' | 'answer' | 'answeredAt'>) => {
+      const last = run?.turns.at(-1)
+
+      if (last !== undefined) {
+        last.prompts = [...(last.prompts ?? []), { ...prompt, askedAt: AT, answer: null, answeredAt: null }]
       }
     },
     // The open Round changes, as a Lookup that ends changes it on the server.

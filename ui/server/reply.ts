@@ -483,3 +483,19 @@ const GROOM_LOOKUPS: LookupFormat = {
 
 // Grooming's reply format. Its changes are glossary and ADR edits, any number to a Round.
 export const GROOM_REPLY: ReplyFormat = { instructions: GROOM_INSTRUCTIONS, schema: groomSchema, parse: parseGroomReply, lookups: GROOM_LOOKUPS }
+
+// ---------------------------------------------------------------- Build
+
+// Build's turns (ADR 0011) keep the harness's own tools, in a worktree of
+// their own. Their reply is Check's, with no change to propose: what Build
+// writes, it writes itself, as the user's own permission rules let it.
+export const BUILD_INSTRUCTIONS = [
+  'You are running a skill for a page that shows the user your structured reply. They see nothing else you write, so put everything they need in it, and end every turn with it.',
+  "- You work in a git worktree of your own, made for this Build from the project's default branch. Make every change there, on its branch or on branches you make from it; never touch the project's own folder.",
+  "- You have your own tools, shell and sub-agents included. Each permission prompt goes to the user in the page, who approves or denies it. When one is denied, don't look for another way: go on without it, or say what is missing.",
+  '- When the skill is finished, set isFinished to true and ask no questions. When it needs an answer, set isFinished to false and put each question in questions. The user answers in a later message. Never do both, or neither.',
+  '- Put the pull request you opened, the branches you made and each fact the user needs in evidence, not in message. message may use Markdown; everything else is plain text, without backticks. Never write tool narration, sub-agent hand-backs and their ids, harness notices or filler.',
+  "- The project's issue tracker doc is docs/agents/issue-tracker.md.",
+].join('\n')
+
+export const BUILD_REPLY: ReplyFormat = { instructions: BUILD_INSTRUCTIONS, schema: replySchema, parse: parseReply }

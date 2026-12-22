@@ -5,7 +5,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, Answer, Drafts, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StageTokens, StartProblem, TurnStep, UnfinishedRun, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StageTokens, StartProblem, TurnStep, UnfinishedRun, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -234,7 +234,8 @@ export const useRunsOverview = (slug: string): RunsAtAGlance => {
 
   return React.useMemo(
     () => ({
-      waiting: new Set(shown?.unfinished.filter(run => run.state === 'waiting').map(run => run.idea)),
+      // Waiting on the user: a Round, or a Build's permission prompt.
+      waiting: new Set(shown?.unfinished.filter(run => run.state === 'waiting' || run.unanswered > 0).map(run => run.idea)),
       unfinished: new Map(shown?.unfinished.map(run => [run.idea, run])),
     }),
     [shown],
@@ -246,10 +247,12 @@ export const useRunsOverview = (slug: string): RunsAtAGlance => {
 export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'check') => {
   const base = `/_/api/projects/${encodeURIComponent(slug)}`
   const path = `${base}/ideas/${idea}/run`
-  const { data, error } = useResource<{ run: SkillRun | null; problem: string | null; tokens?: StageTokens }>(path)
+  const { data, error } = useResource<{ run: SkillRun | null; earlier?: SkillRun[]; problem: string | null; tokens?: StageTokens }>(path)
   const [shown, setShown] = React.useState<SkillRun | null>(null)
   // What the Idea's runs used per stage, as last read.
   const [tokens, setTokens] = React.useState<StageTokens | null>(null)
+  // The ended runs of its chain before it, oldest first, as last read.
+  const [earlier, setEarlier] = React.useState<SkillRun[]>([])
   // Counts what was shown, so an answer that took longer than the next one
   // is dropped.
   const version = React.useRef(0)
@@ -262,6 +265,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
   React.useEffect(() => {
     if (data !== null) {
       show(data.run)
+      setEarlier(data.earlier ?? [])
       setTokens(data.tokens ?? null)
     }
   }, [data])
@@ -284,11 +288,14 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     const timer = setInterval(() => {
       const asked = version.current
 
-      read<{ run: SkillRun | null; tokens?: StageTokens }>(path).then(
-        ({ run, tokens: used }) => {
+      read<{ run: SkillRun | null; earlier?: SkillRun[]; tokens?: StageTokens }>(path).then(
+        ({ run, earlier: before, tokens: used }) => {
           setTokens(used ?? null)
 
-          return version.current === asked && show(run)
+          if (version.current === asked) {
+            show(run)
+            setEarlier(before ?? [])
+          }
         },
         // The server may be restarting: the next read tells.
         () => undefined,
@@ -315,7 +322,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     }
   }
 
-  const tell = async (verb: 'stop' | 'decline' | 'merge-docs', body: Record<string, unknown>): Promise<boolean> => {
+  const tell = async (verb: 'stop' | 'decline' | 'permit' | 'merge-docs', body: Record<string, unknown>): Promise<boolean> => {
     const { problem } = await send(`${path}/${verb}`, body)
 
     if (problem !== undefined) {
@@ -351,8 +358,21 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     error,
     // Why the Idea's saved run can't be shown.
     problem: shown === null ? (data?.problem ?? null) : null,
-    // The problem, when it didn't start.
-    start: async (isBillingAccepted: boolean) => (await send(`${base}/runs`, { skill, idea, isBillingAccepted })).problem ?? null,
+    earlier,
+    // The problem, when it didn't start. `other` starts that skill instead,
+    // as Build it does from a groom run; the run it ended joins `earlier`.
+    start: async (isBillingAccepted: boolean, other: RunnableSkill = skill) => {
+      const before = shown
+      const { problem } = await send(`${base}/runs`, { skill: other, idea, isBillingAccepted })
+
+      if (problem === undefined && before !== null && before.skill !== other) {
+        invalidate()
+      }
+
+      return problem ?? null
+    },
+    // Allows or denies a permission prompt of the turn at work.
+    permit: (run: SkillRun, prompt: string, allow: boolean) => tell('permit', { id: run.id, prompt, allow }),
     stop: (run: SkillRun) => tell('stop', { id: run.id }),
     // Tries a turn that was cut off or failed again. The problem, when nothing was started.
     retry: async (run: SkillRun, isBillingAccepted: boolean) => (await send(`${path}/retry`, { id: run.id, round: run.turns.length, isBillingAccepted })).problem ?? null,
@@ -364,6 +384,20 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     answer: (run: SkillRun, answers: Answer[], isBillingAccepted: boolean) => next('answer', { id: run.id, round: run.turns.length, answers, isBillingAccepted }),
     // What the user says instead, with the answers given so far.
     reply: (run: SkillRun, text: string, answers: Drafts, isBillingAccepted: boolean) => next('reply', { id: run.id, round: run.turns.length, text, answers, isBillingAccepted }),
+    // Keeps a file the user pasted or dropped with the run. The attachment,
+    // or why it wasn't kept, in words.
+    attach: async (run: SkillRun, file: File): Promise<Attachment | { error: string }> => {
+      try {
+        const answer = await fetch(`${path}/attachments/${run.id}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name) }, body: file })
+        const result = (await answer.json()) as { attachment: Attachment } | { error: string }
+
+        return 'attachment' in result ? result.attachment : { error: result.error }
+      } catch (failure) {
+        return { error: `${file.name} wasn't attached: ${failure instanceof Error ? failure.message : String(failure)}` }
+      }
+    },
+    // Where an attachment of the run opens.
+    attachmentHref: (run: SkillRun, attachment: Attachment) => `${path}/attachments/${run.id}/${attachment.id}`,
     // A groom run's stage step at the Round on screen: Write the spec or
     // Break into tickets, or Approve on the draft or the board. The billing
     // question, when the server asks it first.
@@ -371,8 +405,8 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     // What the user says in the Side chat: sent at once with the open
     // Round's drafts, or queued by the server while a turn works. Whether it
     // was taken, or the billing question when the server asks it first.
-    say: async (run: SkillRun, text: string, answers: Drafts, isBillingAccepted: boolean): Promise<StartProblem | boolean> => {
-      const { problem } = await send(`${path}/reply`, { id: run.id, round: run.turns.length, text, answers, isBillingAccepted })
+    say: async (run: SkillRun, text: string, answers: Drafts, isBillingAccepted: boolean, attachments: Attachment[] = []): Promise<StartProblem | boolean> => {
+      const { problem } = await send(`${path}/reply`, { id: run.id, round: run.turns.length, text, answers, isBillingAccepted, ...(attachments.length === 0 ? {} : { attachments }) })
 
       if (problem === undefined) {
         return true

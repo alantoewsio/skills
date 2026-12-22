@@ -12,7 +12,8 @@ import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotF
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
 import { SKILLS } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
-import { createRuns, parseAnswers, parseAside, parseDrafts, parseRetry, parseStart, parseStep } from './runs.ts'
+import { ATTACHMENT_MOST, attachmentProblem } from './shared.ts'
+import { createRuns, parseAnswers, parseAside, parseDrafts, parsePermit, parseRetry, parseStart, parseStep } from './runs.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
 
 export const COOKIE = 'dev_skills_ui'
@@ -48,6 +49,38 @@ const readBody = async (request: IncomingMessage): Promise<unknown> => {
   const text = Buffer.concat(chunks).toString('utf8')
 
   return text === '' ? {} : JSON.parse(text)
+}
+
+// A file's bytes, up to `most`; null when there are more.
+const readBytes = async (request: IncomingMessage, most: number): Promise<Buffer | null> => {
+  const chunks: Buffer[] = []
+  let size = 0
+
+  for await (const chunk of request) {
+    size += (chunk as Buffer).length
+    if (size > most) {
+      // The rest is read and dropped, so the answer reaches the browser.
+      continue
+    }
+
+    chunks.push(chunk as Buffer)
+  }
+
+  return size > most ? null : Buffer.concat(chunks)
+}
+
+// The name a file was given in the browser, as the user sees it: no folder,
+// no control characters, and not too long to show.
+const fileName = (raw: string | string[] | undefined): string => {
+  let name = ''
+
+  try {
+    name = decodeURIComponent(String(raw ?? ''))
+  } catch {
+    name = String(raw ?? '')
+  }
+
+  return (name.split(/[\\/]/).at(-1) ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(-120) || 'file'
 }
 
 // A Skill run that was replaced (null), or a Round that was answered or ended
@@ -236,6 +269,33 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return reply(200, await runs.read(entry, idea))
       }
 
+      // A file the user pastes or drops, for the run named next.
+      if (method === 'POST' && verb === 'attachments' && parts.length === 7) {
+        const name = fileName(request.headers['x-file-name'])
+        const bytes = await readBytes(request, ATTACHMENT_MOST)
+        const kept = bytes === null ? { problem: attachmentProblem(name, ATTACHMENT_MOST + 1) ?? '', isTooBig: true } : await runs.attach(entry, idea, parts[6] ?? '', name, bytes)
+
+        if (kept === null || kept === 'stale') {
+          return noLonger(kept)
+        }
+
+        return 'problem' in kept ? reply(kept.isTooBig ? 413 : 415, { error: kept.problem }) : reply(200, { attachment: kept })
+      }
+
+      // One the user opens from its thumbnail. Text is shown as text, never run.
+      if (method === 'GET' && verb === 'attachments' && parts.length === 8) {
+        const file = await runs.attachment(entry, idea, parts[6] ?? '', parts[7] ?? '')
+
+        return file === null
+          ? reply(404, { error: 'No such attachment.' })
+          : {
+              status: 200,
+              body: file.body,
+              type: file.type.startsWith('image/') || file.type === 'application/pdf' ? file.type : 'text/plain; charset=utf-8',
+              headers: { 'content-disposition': 'inline', 'content-security-policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; object-src 'self'; frame-ancestors 'self'" },
+            }
+      }
+
       if (method === 'POST' && verb === 'answer') {
         const given = parseAnswers(await readBody(request))
         const run = given === null ? 'incomplete' : await runs.answer(entry, idea, given)
@@ -279,6 +339,18 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         const run = await runs.retry(entry, idea, given)
 
         return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+      }
+
+      if (method === 'POST' && verb === 'permit') {
+        const given = parsePermit(await readBody(request))
+
+        if (given === null) {
+          return reply(400, { error: 'A permission answer names the run, its prompt, and whether you allow it.' })
+        }
+
+        const run = await runs.permit(entry, idea, given)
+
+        return run === null || run === 'stale' ? noLonger(run) : reply(200, { run })
       }
 
       // A groom run's later stages: Write the spec and Break into tickets, and Approve on each.

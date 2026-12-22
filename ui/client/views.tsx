@@ -385,9 +385,13 @@ export const IssueRow = ({ issue }: { issue: IssueView }) => (
 const runBadge = ({ skill, state, round, unanswered }: UnfinishedRun): string | null =>
   skill === 'groom'
     ? `Grooming: Round ${round}, ${state === 'waiting' ? `${unanswered} unanswered` : state}`
-    : state === 'waiting'
-      ? 'needs your answer'
-      : null
+    : skill === 'build'
+      ? unanswered > 0
+        ? `Building: ${unanswered} to allow`
+        : `Building: ${state}`
+      : state === 'waiting'
+        ? 'needs your answer'
+        : null
 
 // The statuses /groom-idea grooms an Idea from: it asks first for a rejected one.
 export const GROOMABLE: ReadonlySet<IdeaStatus> = new Set(['new', 'planning', 'grooming', 'has-spec', 'has-tickets', 'rejected'])
@@ -411,7 +415,7 @@ export const IdeaRow = ({ idea, run, onOpenRun }: { idea: Idea; run?: Unfinished
           <span className="muted">added {idea.added}</span>
           {idea.linked.length > 0 && <span className="muted">→ {idea.linked.map(n => `#${n}`).join(', ')}</span>}
           {badge !== null &&
-            (run?.skill === 'groom' && onOpenRun !== undefined ? (
+            ((run?.skill === 'groom' || run?.skill === 'build') && onOpenRun !== undefined ? (
               <span className="badge sync-behind badge-open" title="Open the grooming" onClick={onOpenRun}>
                 {badge}
               </span>

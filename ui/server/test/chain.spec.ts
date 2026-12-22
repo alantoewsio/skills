@@ -80,7 +80,7 @@ test("a reply in another skill's format can't be used", async () => {
 })
 
 test('a skill the registry does not name is refused', async () => {
-  assert.equal((await start(await server(), { skill: 'build', idea: 42 })).status, 400)
+  assert.equal((await start(await server(), { skill: 'deploy', idea: 42 })).status, 400)
 })
 
 test('a run that goes on from the waiting one ends it and joins the chain after it', async () => {

@@ -19,6 +19,9 @@ export type Files = {
   read: (path: string) => Promise<string>
   // All or nothing: a server killed meanwhile leaves the old file.
   write: (path: string, text: string) => Promise<void>
+  // The same for a file's bytes, such as an attachment.
+  readBytes: (path: string) => Promise<Buffer>
+  writeBytes: (path: string, bytes: Buffer) => Promise<void>
   exists: (path: string) => Promise<boolean>
   // Every file under a folder, as full paths.
   list: (dir: string) => Promise<string[]>
@@ -75,20 +78,24 @@ const replace = async (from: string, to: string, tries = 10): Promise<void> => {
 
 let writes = 0
 
+const writeWhole = async (path: string, content: string | Buffer): Promise<void> => {
+  await mkdir(dirname(path), { recursive: true })
+  writes += 1
+  const next = `${path}.${process.pid}-${writes}.tmp`
+
+  try {
+    await writeFile(next, content)
+    await replace(next, path)
+  } finally {
+    await rm(next, { force: true })
+  }
+}
+
 export const realFiles: Files = {
   read: path => readFile(path, 'utf8'),
-  write: async (path, text) => {
-    await mkdir(dirname(path), { recursive: true })
-    writes += 1
-    const next = `${path}.${process.pid}-${writes}.tmp`
-
-    try {
-      await writeFile(next, text, 'utf8')
-      await replace(next, path)
-    } finally {
-      await rm(next, { force: true })
-    }
-  },
+  write: (path, text) => writeWhole(path, text),
+  readBytes: path => readFile(path),
+  writeBytes: (path, bytes) => writeWhole(path, bytes),
   exists: async path => {
     try {
       await stat(path)

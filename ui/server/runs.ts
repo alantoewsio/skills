@@ -14,6 +14,7 @@ import type { Deps } from './deps.ts'
 import type { Harness, PermissionAsk, RunningTurn, TurnEnd, TurnRequest } from './harness.ts'
 import { harnessOf, harnessStatuses } from './harness-list.ts'
 import { changesOf, revise } from './lookups.ts'
+import { serialPerKey } from './serial.ts'
 import { checksOf, checksText, failing, mergeBuild } from './merge.ts'
 import type { MergeEnd } from './merge.ts'
 import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
@@ -512,23 +513,17 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // The ended runs before each file's latest, oldest first, as last read or
   // started. They never change, so a save writes them as they are.
   const chains = new Map<string, SkillRun[]>()
-  const queues = new Map<string, Promise<unknown>>()
-  const saves = new Map<string, Promise<unknown>>()
+  // What changes an Idea's run, and the saves of its file, each go one at
+  // a time per file.
+  const perIdea = serialPerKey()
+  const saves = serialPerKey()
   // The server is stopping, so no turn starts any more.
   let isClosing = false
   const now = () => deps.now().toISOString()
 
   // What starts, answers or ends an Idea's run goes one at a time, so of two
   // clicks at once the second finds what the first did.
-  const inOrder = <T>(path: string, work: () => Promise<T>): Promise<T> => {
-    const mine = (queues.get(path) ?? Promise.resolve()).then(work)
-    const settled = mine.catch(() => undefined)
-
-    queues.set(path, settled)
-    void settled.then(() => queues.get(path) === settled && queues.delete(path))
-
-    return mine
-  }
+  const inOrder = <T>(path: string, work: () => Promise<T>): Promise<T> => perIdea.run(path, work)
 
   // A saved run names a skill of the registry, so it has an entry.
   const entryOf = (run: Pick<SkillRun, 'skill'>): SkillEntry => {
@@ -544,14 +539,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // Saves of one run go out in order, so the newest is what stays.
   const save = (path: string, run: SkillRun): Promise<void> => {
     const text = `${JSON.stringify({ version: 1, run, earlier: chains.get(path) ?? [] }, null, 2)}\n`
-    const mine = (saves.get(path) ?? Promise.resolve()).then(() => deps.files.write(path, text))
 
-    saves.set(
-      path,
-      mine.catch(() => undefined),
-    )
-
-    return mine
+    return saves.run(path, () => deps.files.write(path, text))
   }
 
   // A file that is there but can't be used is told apart from none at all.
@@ -571,7 +560,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       return { run: working.run, earlier: chains.get(path) ?? [], problem: null }
     }
 
-    await saves.get(path)
+    await saves.idle(path)
     const chain = await readSaved(path, idea)
 
     if (chain === 'damaged') {
@@ -2280,7 +2269,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       }),
       ...[...looking.values()].flatMap(mine => [...mine.values()].map(running => running.stop())),
     ])
-    await Promise.allSettled([...queues.values(), ...saves.values()])
+    await Promise.all([perIdea.allIdle(), saves.allIdle()])
   }
 
   // A Build's lines, counted now. One count at a time per run; a count git

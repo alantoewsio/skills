@@ -451,6 +451,7 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .proto-page.is-rejected { opacity: .6; }
 
 /* UAT: Build and launch, and Merge PR (#86) */
+.launch-argv { margin: 6px 0; padding: 6px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
 .launch-log { max-height: 260px; overflow: auto; margin: 6px 0; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
 .uat-checks { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
 .uat-check.is-fail .badge, .uat-check.is-cancel .badge { color: var(--bad); border-color: var(--bad); }

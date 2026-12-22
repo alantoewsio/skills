@@ -6,6 +6,7 @@
 import { join } from 'node:path'
 
 import type { Deps } from './deps.ts'
+import { repoOf } from './registry.ts'
 import type { Entry } from './registry.ts'
 import type { UatPlan, UatRead, UatResult, UatStep } from './types.ts'
 
@@ -128,7 +129,6 @@ export const markStep = (body: string, n: number, result: UatResult, note: strin
 
 export const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
-const repoOf = (entry: Entry): string => `${entry.owner}/${entry.repo}`
 
 const failed = (stderr: string, what: string): string => `${what} (${stderr.trim() || 'gh failed'})`
 

@@ -19,7 +19,7 @@ const REGISTRY: SkillRegistry = {
   ...SKILLS,
   draft: {
     ...SKILLS.check,
-    skill: 'draft-idea',
+    skill: 'to-spec-idea',
     args: ({ idea }) => `${idea} --draft`,
     readCommands: () => [['git', 'status']],
     reply: {
@@ -33,7 +33,7 @@ const REGISTRY: SkillRegistry = {
     },
     follows: [],
   },
-  publish: { ...SKILLS.check, skill: 'publish-idea', follows: ['draft'] },
+  publish: { ...SKILLS.check, skill: 'to-tickets-idea', follows: ['draft'] },
 }
 
 const server = () => fake({ files: projectFiles(ON), answers: answers(), skills: REGISTRY })
@@ -58,7 +58,7 @@ test('a skill beyond Check runs with its own skill, read commands and reply form
   const value = (name: string) => argv[argv.indexOf(name) + 1] ?? ''
   const tool = (JSON.parse(value('--mcp-config')) as { mcpServers: Record<string, { args: string[] }> }).mcpServers['dev-skills']
 
-  assert.match(input, /draft-idea/)
+  assert.match(input, /to-spec-idea/)
   assert.match(input, /42 --draft/)
   assert.equal(value('--append-system-prompt'), 'Reply with a draft.')
   assert.deepEqual(JSON.parse(value('--json-schema')), DRAFT_SCHEMA)

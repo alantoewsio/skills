@@ -16,6 +16,9 @@ export type Entry = {
   lastUsedAt: string
 }
 
+// The project's GitHub repo as gh names it: owner/name.
+export const repoOf = (entry: Pick<Entry, 'owner' | 'repo'>): string => `${entry.owner}/${entry.repo}`
+
 export type Registry = { projects: Entry[] }
 
 export const registryPath = (dataDir: string): string => join(dataDir, 'ui-registry.json')

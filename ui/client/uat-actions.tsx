@@ -1,7 +1,9 @@
 // The UAT stage's Build and launch and Merge PR (Stage panels Interaction
-// spec, on Idea #8; ticket #86). Build and launch runs the project's launch
-// config from the Build's worktree and shows what it prints, with Stop; with
-// none it offers to set up a launch command. Merge PR asks first, merges only
+// spec, on Idea #8; ticket #86). Build and launch shows the words it runs,
+// runs the project's launch config from the Build's worktree and shows what
+// it prints, with Stop; with none it offers to set up a launch command. A
+// config only the Build's worktree declares (the Build may have written it)
+// runs only once the user confirms its words. Merge PR asks first, merges only
 // when the checks pass, and shows failing checks with an offer to send them
 // back to Build. Built from the app's Button and Modal, ui-sdk's Field and
 // Input, and AlertDialog as the flyout's Stop uses it.
@@ -12,9 +14,53 @@ import { Input } from '@ui-sdk/react/input'
 
 import { useLaunch } from './api.ts'
 import { Button, Modal } from './components.tsx'
-import type { Launch, MergeProblem, PrCheck, SkillRun } from '../server/types.ts'
+import type { Launch, LaunchConfig, MergeProblem, PrCheck, SkillRun } from '../server/types.ts'
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
+
+// A command's words as one line, quoted the way a saved command is read:
+// a word with a space or a quote in it goes in the other kind of quotes.
+export const commandLine = (argv: readonly string[]): string =>
+  argv.map(word => (word !== '' && !/[\s"']/.test(word) ? word : word.includes('"') ? `'${word}'` : `"${word}"`)).join(' ')
+
+const SOURCE_TEXT: Record<LaunchConfig['source'], string> = {
+  'launch.json': "from the project's .claude/launch.json",
+  settings: 'as saved for this project',
+  build: "from the Build's worktree's .claude/launch.json",
+}
+
+// Asks the user to confirm the words of a config the Build declared.
+function ConfirmLaunch({ config, open, onOpenChange, onConfirm }: { config: LaunchConfig; open: boolean; onOpenChange: (open: boolean) => void; onConfirm: () => void }) {
+  return (
+    <AlertDialog
+      open={open}
+      onOpenChange={(isOpen, details) => {
+        onOpenChange(isOpen)
+
+        if (!isOpen && details.returnValue === 'confirm') {
+          onConfirm()
+        }
+      }}
+    >
+      <AlertDialogBackdrop className="backdrop" />
+      <AlertDialogContent className="dialog">
+        <AlertDialogTitle className="dialog-title">Launch what the Build declared?</AlertDialogTitle>
+        <AlertDialogDescription>
+          Only the Build's worktree declares this launch config, so the Build may have written it. It runs outside any sandbox, with no further prompt:
+        </AlertDialogDescription>
+        <pre className="launch-argv">
+          <code>{commandLine(config.argv)}</code>
+        </pre>
+        <div className="dialog-actions">
+          <AlertDialogClose className="btn">Not now</AlertDialogClose>
+          <AlertDialogClose className="btn btn-danger" value="confirm">
+            Launch these words
+          </AlertDialogClose>
+        </div>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
 
 const endLine = (launch: Launch): string =>
   launch.state === 'running' ? 'Running in the worktree.' : launch.code === null ? 'Stopped.' : launch.code === 0 ? 'Ended.' : `Ended with exit code ${launch.code}.`
@@ -58,14 +104,24 @@ function SetUpDialog({ open, onOpenChange, onSave }: { open: boolean; onOpenChan
 function BuildAndLaunch({ slug, idea, run }: { slug: string; idea: number; run: SkillRun }) {
   const { view, launch, stop, saveCommand } = useLaunch(slug, idea)
   const [isSettingUp, setSettingUp] = React.useState(false)
+  const [isConfirming, setConfirming] = React.useState(false)
   const config = view?.config ?? null
   const launched = view?.launch ?? null
   const isRunning = launched?.state === 'running'
+  const onLaunch = () => {
+    if (config === null) {
+      setSettingUp(true)
+    } else if (config.source === 'build') {
+      setConfirming(true)
+    } else {
+      void launch(run, config)
+    }
+  }
 
   return (
     <div className="uat-launch">
       <div className="stage-actions">
-        <Button className="btn btn-small btn-primary" disabled={view === null || isRunning} onClick={() => (config === null ? setSettingUp(true) : void launch(run))}>
+        <Button className="btn btn-small btn-primary" disabled={view === null || isRunning} onClick={onLaunch}>
           Build and launch
         </Button>
         {isRunning && (
@@ -79,9 +135,19 @@ function BuildAndLaunch({ slug, idea, run }: { slug: string; idea: number; run: 
           <p className="muted small">The project declares no launch config. Build and launch offers to set up a launch command.</p>
         ) : (
           <p className="muted small">
-            Runs <code>{config.name}</code> {config.source === 'launch.json' ? 'from .claude/launch.json' : 'as saved for this project'} in the Build's worktree.
+            Runs <code>{commandLine(config.argv)}</code> {SOURCE_TEXT[config.source]} in the Build's worktree.
           </p>
         ))}
+      {config?.source === 'build' && (
+        <p className="notice" role="note">
+          The project itself declares no launch config: the Build may have written it. Build and launch asks you to confirm its words first.
+        </p>
+      )}
+      {config !== null && config.build !== null && (
+        <p className="notice" role="note">
+          The Build's worktree declares other words in .claude/launch.json: <code>{commandLine(config.build)}</code>. They are not run.
+        </p>
+      )}
       {launched !== null && (
         <>
           <p className="muted small" role="status">
@@ -95,8 +161,13 @@ function BuildAndLaunch({ slug, idea, run }: { slug: string; idea: number; run: 
       <SetUpDialog
         open={isSettingUp}
         onOpenChange={setSettingUp}
-        onSave={async command => (await saveCommand(command)) && (await launch(run))}
+        onSave={async command => {
+          const saved = await saveCommand(command)
+
+          return saved !== null && (await launch(run, saved))
+        }}
       />
+      {config !== null && <ConfirmLaunch config={config} open={isConfirming} onOpenChange={setConfirming} onConfirm={() => void launch(run, config, true)} />}
     </div>
   )
 }
@@ -117,7 +188,7 @@ function MergeButton({ pr, isPending, onMerge }: { pr: number; isPending: boolea
       <AlertDialogContent className="dialog">
         <AlertDialogTitle className="dialog-title">Merge pull request #{pr}?</AlertDialogTitle>
         <AlertDialogDescription>
-          It merges only if its checks pass, by the repo's default merge method. Then its branch and the Build's worktree are deleted, and the Idea moves to done.
+          It merges only if its checks pass, at the commit they ran on, by the first merge method the repo allows. Then its branch and the Build's worktree are deleted, and the Idea moves to done.
         </AlertDialogDescription>
         <div className="dialog-actions">
           <AlertDialogClose className="btn">Not yet</AlertDialogClose>

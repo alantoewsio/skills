@@ -150,7 +150,7 @@ test('a groom run that would be billed to an API key asks first, as Check does',
 
 test('the tokens of the runs earlier in the Idea’s chain count too, each for its own stage', async () => {
   // A Build that goes on from grooming, as the Build ticket's will.
-  const skills = { ...SKILLS, build: { ...SKILLS.check, skill: 'implement-idea', follows: ['groom'], stage: 'build' as const } }
+  const skills = { ...SKILLS, build: { ...SKILLS.check, skill: 'implement-idea' as const, follows: ['groom'], stage: 'build' as const } }
   const on = await fake({ files: projectFiles(ON), answers: answers(), skills })
 
   await runOf(await start(on, { skill: 'groom', idea: 42 }))

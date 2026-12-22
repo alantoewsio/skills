@@ -217,6 +217,10 @@ export const prsForIdea = (prs: readonly PR[], id: number, linked: readonly numb
     .map(({ pr, via }) => ({ number: pr.number, via }))
 }
 
+// The skill that builds an Idea: through its spec when it links one,
+// else from the Idea alone.
+export const implementSkill = (linked: readonly number[]): 'implement-spec-idea' | 'implement-idea' => (linked.length === 1 ? 'implement-spec-idea' : 'implement-idea')
+
 // The skill commands that move an Idea on, offered to copy; status changes
 // and merges stay with their skills.
 export const ideaCommands = (id: number, status: IdeaStatus, linked: readonly number[]): string[] => {
@@ -229,13 +233,13 @@ export const ideaCommands = (id: number, status: IdeaStatus, linked: readonly nu
     case 'has-spec':
       return [`/to-tickets-idea ${id}`, `/implement-idea ${id}`, `/reject-idea ${id}`]
     case 'has-tickets':
-      return [linked.length === 1 ? `/implement-spec-idea ${id}` : `/implement-idea ${id}`, `/reject-idea ${id}`]
+      return [`/${implementSkill(linked)} ${id}`, `/reject-idea ${id}`]
     case 'development':
-      return [linked.length === 1 ? `/implement-spec-idea ${id}` : `/implement-idea ${id}`]
+      return [`/${implementSkill(linked)} ${id}`]
     // From `uat`, plan the acceptance test, or build again, which takes the
     // Idea back to `development`.
     case 'uat':
-      return [`/to-uat-plan-idea ${id}`, linked.length === 1 ? `/implement-spec-idea ${id}` : `/implement-idea ${id}`]
+      return [`/to-uat-plan-idea ${id}`, `/${implementSkill(linked)} ${id}`]
     default:
       return []
   }

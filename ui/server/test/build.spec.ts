@@ -16,7 +16,7 @@ import { fake, registryWith, when } from './harness.ts'
 import { install } from './real-programs.ts'
 import type { Fake } from './harness.ts'
 import { TICKETS_ROUND_1, TICKETS_SUMMARY } from './grilling-rounds.ts'
-import { answers, idea, read, result, runOf, server, SETTINGS, settled, start, tell } from './run-driver.ts'
+import { answers, idea, read, result, runOf, server, SETTINGS, settled, start, tell, use } from './run-driver.ts'
 import type { RunsOverview, SkillRun } from '../types.ts'
 
 const SPEC = idea({ body: 'Score: 3\nLinked: #65\n\nWork offline.' })
@@ -113,7 +113,8 @@ test('a permission prompt shows as a question, and the answer goes back to the h
   const [prompt] = asked.turns.at(-1)?.prompts ?? []
 
   assert.equal(asked.state, 'working')
-  assert.deepEqual({ id: prompt?.id, tool: prompt?.tool, text: prompt?.text, answer: prompt?.answer }, { id: 'p1', tool: 'Bash', text: 'Run the tests: npm test', answer: null })
+  // The command itself comes first; the agent's own words for it are kept apart.
+  assert.deepEqual({ id: prompt?.id, tool: prompt?.tool, text: prompt?.text, said: prompt?.said, answer: prompt?.answer }, { id: 'p1', tool: 'Bash', text: 'npm test', said: 'Run the tests', answer: null })
   assert.deepEqual((await overview(on)).unfinished, [{ idea: 42, state: 'working', skill: 'build', round: 1, unanswered: 1 }])
 
   const allowed = await runOf(await permit(on, { id: run.id, prompt: 'p1', allow: true }))
@@ -133,8 +134,31 @@ test('a permission prompt shows as a question, and the answer goes back to the h
   const response = JSON.parse(on.programs[0]?.written.at(-1) ?? '') as { response: { response: { behavior: string; message: string } } }
 
   assert.equal(denied.turns.at(-1)?.prompts?.[1]?.text, 'src/offline.ts')
+  // A write shows what it writes, not only where.
+  assert.deepEqual(denied.turns.at(-1)?.prompts?.[1]?.edits, [{ path: 'src/offline.ts', before: '', after: 'x' }])
   assert.equal(response.response.response.behavior, 'deny')
   assert.match(response.response.response.message, /denied/)
+})
+
+test('an Edit prompt shows each replacement as before and after, and a MultiEdit every one of them', async () => {
+  const on = await server()
+
+  await start(on, { skill: 'build', idea: 42 })
+  on.programs[0]?.print(
+    { type: 'system', subtype: 'init', session_id: 'talk-1' },
+    ASK('p1', 'Edit', { file_path: 'src/a.ts', old_string: 'const a = 1', new_string: 'const a = 2' }),
+    ASK('p2', 'MultiEdit', { file_path: 'src/b.ts', edits: [{ old_string: 'x', new_string: 'y' }, { old_string: 'p', new_string: 'q' }] }),
+    ASK('p3', 'Bash', { command: 'rm -rf build' }),
+  )
+  const asked = await until(on, one => (one.turns.at(-1)?.prompts ?? []).length === 3)
+  const [edit, multi, bash] = asked.turns.at(-1)?.prompts ?? []
+
+  assert.deepEqual({ text: edit?.text, edits: edit?.edits }, { text: 'src/a.ts', edits: [{ path: 'src/a.ts', before: 'const a = 1', after: 'const a = 2' }] })
+  assert.deepEqual(multi?.edits, [
+    { path: 'src/b.ts', before: 'x', after: 'y' },
+    { path: 'src/b.ts', before: 'p', after: 'q' },
+  ])
+  assert.deepEqual({ text: bash?.text, said: bash?.said, edits: bash?.edits }, { text: 'rm -rf build', said: undefined, edits: undefined })
 })
 
 test('a permission answer that is not a yes or a no, or names no prompt, is refused', async () => {
@@ -303,7 +327,7 @@ test('with the stand-in Claude, a Build asks for each permission in the page and
   const run = await runOf(await start(on, { skill: 'build', idea: 42 }))
   const first = await until(on, one => (one.turns[0]?.prompts ?? []).length === 1)
 
-  assert.equal(first.turns[0]?.prompts?.[0]?.text, 'Run the tests: npm test')
+  assert.deepEqual({ text: first.turns[0]?.prompts?.[0]?.text, said: first.turns[0]?.prompts?.[0]?.said }, { text: 'npm test', said: 'Run the tests' })
   await runOf(await permit(on, { id: run.id, prompt: 'perm-0', allow: true }))
   const second = await until(on, one => (one.turns[0]?.prompts ?? []).length === 2)
 
@@ -317,6 +341,45 @@ test('with the stand-in Claude, a Build asks for each permission in the page and
   assert.equal(seen.message.message.content, '/dev-skills:implement-idea 42')
   assert.deepEqual(seen.answers.map(one => one.response.response.behavior), ['allow', 'deny'])
   assert.equal(seen.cwd.replaceAll('\\', '/').toLowerCase(), run.worktree?.path.toLowerCase())
+})
+
+// The dashboard's running agents (#83): the run's main agent plus each
+// sub-agent it starts, from its Task (or Agent) tool call to that call's
+// result.
+const toolResult = (id: string) => ({ type: 'user', session_id: 'talk-1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'done' }] } })
+
+test("a Build's sub-agents show as running from their Task call to its result, with their label", async () => {
+  const on = await server()
+
+  await start(on, { skill: 'build', idea: 42 })
+  on.programs[0]?.print(
+    { type: 'system', subtype: 'init', session_id: 'talk-1' },
+    use('toolu_a', 'Task', { description: 'Write the offline tests', subagent_type: 'general-purpose', prompt: 'Write them.' }),
+    use('toolu_b', 'Agent', { subagent_type: 'Explore', prompt: 'Find the store.' }),
+    use('toolu_c', 'Bash', { command: 'npm test' }),
+  )
+  const started = await until(on, one => (one.turns.at(-1)?.agents ?? []).length === 2)
+
+  assert.deepEqual(
+    started.turns.at(-1)?.agents?.map(({ id, label, endedAt }) => ({ id, label, endedAt })),
+    [
+      { id: 'toolu_a', label: 'Write the offline tests', endedAt: null },
+      { id: 'toolu_b', label: 'Explore', endedAt: null },
+    ],
+  )
+  assert.ok(started.turns.at(-1)?.agents?.every(one => one.startedAt === '2026-12-17T12:00:00.000Z'))
+
+  on.programs[0]?.print(toolResult('toolu_a'), toolResult('toolu_c'))
+  const one = await until(on, run => (run.turns.at(-1)?.agents ?? []).filter(agent => agent.endedAt === null).length === 1)
+
+  assert.equal(one.turns.at(-1)?.agents?.find(agent => agent.endedAt === null)?.id, 'toolu_b')
+
+  // A turn that ends, ends its sub-agents with it.
+  on.programs[0]?.print(result(DONE))
+  on.programs[0]?.end()
+  const done = await settled(on)
+
+  assert.ok(done.turns.at(-1)?.agents?.every(agent => agent.endedAt !== null))
 })
 
 test("a Build's tokens count under the Build stage", async () => {

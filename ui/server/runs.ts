@@ -4,30 +4,33 @@
 // its latest, is unfinished. A run is saved after every change, so a reload, a
 // second tab or the next server reads the same one.
 
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
-import { afterBuildTurn, buildWorktree, countLines, LINES_EVERY_MS, projectKey } from './build.ts'
-import { asListed } from './commands.ts'
-import type { Command } from './commands.ts'
+import { afterBuildTurn, buildWorktree, countLines, LINES_EVERY_MS } from './build.ts'
 import type { Deps } from './deps.ts'
-import type { Harness, RunningTurn, TurnEnd, TurnRequest } from './harness.ts'
+import type { Harness, PermissionAsk, RunningTurn, TurnEnd } from './harness.ts'
 import { harnessOf, harnessStatuses } from './harness-list.ts'
 import { changesOf, revise } from './lookups.ts'
-import { checksOf, checksText, failing, mergeBuild } from './merge.ts'
-import type { MergeEnd } from './merge.ts'
+import { serialPerKey } from './serial.ts'
+import { createUatStage } from './run-uat.ts'
 import { ideaLabels, loadIdea, releasesRepo } from './project.ts'
 import type { FoundIdea } from './project.ts'
+import { repoOf } from './registry.ts'
 import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
-import { ANSWER_LENGTH, ATTACHMENT_MOST, attachmentProblem, attachmentType, boardOf, isImageType, prototypeBranch, prototypeFolder, prototypesOf, specOf } from './shared.ts'
+import { attachmentProblem, attachmentType, boardOf, isImageType, prototypeBranch, prototypeFolder, prototypesOf, specOf } from './shared.ts'
 import { addTokens, NO_TOKENS, stageTokens } from './tokens.ts'
-import { failuresInWords, readPlan } from './uat.ts'
 import { readSettings } from './settings.ts'
-import { isAsChanged, isRunnable, singleStatus, skillOf, SKILLS, specCommands, statusCommands, ticketCommands } from './skills.ts'
+import { isAsChanged, singleStatus, SKILLS, specCommands, ticketCommands } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
 import type { LookupRequest } from './reply.ts'
-import type { Answer, Attachment, DocEdit, DocsLanding, Draft, Drafts, EditWritten, HarnessId, IdeaState, Lookup, PageWritten, PrototypePage, PrototypesKept, RunnableSkill, RunRead, RunStage, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
+import type { Answer, Attachment, DocsLanding, EditWritten, HarnessId, IdeaState, Lookup, PageWritten, PrototypePage, PrototypesKept, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
+import { ATTACHMENT_ID, withFiles } from './run-requests.ts'
+import type { AnswerRequest, AsideRequest, DraftRequest, PermitRequest, RetryRequest, StartRequest, StepRequest } from './run-requests.ts'
+import type { Plan } from './run-input.ts'
+import { draftFor, inputOf, isFor, isSameIdea, noneOf, stageOfStep, stateOf, whereAt } from './run-input.ts'
+import { edited, filesOf, folderOf, isDocEdit, isStatusChange, pathOf, RUN_ID, sentFiles, worktreeOf } from './run-files.ts'
 
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 const STEPS_KEPT = 500
@@ -35,467 +38,8 @@ const STEP_TEXT_KEPT = 1_000
 
 export const isEnded = (run: SkillRun): boolean => FINAL.includes(run.state)
 
-export type StartRequest = {
-  skill: RunnableSkill
-  idea: number
-  // The user has agreed to a run that is not billed to their subscription.
-  isBillingAccepted: boolean
-}
-
-// Exactly these fields: a request that carries anything else, such as a
-// prompt or a command, is refused rather than partly read.
-export const parseStart = (raw: unknown, skills: SkillRegistry = SKILLS): StartRequest | null => {
-  if (typeof raw !== 'object' || raw === null) {
-    return null
-  }
-
-  const { skill, idea, isBillingAccepted = false, ...rest } = raw as Record<string, unknown>
-
-  return Object.keys(rest).length === 0 && isRunnable(skill, skills) && Number.isSafeInteger(idea) && (idea as number) > 0 && typeof isBillingAccepted === 'boolean'
-    ? { skill, idea: idea as number, isBillingAccepted }
-    : null
-}
-
-export type DraftRequest = { id: string; round: number; answers: Drafts }
-// A request that starts a turn. `isBillingAccepted` is as in StartRequest,
-// and holds for the rest of the run.
-type Billed = { isBillingAccepted: boolean }
-export type AnswerRequest = { id: string; round: number; answers: Answer[] } & Billed
-export type AsideRequest = DraftRequest & { text: string; attachments: Attachment[] } & Billed
-export type RetryRequest = { id: string; round: number } & Billed
-export type StepRequest = { id: string; round: number } & Billed
-
-// The user's yes to billing, and the rest of the request; null when the yes
-// isn't a yes or a no.
-const billedOf = (raw: unknown): { isBillingAccepted: boolean; rest: Record<string, unknown> } | null => {
-  if (typeof raw !== 'object' || raw === null) {
-    return null
-  }
-
-  const { isBillingAccepted = false, ...rest } = raw as Record<string, unknown>
-
-  return typeof isBillingAccepted === 'boolean' ? { isBillingAccepted, rest } : null
-}
-
-// What the user typed, trimmed; null when it is empty or too long.
-const parseText = (raw: unknown): string | null => (typeof raw === 'string' && raw.trim() !== '' && raw.length <= ANSWER_LENGTH ? raw.trim() : null)
-
-// The most files one answer or aside may carry.
-const ATTACHMENTS_MOST = 20
-
-// An attachment's id is the name the server stored it under: random, with
-// the extension that gave its type, so it never leads out of its folder.
-const ATTACHMENT_ID = /^[0-9a-f]{16}\.[a-z0-9]{1,12}$/
-
-const parseAttachment = (raw: unknown): Attachment | null => {
-  if (typeof raw !== 'object' || raw === null) {
-    return null
-  }
-
-  const { id, name, type, size, ...rest } = raw as Record<string, unknown>
-
-  return Object.keys(rest).length === 0 &&
-    typeof id === 'string' &&
-    ATTACHMENT_ID.test(id) &&
-    type === attachmentType(id) &&
-    typeof name === 'string' &&
-    name !== '' &&
-    name.length <= 200 &&
-    Number.isSafeInteger(size) &&
-    (size as number) >= 0 &&
-    (size as number) <= ATTACHMENT_MOST
-    ? { id, name, type: type as string, size: size as number }
-    : null
-}
-
-// The files given with an answer or an aside; none when the field is left out.
-const parseAttachments = (raw: unknown): Attachment[] | null => {
-  if (raw === undefined) {
-    return []
-  }
-
-  const all = Array.isArray(raw) && raw.length <= ATTACHMENTS_MOST ? raw.map(parseAttachment) : [null]
-
-  return all.every(one => one !== null) ? all : null
-}
-
-// Text and files, without the field for files when there are none.
-const withFiles = <T extends object>(answer: T, attachments: Attachment[]): T & { attachments?: Attachment[] } => (attachments.length === 0 ? answer : { ...answer, attachments })
-
-const parseAnswer = (raw: unknown): Answer | null => {
-  if (typeof raw !== 'object' || raw === null) {
-    return null
-  }
-
-  const { kind, ...rest } = raw as Record<string, unknown>
-  const fields = Object.keys(rest).join()
-
-  if (kind === 'accepted') {
-    return fields === '' ? { kind } : null
-  }
-
-  if (kind === 'choice') {
-    return fields === 'choice' && Number.isSafeInteger(rest.choice) && (rest.choice as number) >= 0 ? { kind, choice: rest.choice as number } : null
-  }
-
-  const { text: typed, attachments: files, ...other } = rest
-  const attachments = parseAttachments(files)
-  // Files alone are an answer too.
-  const text = attachments !== null && attachments.length > 0 && typeof typed === 'string' && typed.trim() === '' ? '' : parseText(typed)
-
-  return kind === 'text' && Object.keys(other).length === 0 && text !== null && attachments !== null ? withFiles({ kind: 'text' as const, text }, attachments) : null
-}
-
-// The same, or an acceptance that keeps the text and files given before it, hidden.
-const parseDraft = (raw: unknown): Draft | null => {
-  if (typeof raw === 'object' && raw !== null && (raw as Record<string, unknown>).kind === 'accepted' && 'hidden' in raw) {
-    const { kind, hidden, attachments: files, ...rest } = raw as Record<string, unknown>
-    const attachments = parseAttachments(files)
-
-    return Object.keys(rest).length === 0 && typeof hidden === 'string' && hidden.length <= ANSWER_LENGTH && attachments !== null ? withFiles({ kind: 'accepted' as const, hidden }, attachments) : null
-  }
-
-  return parseAnswer(raw)
-}
-
-// The Round it is about, and what is given for each question so far. What an
-// acceptance means is read from the saved question, never from the request.
-export const parseDrafts = (raw: unknown): DraftRequest | null => {
-  if (typeof raw !== 'object' || raw === null) {
-    return null
-  }
-
-  const { id, round, answers, ...rest } = raw as Record<string, unknown>
-
-  if (Object.keys(rest).length > 0 || typeof id !== 'string' || !Number.isSafeInteger(round) || !Array.isArray(answers)) {
-    return null
-  }
-
-  const drafts = answers.map(parseDraft)
-
-  return drafts.some((draft, index) => draft === null && answers[index] !== null) ? null : { id, round: round as number, answers: drafts }
-}
-
-const isSendable = (draft: Draft | null): draft is Answer => draft !== null && !('hidden' in draft)
-
-// The same, with no question left out, and no hidden text: what is sent is
-// only what the user sees.
-export const parseAnswers = (raw: unknown): AnswerRequest | null => {
-  const billed = billedOf(raw)
-  const given = billed === null ? null : parseDrafts(billed.rest)
-
-  return billed === null || given === null || !given.answers.every(isSendable) ? null : { ...given, answers: given.answers, isBillingAccepted: billed.isBillingAccepted }
-}
-
-// The same as drafts, with what the user says instead of finishing.
-export const parseAside = (raw: unknown): AsideRequest | null => {
-  const billed = billedOf(raw)
-
-  if (billed === null) {
-    return null
-  }
-
-  const { text: typed, attachments: files, ...rest } = billed.rest
-  const attachments = parseAttachments(files)
-  const text = attachments !== null && attachments.length > 0 && typeof typed === 'string' && typed.trim() === '' ? '' : parseText(typed)
-  const given = parseDrafts(rest)
-
-  return text === null || given === null || attachments === null ? null : { ...given, text, attachments, isBillingAccepted: billed.isBillingAccepted }
-}
-
-// The turn to try again. Loosely read, as stop and decline are: it names a
-// run and a Round, and nothing in it reaches the agent.
-export const parseRetry = (raw: unknown): RetryRequest | null => {
-  const billed = billedOf(raw ?? {})
-
-  return billed === null ? null : { id: String(billed.rest.id), round: Number(billed.rest.round), isBillingAccepted: billed.isBillingAccepted }
-}
-
-// A stage step of a groom run, such as Break into tickets or Approve: the
-// run and the Round it was clicked at, and nothing else.
-export const parseStep = (raw: unknown): StepRequest | null => {
-  const billed = billedOf(raw)
-
-  if (billed === null) {
-    return null
-  }
-
-  const { id, round, ...rest } = billed.rest
-
-  return Object.keys(rest).length === 0 && typeof id === 'string' && Number.isSafeInteger(round) ? { id, round: round as number, isBillingAccepted: billed.isBillingAccepted } : null
-}
-
-// The skill a groom run's tickets step runs, as the terminal would.
-const TICKETS_SKILL = 'to-tickets-idea'
-const SPEC_SKILL = 'to-spec-idea'
-const PROTOTYPE_SKILL = 'prototype'
-
-// The skill a Build's Generate test plan runs, in the Build conversation.
-const UAT_PLAN_SKILL = 'to-uat-plan-idea'
-
-// The flyout stage a stage step's tokens count for.
-const STEP_STAGE: Record<TurnStep, RunStage> = { tickets: 'tickets', 'create-tickets': 'tickets', spec: 'spec', 'create-spec': 'spec', 'uat-plan': 'uat', 'uat-failures': 'build', 'fix-checks': 'build', prototype: 'prototype' }
-const stageOfStep = (step: TurnStep): RunStage => STEP_STAGE[step]
-
-// What the spec turn is told of the prototypes kept for it: each one's
-// link, to give in the spec. Nothing when none was kept.
-const keptInWords = (kept: PrototypesKept | null | undefined): string =>
-  kept == null || kept.error !== null || kept.pages.length === 0
-    ? ''
-    : [
-        '',
-        '',
-        `The user approved these prototypes. They are kept on the branch ${kept.branch}, which never merges. Link each one from the spec, by its title:`,
-        ...kept.pages.map(page => `- ${page.title}: ${page.url}`),
-      ].join('\n')
-
-// One per question, each something that question offers.
-const isFor = (questions: readonly Question[], answers: Drafts): boolean =>
-  answers.length === questions.length && answers.every((one, index) => one?.kind !== 'choice' || one.choice < (questions[index]?.choices.length ?? 0))
-
-const inWords = ({ statuses, isOpen, linked }: IdeaState): string =>
-  `status ${statuses.join(' and ') || 'none'}, ${isOpen ? 'open' : 'closed'}, linking ${linked.map(n => `#${n}`).join(', ') || 'nothing'}`
-
-// What a turn is given: the skill's command, or the user's answers. It is
-// made from what is saved with the turn, and the commands it unlocks. Those
-// are named here as well as in the run tool, because Claude, continuing a
-// conversation, was seen to go by the list it knew from an earlier turn. The
-// agent's own questions and choices are named by number, not quoted: they may hold an
-// Issue's text, and Claude Code reads a file that a message names with an @.
-// A question with an id is named by it, as the agent named it.
-// The files the user attached, by their path in the run's folder.
-const filesLine = (attachments: readonly Attachment[] | undefined, folder: string): string =>
-  attachments === undefined || attachments.length === 0
-    ? ''
-    : `\nFiles they attached, in ${folder}: read each with your file tools.\n${attachments.map(file => `  - ${join(folder, file.id)} (${file.name}, ${file.type})`).join('\n')}\n`
-
-// One answer by the question it answers.
-const answerLine = (answer: Answer, which: string, folder: string): string =>
-  answer.kind === 'accepted'
-    ? `- To ${which}: yes, to the answer you recommended.`
-    : answer.kind === 'choice'
-      ? `- To ${which}: not the answer you recommended, but number ${answer.choice + 1} of the other choices you gave with it.`
-      : `- To ${which}, in their own words:\n\n${answer.text === '' ? '(nothing but files)' : answer.text}\n${filesLine(answer.attachments, folder)}`
-
-// A Round's answers in words. When every question has an id, as a groom
-// Round's do, the answers that are not a yes come by id, then the yeses in
-// one line: "accept the rest" when every other question was accepted, the
-// accepted ids otherwise, or "yes to all" when nothing else was given.
-const answersInWords = (answers: readonly Answer[], asked: readonly Question[], folder: string): string[] => {
-  const ids = answers.map((_, index) => asked[index]?.id)
-
-  if (answers.length !== asked.length || ids.some(id => id === undefined)) {
-    return answers.map((answer, index) => answerLine(answer, answers.length === 1 ? 'your question' : `question ${index + 1}`, folder))
-  }
-
-  const own = answers.flatMap((answer, index) => (answer.kind === 'text' ? [answerLine(answer, ids[index]!, folder)] : []))
-  const chosen = answers.flatMap((answer, index) => (answer.kind === 'choice' ? [answerLine(answer, ids[index]!, folder)] : []))
-  const accepted = ids.filter((_, index) => answers[index]?.kind === 'accepted')
-  const yes =
-    accepted.length === 0
-      ? []
-      : accepted.length === answers.length
-        ? ['- The user says yes to all: the answer you recommended, for every question.']
-        : chosen.length === 0
-          ? ['- Then accept the rest: the answer you recommended, for every other question.']
-          : [`- Yes, to the answer you recommended for ${inList(accepted as string[])}.`]
-
-  return [...own, ...chosen, ...yes]
-}
-
-// What the server wrote of the edits the user accepted, as it found it:
-// never the agent's own words.
-const editsInWords = (edits: readonly EditWritten[], asked: readonly Question[]): string[] =>
-  edits.map(({ at, path, error }) => {
-    const which = asked[at]?.id ?? `question ${at + 1}`
-
-    return error === null
-      ? `- The edit of ${path} that ${which} proposed is written to the worktree, as you proposed it.`
-      : `- The edit of ${path} that ${which} proposed could not be written: ${error}. Read the file again, and propose the edit anew if it is still wanted.`
-  })
-
-// "Q1", "Q1 and Q3", or "Q1, Q3 and Q4".
-const inList = (names: readonly string[]): string => (names.length === 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`)
-
-const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Question[], target: SkillTarget, writeCommands: readonly Command[], folder: string): TurnRequest['input'] => {
-  const { answers, aside, change, isOutdated, before, step, edits = [], kept } = turn
-
-  if (step === 'tickets') {
-    return { skill: TICKETS_SKILL, args: String(target.idea) }
-  }
-
-  if (step === 'uat-plan') {
-    return { skill: UAT_PLAN_SKILL, args: String(target.idea) }
-  }
-
-  if (step === 'uat-failures') {
-    return { text: turn.revise ?? '' }
-  }
-
-  // Send checks to Build: the failing checks, as the server read them.
-  if (step === 'fix-checks') {
-    return { text: aside?.text ?? '' }
-  }
-
-  if (step === 'spec') {
-    return { skill: SPEC_SKILL, args: `${target.idea}${keptInWords(kept)}` }
-  }
-
-  if (step === 'prototype') {
-    return { skill: PROTOTYPE_SKILL, args: `UI prototype pages for Idea #${target.idea}, from this grooming` }
-  }
-
-  if (step === 'create-spec') {
-    return {
-      text:
-        change === null
-          ? 'Nothing may be written in this turn: the Idea is no longer as it was when the spec was drafted. Publish nothing; give the draft again in spec.'
-          : [
-              `The user approves the spec as you drafted it, with no change. That is a yes to publishing it, then moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to} and linking it as ${SPEC_SKILL} says, and this turn may make those changes and no other.`,
-              "The spec's body is in the file its command names: publish it from that file, as it is. Give the Idea's Linked line the number the spec got. Where a repo has no ready-for-agent label, use the same command without it.",
-              `For it, the run tool also runs these commands now, exactly as written but for that number, and no other that writes:\n\n${writeCommands.map(asListed).join('\n')}\n`,
-              'You may also call the Skill tool with "set-idea-status". When the spec is published and the Idea moved, set isFinished to false and spec to null, with what was published in info, and ask nothing: the grooming goes on from there. If something fails, say what in info and publish nothing more.',
-            ].join('\n'),
-    }
-  }
-
-  if (step === 'create-tickets') {
-    return {
-      text:
-        change === null
-          ? 'Nothing may be written in this turn: the Idea is no longer as it was when the tickets were proposed. Publish nothing; give the tickets again in tickets.'
-          : [
-              `The user approves the tickets as you proposed them on the board, with no change. That is a yes to publishing them, blockers first, then moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to} and linking them as ${TICKETS_SKILL} says, and this turn may make those changes and no other.`,
-              "Each ticket's body is in the file its command names, by its key: publish it from that file, as it is. Give --blocked-by the numbers its blockers got when you published them, and the Idea's Linked line the numbers of every ticket you published, in the same order. Where a repo has no ready-for-agent label, use the same command without it.",
-              `For it, the run tool also runs these commands now, exactly as written but for those numbers, and no other that writes:\n\n${writeCommands.map(asListed).join('\n')}\n`,
-              'You may also call the Skill tool with "set-idea-status". When every ticket is published and the Idea moved, set isFinished to true, with what was published in info. If something fails, say what in info and publish nothing more.',
-            ].join('\n'),
-    }
-  }
-
-  if (aside !== null) {
-    return {
-      text: [
-        `The user hasn't answered your questions yet. First they say:\n\n${aside.text}\n${filesLine(aside.attachments, folder)}`,
-        'Nothing may be written in this turn, and this is never a yes to a change. Reply to it in message.',
-        'Your questions stay open, and the user keeps the answers they have picked but not sent. To leave the questions as they are, set isFinished to false and questions to an empty list: in this turn that is allowed. When what they say changes what you need to ask, give every question that is still to be answered, the unchanged ones word for word.',
-      ].join('\n'),
-    }
-  }
-
-  if (answers === null) {
-    return { skill: skillOf(skill, turn.before), args: skill.args(target) }
-  }
-
-  return {
-    text: [
-      "The user's answers:",
-      ...answersInWords(answers, asked, folder),
-      ...editsInWords(edits, asked),
-      change !== null
-        ? `That is a yes to moving #${change.idea} from ${change.from ?? 'no single status'} to ${change.to}, and this turn may make that one change. For it, the run tool also runs these commands now, exactly as written, and no other that writes:\n\n${writeCommands.map(asListed).join('\n')}\n\nYou may also call the Skill tool with "set-idea-status". Go on as the skill says, reading the Idea again first.`
-        : isOutdated
-          ? `Nothing may be written in this turn. The Idea is no longer as it was when you proposed the change. It now has: ${inWords(before)}. Judge it again, and end with a new proposal, or finish when its status is right now.`
-          : 'Nothing may be written in this turn. An answer in their own words, or another choice, is never a yes to a change: if one is right, propose it, even if you proposed it before.',
-    ].join('\n'),
-  }
-}
-
-// "Neither A nor B", or "None of A, B and C", of the harnesses by name.
-const noneOf = (names: readonly string[]): string =>
-  names.length === 2 ? `Neither ${names[0]} nor ${names[1]}` : `None of ${names.slice(0, -1).join(', ')} and ${names.at(-1) ?? ''}`
-
-const isSameIdea = (one: IdeaState, other: IdeaState): boolean =>
-  one.isOpen === other.isOpen && String([...one.statuses].sort()) === String([...other.statuses].sort()) && String([...one.linked].sort()) === String([...other.linked].sort())
-
-// The Idea's state alone, as a turn saves it.
-const stateOf = ({ statuses, isOpen, linked }: FoundIdea): IdeaState => ({ statuses, isOpen, linked })
-
-// The answer that a question keeps from the Round a reply left open: only the
-// very same question does, so an acceptance never moves to another change.
-const draftFor = (question: Question, open: RunTurn | undefined): Answer | null => {
-  const at = open?.reply?.questions.findIndex(one => JSON.stringify(one) === JSON.stringify(question)) ?? -1
-
-  return open?.drafts[at] ?? null
-}
-
-// The Round a run is at, and how much of it has no answer yet: questions
-// while it waits, permission prompts while it works. A turn that starts from
-// answers starts the next Round; a reply without finishing keeps the same one.
-const whereAt = (run: SkillRun): { round: number; unanswered: number } => {
-  const round = 1 + run.turns.slice(1).filter(turn => turn.answers !== null).length
-  const last = run.turns.at(-1)
-  const unanswered =
-    run.state === 'waiting'
-      ? (last?.drafts ?? []).filter(draft => draft === null).length
-      : run.state === 'working'
-        ? (last?.prompts ?? []).filter(prompt => prompt.answer === null).length
-        : 0
-
-  return { round, unanswered }
-}
-
-export type PermitRequest = { id: string; prompt: string; isAllowed: boolean }
-
-// Exactly a run, one of its prompts and a yes or a no.
-export const parsePermit = (raw: unknown): PermitRequest | null => {
-  if (typeof raw !== 'object' || raw === null) {
-    return null
-  }
-
-  const { id, prompt, allow, ...rest } = raw as Record<string, unknown>
-
-  return Object.keys(rest).length === 0 && typeof id === 'string' && typeof prompt === 'string' && typeof allow === 'boolean' ? { id, prompt, isAllowed: allow } : null
-}
-// Projects are kept by folder, as in settings.ts: a slug is given out again.
-// Projects are kept by folder, as in build.ts.
-const keyOf = projectKey
-
-const folderOf = (dataDir: string, entry: Entry): string => join(dataDir, 'skill-runs', keyOf(entry))
-
-const pathOf = (dataDir: string, entry: Entry, idea: number): string => join(folderOf(dataDir, entry), `idea-${idea}.json`)
-
-// A run's worktree on `branch`, kept apart from the saved runs: the same for
-// every run of the project on that branch, so a later run goes on in it.
-const worktreeOf = (dataDir: string, entry: Entry, branch: string): string => join(dataDir, 'worktrees', keyOf(entry), branch.replaceAll('/', '-'))
-
-// The file as `edit` leaves it, from the file as it is (null: there is
-// none); or why the edit doesn't fit it.
-const edited = (text: string | null, { path, before, after }: DocEdit): { text: string } | { error: string } => {
-  if (before === '') {
-    return text === null ? { text: after } : { error: `${path} is there already, and the edit is for a new file` }
-  }
-
-  const at = text?.indexOf(before) ?? -1
-
-  return text === null
-    ? { error: `there is no ${path}` }
-    : at === -1 || text.indexOf(before, at + 1) !== -1
-      ? { error: `${path} doesn't hold the text it replaces once` }
-      : { text: `${text.slice(0, at)}${after}${text.slice(at + before.length)}` }
-}
-
-const isStatusChange = (change: Question['change']): change is StatusChange => change?.kind === 'idea-status'
-const isDocEdit = (change: Question['change']): change is DocEdit => change?.kind === 'doc-edit'
-
-// A run's own folder for the files the user attaches: in the data folder,
-// never the project. The run reads it, and nothing else of the data folder.
-const filesOf = (dataDir: string, entry: Entry, idea: number, run: string): string => join(folderOf(dataDir, entry), 'attachments', `idea-${idea}`, run)
-
-// Every file a turn is sent with.
-const sentFiles = (turn: Pick<RunTurn, 'answers' | 'aside'>): Attachment[] => [
-  ...(turn.answers ?? []).flatMap(answer => (answer.kind === 'text' ? (answer.attachments ?? []) : [])),
-  ...(turn.aside?.attachments ?? []),
-]
-
-// A run's id, as the browser names it in a path.
-const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-
 // `turn` is null for the moment between saving the turn and starting it.
 type Live = { run: SkillRun; turn: RunningTurn | null; isStopping: boolean }
-
-// What the next turn answers and may do.
-type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step' | 'revise' | 'kept'> & { writeCommands: Command[] }
 
 // The chain a saved file holds, as the server keeps it.
 type Chain = { run: SkillRun; earlier: SkillRun[] }
@@ -506,26 +50,23 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // The Lookups this server has a program working on, by the run's file and
   // the Lookup's id.
   const looking = new Map<string, Map<string, RunningTurn>>()
+  // The Lookups a restarted server is starting again, by their id, until
+  // their program is in `looking`.
+  const resuming = new Set<string>()
   // The ended runs before each file's latest, oldest first, as last read or
   // started. They never change, so a save writes them as they are.
   const chains = new Map<string, SkillRun[]>()
-  const queues = new Map<string, Promise<unknown>>()
-  const saves = new Map<string, Promise<unknown>>()
+  // What changes an Idea's run, and the saves of its file, each go one at
+  // a time per file.
+  const perIdea = serialPerKey()
+  const saves = serialPerKey()
   // The server is stopping, so no turn starts any more.
   let isClosing = false
   const now = () => deps.now().toISOString()
 
   // What starts, answers or ends an Idea's run goes one at a time, so of two
   // clicks at once the second finds what the first did.
-  const inOrder = <T>(path: string, work: () => Promise<T>): Promise<T> => {
-    const mine = (queues.get(path) ?? Promise.resolve()).then(work)
-    const settled = mine.catch(() => undefined)
-
-    queues.set(path, settled)
-    void settled.then(() => queues.get(path) === settled && queues.delete(path))
-
-    return mine
-  }
+  const inOrder = <T>(path: string, work: () => Promise<T>): Promise<T> => perIdea.run(path, work)
 
   // A saved run names a skill of the registry, so it has an entry.
   const entryOf = (run: Pick<SkillRun, 'skill'>): SkillEntry => {
@@ -541,14 +82,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // Saves of one run go out in order, so the newest is what stays.
   const save = (path: string, run: SkillRun): Promise<void> => {
     const text = `${JSON.stringify({ version: 1, run, earlier: chains.get(path) ?? [] }, null, 2)}\n`
-    const mine = (saves.get(path) ?? Promise.resolve()).then(() => deps.files.write(path, text))
 
-    saves.set(
-      path,
-      mine.catch(() => undefined),
-    )
-
-    return mine
+    return saves.run(path, () => deps.files.write(path, text))
   }
 
   // A file that is there but can't be used is told apart from none at all.
@@ -568,7 +103,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       return { run: working.run, earlier: chains.get(path) ?? [], problem: null }
     }
 
-    await saves.get(path)
+    await saves.idle(path)
     const chain = await readSaved(path, idea)
 
     if (chain === 'damaged') {
@@ -581,12 +116,22 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
     const { run, earlier } = chain
     const mine = looking.get(path)
+    const open = run.state === 'waiting' && !isClosing ? run.turns.at(-1) : undefined
+    const canResume = entryOf(run).reply.lookups !== undefined && harnessOf(run.harness).canBranch
 
     chains.set(path, earlier)
-    // A Lookup's program ended with the server that started it.
+    // A Lookup's program ended with the server that started it. One of the
+    // Round still open runs again (story 9), so Submit stays held until it
+    // ends; any other, or one saved without its task, ended there.
     run.turns.forEach(turn =>
       turn.lookups?.forEach(one => {
-        if (one.endedAt === null && mine?.has(one.id) !== true) {
+        if (one.endedAt !== null || mine?.has(one.id) === true || resuming.has(one.id)) {
+          return
+        }
+
+        if (turn === open && canResume && one.task !== undefined) {
+          resumeLookup(path, run, entry, one, one.task)
+        } else {
           one.endedAt = now()
           one.error = 'The server stopped before it ended.'
         }
@@ -602,13 +147,17 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
   const endTurn = (run: SkillRun, turn: RunTurn, state: RunState) => {
     turn.endedAt = now()
+    // Its sub-agents end with it.
+    turn.agents?.forEach(agent => {
+      agent.endedAt ??= turn.endedAt
+    })
     run.state = state
     run.endedAt = FINAL.includes(state) ? turn.endedAt : null
   }
 
   const targetOf = async (entry: Entry, idea: number): Promise<SkillTarget> => ({
     idea,
-    repo: `${entry.owner}/${entry.repo}`,
+    repo: repoOf(entry),
     releasesRepo: await releasesRepo(deps, entry.path),
     pluginRoot: deps.pluginRoot,
   })
@@ -919,8 +468,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       void save(path, run).catch(() => undefined)
     }
 
-    const onPermission = ({ id, tool, text }: { id: string; tool: string; text: string }) => {
-      turn.prompts = [...(turn.prompts ?? []), { id, tool, text, askedAt: now(), answer: null, answeredAt: null }]
+    const onPermission = (ask: PermissionAsk) => {
+      turn.prompts = [...(turn.prompts ?? []), { ...ask, askedAt: now(), answer: null, answeredAt: null }]
       void save(path, run).catch(() => undefined)
     }
     const given = inputOf(skill, turn, asked?.reply?.questions ?? [], target, writeCommands, folder)
@@ -952,6 +501,17 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
           turn.tokens = tokens
           void save(path, run).catch(() => undefined)
         },
+        onAgent: ({ id, label, isRunning }) => {
+          const known = turn.agents?.find(one => one.id === id)
+
+          if (isRunning && known === undefined) {
+            turn.agents = [...(turn.agents ?? []), { id, label, startedAt: now(), endedAt: null }]
+          } else if (!isRunning && known !== undefined) {
+            known.endedAt ??= now()
+          }
+
+          void save(path, run).catch(() => undefined)
+        },
       },
     )
 
@@ -979,7 +539,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         const requests = canLook && run.state === 'waiting' && turn.reply !== null && 'reply' in end && !working.isStopping && !isClosing ? lookups.requested(end.reply) : []
 
         if (requests.length > 0) {
-          turn.lookups = requests.map(({ label }) => ({ id: randomUUID(), label, startedAt: now(), endedAt: null, error: null }))
+          turn.lookups = requests.map(({ label, task }) => ({ id: randomUUID(), label, task, startedAt: now(), endedAt: null, error: null }))
         }
 
         if (!working.isStopping) {
@@ -1090,6 +650,16 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         }),
       )
       .catch(() => undefined)
+  }
+
+  // Starts again a Lookup a stopped server left running. Until its program
+  // is there, `resuming` keeps a second read from starting it too.
+  const resumeLookup = (path: string, run: SkillRun, entry: Entry, lookup: Lookup, task: string): void => {
+    resuming.add(lookup.id)
+    void targetOf(entry, run.idea)
+      .then(target => startLookup(path, run, entry, target, lookup, { label: lookup.label, task }))
+      .catch(() => undefined)
+      .finally(() => resuming.delete(lookup.id))
   }
 
   // Ends the Lookups of `run` that are running, and says so in it.
@@ -1916,18 +1486,6 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     return found === null || typeof found === 'string' ? (found === 'incomplete' ? 'stale' : found) : found.run.skill === 'groom' ? found.run : 'stale'
   }
 
-  // The Build at the turn `id` and `round` name, ended with its pull request
-  // open or waiting on an answer. `stale` when it is not.
-  const findBuild = async (entry: Entry, idea: number, { id, round }: StepRequest): Promise<SkillRun | null | 'stale'> => {
-    const run = await find(entry, idea, id)
-
-    return run === null
-      ? null
-      : run.skill === 'build' && (run.state === 'finished' || run.state === 'waiting') && round === run.turns.length && run.pr != null
-        ? run
-        : 'stale'
-  }
-
   // Starts a turn that runs one stage step, once the harness is ready.
   const stepTurn = async (
     entry: Entry,
@@ -2013,48 +1571,6 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         step: 'create-tickets' as TurnStep,
       }
     })
-
-  // Generate test plan: the Build's next turn runs /to-uat-plan-idea, which
-  // publishes the plan as one comment on the Build's pull request.
-  const uatPlan = (entry: Entry, idea: number, request: StepRequest) =>
-    stepTurn(entry, idea, request, async () => ({ answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'uat-plan' as TurnStep }), findBuild)
-
-  // Send failures to Build: the steps of the plan that failed go back to the
-  // Build as a revise, and the click moves the Idea from uat to development.
-  // When its turn ends with the pull request still open, it is back in uat.
-  const uatFailures = (entry: Entry, idea: number, request: StepRequest) =>
-    stepTurn(
-      entry,
-      idea,
-      request,
-      async (run, found) => {
-        const pr = run.pr
-
-        if (pr == null) {
-          return 'stale'
-        }
-
-        const { plan, error } = await readPlan(deps, entry, pr.number)
-        const revise = plan === null ? null : failuresInWords(plan, pr.number, skillOf(entryOf(run), stateOf(found)), idea)
-
-        if (revise === null) {
-          return { reason: 'idea', error: error ?? (plan === null ? `Nothing was sent: pull request #${pr.number} has no UAT plan.` : 'No step has failed, so nothing was sent.') }
-        }
-
-        if (singleStatus(found) === 'uat') {
-          for (const command of statusCommands({ kind: 'idea-status', idea, from: 'uat', to: 'development' }, found, await ideaLabels(deps, entry))) {
-            const ran = await deps.run(command, { cwd: entry.path })
-
-            if (ran.code !== 0) {
-              return { reason: 'idea', error: `Nothing was sent: #${idea} couldn't be moved to development (${ran.stderr.trim() || command.join(' ')}).` }
-            }
-          }
-        }
-
-        return { answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'uat-failures' as TurnStep, revise }
-      },
-      findBuild,
-    )
 
   // Ends an unfinished run, and its program with everything it started. When
   // that turn could write, the Idea is read to tell what was written. An
@@ -2144,92 +1660,6 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     })
   }
 
-  // The Build run `id` names, once its pull request is open and not merged
-  // and no turn of it works: what Merge PR and Send checks to Build act on.
-  const findMergeable = async (entry: Entry, idea: number, id: string): Promise<(SkillRun & { pr: { number: number; url: string } }) | null | 'stale'> => {
-    const run = await find(entry, idea, id)
-
-    if (run === null) {
-      return null
-    }
-
-    return entryOf(run).tools === 'own' && run.state !== 'working' && run.pr != null && run.pr.mergedAt === undefined ? (run as SkillRun & { pr: { number: number; url: string } }) : 'stale'
-  }
-
-  // Merge PR: merged only when its checks pass; then the run keeps when.
-  const merge = (entry: Entry, idea: number, id: string): Promise<SkillRun | Exclude<MergeEnd, null> | null | 'stale'> => {
-    const path = pathOf(deps.dataDir, entry, idea)
-
-    return inOrder(path, async () => {
-      const run = await findMergeable(entry, idea, id)
-
-      if (run === null || run === 'stale') {
-        return run
-      }
-
-      const problem = await mergeBuild(deps, entry, run)
-
-      if (problem !== null) {
-        return problem
-      }
-
-      run.pr = { ...run.pr, mergedAt: now() }
-      await save(path, run)
-
-      return run
-    })
-  }
-
-  // Send checks to Build: a turn of the Build conversation, in its
-  // worktree, with the checks that fail now, as GitHub says. `nothing` when
-  // none fails.
-  const sendChecks = (entry: Entry, idea: number, { id, isBillingAccepted }: { id: string; isBillingAccepted: boolean }): Promise<SkillRun | StartProblem | null | 'stale' | { reason: 'nothing'; error: string }> => {
-    const path = pathOf(deps.dataDir, entry, idea)
-
-    return inOrder(path, async () => {
-      const run = await findMergeable(entry, idea, id)
-
-      if (run === null || run === 'stale') {
-        return run
-      }
-
-      if (!(await readSettings(deps, entry.path)).effective.enabled) {
-        return { reason: 'off' as const, error: 'Skill runs are off. Turn them on in Settings.' }
-      }
-
-      const read = await checksOf(deps, entry, run.pr.number)
-      const failed = 'error' in read ? [] : failing(read.checks)
-
-      if (failed.length === 0) {
-        return { reason: 'nothing' as const, error: 'error' in read ? `The checks couldn't be read: ${read.error}` : `No check fails on #${run.pr.number} now.` }
-      }
-
-      const before = await look(entry, idea)
-
-      if (typeof before === 'string') {
-        return { reason: 'idea' as const, error: `Nothing was sent: ${before}.` }
-      }
-
-      const unready = await isReadyFor(run, isBillingAccepted)
-
-      if (unready !== null) {
-        return unready
-      }
-
-      await startTurn(path, run, entry, await targetOf(entry, idea), {
-        answers: null,
-        aside: { text: checksText(run.pr.number, failed), round: run.turns.length },
-        before,
-        isOutdated: false,
-        change: null,
-        writeCommands: [],
-        step: 'fix-checks',
-      })
-
-      return run
-    })
-  }
-
   // Ends every program at work, for a server that is stopping. Their runs
   // stay saved as they are, so the next server finds them interrupted.
   const close = async (): Promise<void> => {
@@ -2242,7 +1672,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       }),
       ...[...looking.values()].flatMap(mine => [...mine.values()].map(running => running.stop())),
     ])
-    await Promise.allSettled([...queues.values(), ...saves.values()])
+    await Promise.all([perIdea.allIdle(), saves.allIdle()])
   }
 
   // A Build's lines, counted now. One count at a time per run; a count git
@@ -2290,6 +1720,9 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
     return found.run === null ? found : { ...found, tokens: stageTokens([...found.earlier, found.run], skill => skills[skill]?.stage) }
   }
+
+  // The UAT stage's steps, over the run engine above.
+  const { uatPlan, uatFailures, merge, sendChecks } = createUatStage({ deps, inOrder, find, save, look, isReadyFor, startTurn, targetOf, entryOf, now, stepTurn })
 
   return { read: view, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, spec, createSpec, mergeDocs, prototype, prototypePage, uatPlan, uatFailures, permit, merge, sendChecks, attach, attachment, close, isWorking: () => live.size > 0 }
 }

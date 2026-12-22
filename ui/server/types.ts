@@ -223,6 +223,10 @@ export type HarnessStatus = {
 // unset harness is the one installed.
 export type SkillRunChoices = { enabled: boolean | null; harness: HarnessId | null; models: Record<HarnessId, string | null> }
 
+// For every project on the machine. `idleHours`: how long the server waits,
+// with no requests and no Skill run working, before it stops by itself.
+export type ServerSettings = { idleHours: number }
+
 export type SkillRunSettings = {
   machine: SkillRunChoices
   project: SkillRunChoices
@@ -284,7 +288,12 @@ export type Wording = { title?: string; text: string; recommended: string; choic
 // revise. It is running while `endedAt` is null; `error` says why one ended
 // without changing anything. `changes` says, for the run's next turn, what
 // it changed in the Round.
-export type Lookup = { id: string; label: string; startedAt: string; endedAt: string | null; error: string | null; changes?: string }
+// A sub-agent a turn's agent started: `label` is its description, or its
+// type when it has none; `endedAt` null while it runs.
+export type SubAgent = { id: string; label: string; startedAt: string; endedAt: string | null }
+
+// `task` is what it was asked, kept so a restarted server can run it again.
+export type Lookup = { id: string; label: string; task?: string; startedAt: string; endedAt: string | null; error: string | null; changes?: string }
 
 // Every reply of an agent, whatever the skill. Its questions are one Round.
 // `info`, in a reply format that has it, is the Markdown the run says that is
@@ -431,6 +440,9 @@ export type RunTurn = {
   // withdrew from it, shown greyed and never sent. Absent on a turn that
   // started none.
   lookups?: Lookup[]
+  // The sub-agents the turn's harness started, from their start to their
+  // end (a Build's dashboard shows those still running). Absent when none.
+  agents?: SubAgent[]
   withdrawn?: Question[]
   // The stage step this turn runs; absent for a Round's turn.
   step?: TurnStep
@@ -451,12 +463,21 @@ export type RunTurn = {
   stage?: RunStage
 }
 
+// One write a permission prompt would allow: the text of `path` it would
+// replace (empty for a new file or a whole-file write) and what with.
+export type PromptEdit = { path: string; before: string; after: string }
+
 // A permission prompt of a Build's harness, shown as a question to approve
-// or deny. `text` says what the tool would do; null `answer` is still asked.
+// or deny. `text` says what the tool would do: the command itself, or the
+// path it touches. `said` is the agent's own description of it, kept apart
+// from the command; `edits` what a file write would write. Null `answer` is
+// still asked.
 export type PermissionPrompt = {
   id: string
   tool: string
   text: string
+  said?: string
+  edits?: PromptEdit[]
   askedAt: string
   answer: 'allowed' | 'denied' | null
   answeredAt: string | null
@@ -538,9 +559,17 @@ export type UatPlan = { comment: number; url: string; steps: UatStep[]; covered:
 // and then `error` says why.
 export type UatRead = { plan: UatPlan | null; error: string | null }
 // Build and launch (ticket #86): what the UAT stage runs to try the Build.
-// The worktree's `.claude/launch.json` names it, or else a command saved for
-// the project in the UI. `argv` is run as it is, never through a shell.
-export type LaunchConfig = { source: 'launch.json' | 'settings'; name: string; argv: string[] }
+// The project's own `.claude/launch.json` names it, else a command saved for
+// the project in the UI, else the Build's worktree's `.claude/launch.json`
+// (source `build`, run only once the user confirms it). `argv` is run as it
+// is, never through a shell.
+export type LaunchConfig = {
+  source: 'launch.json' | 'settings' | 'build'
+  name: string
+  argv: string[]
+  // The words the Build's worktree declares, when they differ from `argv`.
+  build: string[] | null
+}
 
 // The program a launch started: running, or ended with its exit code (null
 // when it was stopped). `lines` are its last lines of output, oldest first.

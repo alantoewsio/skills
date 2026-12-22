@@ -9,9 +9,9 @@ import { literal } from './commands.ts'
 import type { Command } from './commands.ts'
 import { BUILD_REPLY, CHECK_REPLY, GROOM_REPLY } from './reply.ts'
 import type { ChangeFormat, ReplyFormat } from './reply.ts'
-import { IDEA_STATUSES } from './derive.ts'
+import { IDEA_STATUSES, implementSkill } from './derive.ts'
 import { isClosingStatus } from './shared.ts'
-import type { HarnessId, IdeaState, IdeaStatus, ProposedTicket, RunStage, SpecDraft, StatusChange } from './types.ts'
+import type { HarnessId, IdeaState, IdeaStatus, ProposedTicket, RunStage, SpecDraft, StatusChange, TurnStep } from './types.ts'
 
 export type SkillTarget = {
   idea: number
@@ -22,23 +22,51 @@ export type SkillTarget = {
   pluginRoot: string
 }
 
+// Every plugin skill the UI starts or lets a turn call, by its name in the
+// plugin. Named here only, so a rename is one edit (plugin-skills.spec.ts
+// checks each is shipped).
+export const PLUGIN_SKILLS = [
+  'check-idea',
+  'groom-idea',
+  'implement-idea',
+  'implement-spec-idea',
+  'to-spec-idea',
+  'to-tickets-idea',
+  'prototype',
+  'to-uat-plan-idea',
+  'grilling',
+  'domain-modeling',
+  'set-idea-status',
+] as const
+export type PluginSkill = (typeof PLUGIN_SKILLS)[number]
+
+// The skill each stage step that runs one starts, in the run's own
+// conversation, as the terminal would.
+export const STEP_SKILLS = {
+  tickets: 'to-tickets-idea',
+  spec: 'to-spec-idea',
+  prototype: 'prototype',
+  // A Build's Generate test plan.
+  'uat-plan': 'to-uat-plan-idea',
+} as const satisfies Partial<Record<TurnStep, PluginSkill>>
+
 export type SkillEntry = {
   // The plugin's skill, or the one for the Idea as it is when the run starts.
-  skill: string | ((idea: IdeaState) => string)
+  skill: PluginSkill | ((idea: IdeaState) => PluginSkill)
   args: (target: SkillTarget) => string
   reply: ReplyFormat
   // What a turn may run until the user accepts a proposal: nothing here writes.
   readCommands: (target: SkillTarget) => Command[]
   // The plugin's skills every turn may call. They get the turn's own tools,
   // so in a turn that only reads, they only read.
-  readSkills: readonly string[]
+  readSkills: readonly PluginSkill[]
   change: (target: SkillTarget) => ChangeFormat
   // What accepting a change adds to those commands, for one turn: the exact
   // words that make this change to the Idea as it is now, and nothing else.
   // `labels` are the repo's labels for Ideas.
   writeCommands: (change: StatusChange, idea: IdeaState, labels: readonly string[]) => Command[]
   // The plugin's skills that turn needs to make the change.
-  writeSkills: readonly string[]
+  writeSkills: readonly PluginSkill[]
   // The status change that the click starting a run is a yes to, for the
   // Idea as it is then; null for none. Its first turn may make it.
   startChange: (target: SkillTarget, idea: IdeaState) => StatusChange | null
@@ -295,7 +323,7 @@ export const SKILLS = {
   // alone, with the chain the terminal follows (as ideaCommands in derive.ts
   // names it). It goes on from grooming, in a conversation of its own.
   build: {
-    skill: ({ linked }) => (linked.length === 1 ? 'implement-spec-idea' : 'implement-idea'),
+    skill: ({ linked }) => implementSkill(linked),
     args: ({ idea }) => String(idea),
     reply: BUILD_REPLY,
     readCommands: () => [],

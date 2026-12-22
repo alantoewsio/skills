@@ -5,7 +5,8 @@
 //     starts `serve` in the background and waits until it answers; prints
 //     {"ok":true} or {"error":"port-taken"} / {"error":"<why>"}.
 //   node main.ts serve --data <dir> --host <ip> --port <n>
-//     the server itself, in the foreground; it stops after 30 idle minutes.
+//     the server itself, in the foreground; it stops after the idle hours set in
+//     Settings (24 unless changed).
 //     Stopping it ends every Skill run's harness; the runs stay saved.
 //   node main.ts open <url>       opens the URL in the default browser.
 //   node main.ts forget --data <dir> --path <folder>
@@ -29,7 +30,6 @@ import { forget, readRegistry, writeRegistry } from './registry.ts'
 const here = dirname(fileURLToPath(import.meta.url))
 const pluginRoot = join(here, '..', '..')
 const clientDir = join(here, '..', 'dist')
-const IDLE_MS = 30 * 60 * 1000
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -117,9 +117,11 @@ const serve = (dataDir: string, host: string, port: number) => {
   server.on('request', (request, response) => void app.handle(request, response))
   server.listen(port, host)
   setInterval(() => {
-    if (app.idleMs() > IDLE_MS) {
-      void stop()
-    }
+    void app.isIdleTooLong().then(async isTooLong => {
+      if (isTooLong) {
+        await stop()
+      }
+    })
   }, 60_000).unref()
 }
 

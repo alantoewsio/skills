@@ -11,6 +11,7 @@ import { GroomingFlyout } from '../flyout.tsx'
 import { TICKETS_ROUND_1, TICKETS_SUMMARY } from '../../server/test/grilling-rounds.ts'
 import type { Answer, DocsLanding, RunReply, RunTurn } from '../../server/types.ts'
 import { fakeApi, IDEA, PROJECT, runWith, turnOf } from './fake-api.ts'
+import { openStage } from './stages.ts'
 
 let api: ReturnType<typeof fakeApi>
 
@@ -41,7 +42,7 @@ const user = () => userEvent.setup({ advanceTimers: ms => vi.advanceTimersByTime
 const panel = () => screen.findByRole('region', { name: 'Spec' })
 const poll = () => act(() => vi.advanceTimersByTimeAsync(1500))
 const toSpec = async () => {
-  await user().click(await screen.findByRole('button', { name: 'Spec' }))
+  await openStage('Spec', user())
 
   return panel()
 }
@@ -73,7 +74,8 @@ test('the draft is shown rendered, with its title, Approve and Revise', async ()
   mount(...SUMMED, DRAFT)
   const shown = await toSpec()
 
-  expect(within(shown).getByRole('heading', { name: 'Offline mode' })).toBeTruthy()
+  // The draft renders once the run is read: wait for it, not for a time.
+  expect(await within(shown).findByRole('heading', { name: 'Offline mode' })).toBeTruthy()
   expect(within(shown).getByRole('heading', { name: 'Problem Statement' })).toBeTruthy()
   expect(within(shown).getByText('a network', { selector: 'strong' })).toBeTruthy()
   expect(within(shown).getByRole('button', { name: 'Approve and publish' })).toBeEnabled()

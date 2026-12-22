@@ -1,11 +1,13 @@
 // Merge PR (ticket #86): the UAT stage merges the Build's pull request only
-// when its checks pass, by the repo's default merge method, never past a
+// when its checks pass, and only at the commit they ran on (a push since
+// merges nothing), by the first merge method the repo allows, never past a
 // required check (no --admin) and never later (no --auto). Then the Build's
 // branch and worktree go, and the Idea moves to `done`, by the tracker doc's
 // commands as every status move is written.
 
 import type { Deps } from './deps.ts'
 import { ideaLabels, loadIdea } from './project.ts'
+import { repoOf } from './registry.ts'
 import type { Entry } from './registry.ts'
 import { singleStatus, statusCommands } from './skills.ts'
 import type { MergeProblem, PrCheck, SkillRun } from './types.ts'
@@ -18,7 +20,7 @@ export type ChecksRead = { checks: PrCheck[] } | { error: string }
 // non-zero when one fails or is pending, and still prints them; with none at
 // all it says so, and there is nothing to wait for.
 export const checksOf = async (deps: Deps, entry: Entry, pr: number): Promise<ChecksRead> => {
-  const read = await deps.run(['gh', 'pr', 'checks', String(pr), '--repo', `${entry.owner}/${entry.repo}`, '--json', 'name,state,bucket,link'], { cwd: entry.path })
+  const read = await deps.run(['gh', 'pr', 'checks', String(pr), '--repo', repoOf(entry), '--json', 'name,state,bucket,link'], { cwd: entry.path })
 
   try {
     const parsed: unknown = JSON.parse(read.stdout)
@@ -42,16 +44,17 @@ export const checksOf = async (deps: Deps, entry: Entry, pr: number): Promise<Ch
 export const failing = (checks: readonly PrCheck[]): PrCheck[] => checks.filter(one => FAILED.has(one.bucket))
 
 const METHODS = [
-  { flag: '--merge', key: 'mergeCommitAllowed', name: 'MERGE' },
-  { flag: '--squash', key: 'squashMergeAllowed', name: 'SQUASH' },
-  { flag: '--rebase', key: 'rebaseMergeAllowed', name: 'REBASE' },
+  { flag: '--merge', key: 'mergeCommitAllowed' },
+  { flag: '--squash', key: 'squashMergeAllowed' },
+  { flag: '--rebase', key: 'rebaseMergeAllowed' },
 ] as const
 
-// The repo's default merge method, as GitHub offers it first: the one it
-// remembers for the user when the repo still allows it, else the first the
-// repo allows. Null when it can't be read.
+// The repo's merge method: the first it allows, in GitHub's own order
+// (merge commit, squash, rebase). What the user picked last on GitHub
+// (`viewerDefaultMergeMethod`) is theirs, not the repo's, and does not
+// count. Null when it can't be read.
 const mergeFlag = async (deps: Deps, entry: Entry): Promise<string | null> => {
-  const read = await deps.run(['gh', 'repo', 'view', `${entry.owner}/${entry.repo}`, '--json', 'viewerDefaultMergeMethod,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed'], { cwd: entry.path })
+  const read = await deps.run(['gh', 'repo', 'view', repoOf(entry), '--json', 'mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed'], { cwd: entry.path })
   let repo: Record<string, unknown>
 
   try {
@@ -62,7 +65,20 @@ const mergeFlag = async (deps: Deps, entry: Entry): Promise<string | null> => {
 
   const allowed = METHODS.filter(method => repo[method.key] === true)
 
-  return (allowed.find(method => method.name === repo.viewerDefaultMergeMethod) ?? allowed[0])?.flag ?? null
+  return allowed[0]?.flag ?? null
+}
+
+// The commit at the pull request's head; null when it can't be read.
+const headOf = async (deps: Deps, entry: Entry, pr: number): Promise<string | null> => {
+  const read = await deps.run(['gh', 'pr', 'view', String(pr), '--repo', repoOf(entry), '--json', 'headRefOid'], { cwd: entry.path })
+
+  try {
+    const { headRefOid } = JSON.parse(read.stdout) as { headRefOid?: unknown }
+
+    return read.code === 0 && typeof headRefOid === 'string' && /^[0-9a-f]{7,64}$/.test(headRefOid) ? headRefOid : null
+  } catch {
+    return null
+  }
 }
 
 export type MergeEnd = MergeProblem | null
@@ -71,6 +87,14 @@ export type MergeEnd = MergeProblem | null
 // merged, else why not. The caller keeps the run.
 export const mergeBuild = async (deps: Deps, entry: Entry, run: SkillRun & { pr: { number: number } }): Promise<MergeEnd> => {
   const pr = run.pr.number
+  // Read before the checks: their verdict then holds for this commit or a
+  // later one, and the merge is refused if the head moved past it.
+  const head = await headOf(deps, entry, pr)
+
+  if (head === null) {
+    return { reason: 'merge', error: `The head commit of #${pr} couldn't be read, so it wasn't merged.` }
+  }
+
   const read = await checksOf(deps, entry, pr)
 
   if ('error' in read) {
@@ -91,7 +115,7 @@ export const mergeBuild = async (deps: Deps, entry: Entry, run: SkillRun & { pr:
     return { reason: 'merge', error: `The repo's merge methods couldn't be read, so #${pr} wasn't merged.` }
   }
 
-  const merged = await deps.run(['gh', 'pr', 'merge', String(pr), '--repo', `${entry.owner}/${entry.repo}`, flag], { cwd: entry.path })
+  const merged = await deps.run(['gh', 'pr', 'merge', String(pr), '--repo', repoOf(entry), flag, '--match-head-commit', head], { cwd: entry.path })
 
   if (merged.code !== 0) {
     return { reason: 'merge', error: `GitHub didn't merge #${pr}: ${merged.stderr.trim() || 'gh pr merge failed'}` }

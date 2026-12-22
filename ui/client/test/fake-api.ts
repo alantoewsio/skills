@@ -159,6 +159,16 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
         return json({ reason: 'no-config', error: 'The project declares no launch config.' }, 409)
       }
 
+      const asked = body as { argv?: string[]; isConfirmed?: boolean }
+
+      if (JSON.stringify(asked.argv) !== JSON.stringify(launchConfig.argv)) {
+        return json({ reason: 'changed', error: 'The launch config changed since it was shown.' }, 409)
+      }
+
+      if (launchConfig.source === 'build' && asked.isConfirmed !== true) {
+        return json({ reason: 'confirm', error: 'Confirm its words before launching.' }, 409)
+      }
+
       launch = launch?.state === 'running' ? launch : { state: 'running', argv: launchConfig.argv, startedAt: AT, endedAt: null, code: null, lines: [] }
 
       return json({ config: launchConfig, launch })
@@ -173,7 +183,7 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
     if (path === `${base}/launch-command` && method === 'POST') {
       const { command } = body as { command: string | null }
 
-      launchConfig = command === null ? null : { source: 'settings', name: command, argv: command.split(' ') }
+      launchConfig = command === null ? null : { source: 'settings', name: command, argv: command.split(' '), build: null }
 
       return json({ command })
     }

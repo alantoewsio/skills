@@ -7,15 +7,17 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { runAction } from './actions.ts'
 import type { Deps } from './deps.ts'
 import { harnessStatuses } from './harness-list.ts'
-import { createLaunches, launchConfig, parseCommand, saveCommand } from './launch.ts'
-import { projectImage } from './project-file.ts'
+import { createLaunches, launchConfig, launchRefusal, parseCommand, saveCommand } from './launch.ts'
+import { projectFile, TEXT_TYPE } from './project-file.ts'
 import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
 import { SKILLS } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
 import { PAGE_NAME } from './reply.ts'
 import { ATTACHMENT_MOST, attachmentProblem } from './shared.ts'
-import { createRuns, parseAnswers, parseAside, parseDrafts, parsePermit, parseRetry, parseStart, parseStep } from './runs.ts'
+import { parseAnswers, parseAside, parseDrafts, parsePermit, parseRetry, parseStart, parseStep } from './run-requests.ts'
+import { createRuns } from './runs.ts'
+import { parseServerChange, readServerSettings, writeServerSettings } from './server-settings.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
 import { parseUatStep, readPlan, writeStep } from './uat.ts'
 import type { SkillRun, UatRead } from './types.ts'
@@ -218,6 +220,18 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       return reply(200, await harnessStatuses(deps))
     }
 
+    if (head === 'server-settings' && slug === undefined) {
+      if (method === 'GET') {
+        return reply(200, await readServerSettings(deps))
+      }
+
+      if (method === 'POST') {
+        const change = parseServerChange(await readBody(request))
+
+        return change === null ? reply(400, { error: 'The idle time is a whole number of hours, from 1 to 720.' }) : reply(200, await writeServerSettings(deps, change))
+      }
+    }
+
     if (head !== 'projects') {
       return reply(404, { error: 'Not found.' })
     }
@@ -241,11 +255,21 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       return reply(200, await loadProject(deps, entry, { fetch: url.searchParams.get('fetch') === '1' }))
     }
 
-    // An image a reply shows from the project, read-only.
+    // An image a reply shows from the project, or a file it links to,
+    // read-only. Text is plain text in a sandbox: nothing in it runs.
     if (method === 'GET' && sub === 'files' && id !== undefined) {
-      const image = await projectImage(entry.path, parts.slice(3).join('/'))
+      const file = await projectFile(entry.path, parts.slice(3).join('/'))
 
-      return image === null ? reply(404, { error: 'No such image in the project.' }) : { status: 200, body: image.body, type: image.type }
+      if (file === null) {
+        return reply(404, { error: 'No such file in the project.' })
+      }
+
+      return {
+        status: 200,
+        body: file.body,
+        type: file.type,
+        ...(file.type === TEXT_TYPE ? { headers: { 'content-disposition': 'inline', 'content-security-policy': "default-src 'none'; sandbox; frame-ancestors 'none'" } } : {}),
+      }
     }
 
     if (method === 'GET' && sub === 'waiting' && id === undefined) {
@@ -291,7 +315,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       }
 
       if (method === 'POST' && verb === undefined) {
-        const input = ((await readBody(request)) ?? {}) as { id?: unknown }
+        const input = ((await readBody(request)) ?? {}) as { id?: unknown; argv?: unknown; isConfirmed?: unknown }
 
         if (build?.worktree === undefined || build.id !== input.id) {
           return reply(409, { reason: 'no-build', error: 'There is no Build worktree to launch from.' })
@@ -299,6 +323,16 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
         if (config === null) {
           return reply(409, { reason: 'no-config', error: 'The project declares no launch config: add .claude/launch.json, or save a launch command.' })
+        }
+
+        const refusal = launchRefusal(config, input.argv, input.isConfirmed)
+
+        if (refusal === 'changed') {
+          return reply(409, { reason: 'changed', error: 'The launch config changed since it was shown: look at it again before launching.', config })
+        }
+
+        if (refusal === 'confirm') {
+          return reply(409, { reason: 'confirm', error: "The Build's worktree declared this launch config: confirm its words before launching.", config })
         }
 
         return reply(200, { config, launch: launches.start(entry, idea, config, build.worktree.path) })
@@ -440,7 +474,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
       // The UAT stage: Merge PR, and Send checks to Build.
       if (method === 'POST' && verb === 'merge') {
-        const input = ((await readBody(request)) ?? {}) as { id?: unknown }
+        const input = ((await readBody(request)) ?? {}) as { id?: unknown; argv?: unknown; isConfirmed?: unknown }
         const run = await runs.merge(entry, idea, String(input.id))
 
         return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
@@ -598,5 +632,9 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     await Promise.allSettled([runs.close(), launches.close()])
   }
 
-  return { handle, idleMs, close }
+  // Whether the server has been idle for longer than its settings allow.
+  // Read each time, so a change in Settings counts from the next check.
+  const isIdleTooLong = async (): Promise<boolean> => idleMs() > (await readServerSettings(deps)).idleHours * 60 * 60 * 1000
+
+  return { handle, idleMs, isIdleTooLong, close }
 }

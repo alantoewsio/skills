@@ -4,7 +4,7 @@
 
 import type { Command } from './commands.ts'
 import type { Deps } from './deps.ts'
-import type { HarnessId, HarnessStatus, RunStep, Tokens } from './types.ts'
+import type { HarnessId, HarnessStatus, PromptEdit, RunStep, Tokens } from './types.ts'
 
 export type TurnRequest = {
   // The project's folder, or a Build's worktree.
@@ -37,7 +37,7 @@ export type TurnRequest = {
 
 // A permission prompt the harness raises, by its own id: the tool, and what
 // it would do with it, in a few words.
-export type PermissionAsk = { id: string; tool: string; text: string }
+export type PermissionAsk = { id: string; tool: string; text: string; said?: string; edits?: PromptEdit[] }
 
 export type TurnEvents = {
   // The conversation's id, as soon as the harness names it.
@@ -50,6 +50,8 @@ export type TurnEvents = {
   // The tokens the turn has used so far, sub-agents included, each time the
   // harness tells more.
   onTokens?: (tokens: Tokens) => void
+  // A sub-agent the turn's agent starts (`isRunning`), or one that ended.
+  onAgent?: (agent: { id: string; label: string; isRunning: boolean }) => void
 }
 
 export type TurnEnd = { reply: unknown } | { error: string }

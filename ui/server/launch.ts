@@ -1,8 +1,11 @@
 // Build and launch (ticket #86): the UAT stage runs the project's declared
 // launch config from the Build's worktree, so the user tries what was built,
-// and never their own working copy. The config is the worktree's
-// `.claude/launch.json`, or else a launch command saved for the project in
-// the UI. Either is run by its words, never through a shell.
+// and never their own working copy. The config is the project's own
+// `.claude/launch.json` (its checkout, which the Build never writes), else a
+// launch command saved for the project in the UI, else the worktree's
+// `.claude/launch.json`, which the Build may have written and so runs only
+// once the user confirms its words. Each is run by its words, never through
+// a shell, and only the words the user was shown.
 
 import { join } from 'node:path'
 
@@ -118,7 +121,7 @@ export const saveCommand = (deps: Deps, entry: Entry, command: string | null): P
 
 // ---------------------------------------------------------------- the config
 // The first configuration of a launch.json that names a program.
-const fromLaunchJson = (text: string): LaunchConfig | null => {
+const fromLaunchJson = (text: string): Omit<LaunchConfig, 'build'> | null => {
   let parsed: unknown
 
   try {
@@ -146,20 +149,44 @@ const fromLaunchJson = (text: string): LaunchConfig | null => {
   return null
 }
 
+const readLaunchJson = (deps: Deps, folder: string): Promise<Omit<LaunchConfig, 'build'> | null> =>
+  deps.files.read(join(folder, '.claude', 'launch.json')).then(fromLaunchJson, () => null)
+
+const isSameArgv = (one: readonly string[], other: readonly string[]): boolean => one.length === other.length && one.every((word, at) => word === other[at])
+
 // What Build and launch runs for a Build whose worktree is at `worktree`:
-// the worktree's own launch.json first, as the Build left it, else the
-// project's saved command. Null when there is neither.
+// the project's own launch.json, else its saved command, else the
+// worktree's launch.json as the Build left it. `build` gives the worktree's
+// words when they differ from what runs, so the user sees what the Build
+// declared. Null when there is none of the three.
 export const launchConfig = async (deps: Deps, entry: Entry, worktree: string): Promise<LaunchConfig | null> => {
-  const declared = await deps.files.read(join(worktree, '.claude', 'launch.json')).then(fromLaunchJson, () => null)
+  const fromBuild = await readLaunchJson(deps, worktree)
+  const beside = (argv: string[]): string[] | null => (fromBuild === null || isSameArgv(fromBuild.argv, argv) ? null : fromBuild.argv)
+  const declared = await readLaunchJson(deps, entry.path)
 
   if (declared !== null) {
-    return declared
+    return { ...declared, build: beside(declared.argv) }
   }
 
   const command = await savedCommand(deps, entry)
   const argv = command === null ? null : wordsOf(command)
 
-  return command === null || argv === null ? null : { source: 'settings', name: command, argv }
+  if (command !== null && argv !== null) {
+    return { source: 'settings', name: command, argv, build: beside(argv) }
+  }
+
+  return fromBuild === null ? null : { ...fromBuild, source: 'build', build: null }
+}
+
+// Why a launch of `config` the user asked for with `argv` must not start:
+// the words differ from what was shown (the config changed since), or the
+// Build declared them and the user did not confirm. Null when it may start.
+export const launchRefusal = (config: LaunchConfig, argv: unknown, isConfirmed: unknown): 'changed' | 'confirm' | null => {
+  if (!Array.isArray(argv) || !argv.every(word => typeof word === 'string') || !isSameArgv(argv, config.argv)) {
+    return 'changed'
+  }
+
+  return config.source === 'build' && isConfirmed !== true ? 'confirm' : null
 }
 
 // ---------------------------------------------------------------- the programs

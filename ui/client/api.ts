@@ -5,7 +5,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, LaunchView, MergeProblem, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, SkillRun, SkillRunSettings, StageTokens, StartProblem, TurnStep, UatRead, UatResult, UnfinishedRun, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, LaunchConfig, LaunchView, MergeProblem, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, ServerSettings, SkillRun, SkillRunSettings, StageTokens, StartProblem, TurnStep, UatRead, UatResult, UnfinishedRun, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -171,6 +171,36 @@ export const useSettings = (slug: string) => {
   }
 
   return { data: local ?? data, error, change }
+}
+
+// The server's own settings, for every project, and a way to change them.
+// Whether it was saved; a refusal is toasted.
+export const useServerSettings = () => {
+  const { data, error } = useResource<ServerSettings>('/_/api/server-settings')
+
+  const change = async (next: ServerSettings, done: string): Promise<boolean> => {
+    let isSaved = false
+
+    try {
+      const answer = await fetch('/_/api/server-settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(next) })
+      const body = (await answer.json()) as { error?: string }
+
+      if (!answer.ok) {
+        throw new Error(body.error ?? `HTTP ${answer.status}`)
+      }
+
+      isSaved = true
+      toast.success(done)
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : String(failure))
+    }
+
+    invalidate()
+
+    return isSaved
+  }
+
+  return { data, error, change }
 }
 
 const POLL_MS = 1000
@@ -554,17 +584,24 @@ export const useLaunch = (slug: string, idea: number) => {
 
   return {
     view,
-    launch: (run: SkillRun) => post(path, { id: run.id }),
+    // Launches the words of `config` the user was shown; the server refuses
+    // other words, and a Build's own config unless `isConfirmed`.
+    launch: (run: SkillRun, config: LaunchConfig, isConfirmed = false) => post(path, { id: run.id, argv: config.argv, isConfirmed }),
     stop: () => post(`${path}/stop`, {}),
-    // Saves the project's launch command, then reads what it now declares.
-    saveCommand: async (command: string | null): Promise<boolean> => {
-      const isSaved = await post(`${base}/launch-command`, { command })
-
-      if (isSaved) {
-        setView(await read<LaunchView>(path).catch(() => view))
+    // Saves the project's launch command, then reads what it now declares:
+    // that config, or null when saving failed.
+    saveCommand: async (command: string | null): Promise<LaunchConfig | null> => {
+      if (!(await post(`${base}/launch-command`, { command }))) {
+        return null
       }
 
-      return isSaved
+      const next = await read<LaunchView>(path).catch(() => null)
+
+      if (next !== null) {
+        setView(next)
+      }
+
+      return next?.config ?? null
     },
   }
 }

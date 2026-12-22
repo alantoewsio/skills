@@ -1,5 +1,7 @@
-// Images a reply shows from the project: served read-only from the project
-// folder, and nothing outside it, whatever the path says (ticket #74).
+// Images a reply shows, and files it links to, from the project: served
+// read-only from the project folder, and nothing outside it, whatever the
+// path says (ticket #74). A file that is no image is served as plain text
+// that can't run.
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -20,6 +22,8 @@ const setUp = async () => {
   await mkdir(outside)
   await writeFile(join(project, 'docs', 'shot.png'), PNG)
   await writeFile(join(project, 'docs', 'notes.txt'), 'not an image')
+  await writeFile(join(project, 'docs', 'page.html'), '<script>alert(1)</script>')
+  await writeFile(join(project, 'docs', 'blob.bin'), Buffer.from([1, 0, 2]))
   await writeFile(join(project, '.env.png'), PNG)
   await writeFile(join(outside, 'secret.png'), PNG)
   await symlink(outside, join(project, 'docs', 'away'), 'junction')
@@ -56,10 +60,27 @@ test('nothing outside the project is served, however the path leads there', asyn
   }
 })
 
-test('only images are served, never a file that is no image, a hidden one or a folder', async () => {
+test('a text file a reply links to is served as plain text that runs nothing, whatever its name says', async () => {
   const { on } = await setUp()
 
-  for (const path of ['docs/notes.txt', '.env.png', 'docs', 'docs/missing.png']) {
+  for (const [path, text] of [
+    ['docs/notes.txt', 'not an image'],
+    ['docs/page.html', '<script>alert(1)</script>'],
+  ]) {
+    const res = await on.get(`/_/api/projects/app/files/${path}`)
+
+    assert.equal(res.status, 200, path)
+    assert.equal(res.headers.get('content-type'), 'text/plain; charset=utf-8', path)
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+    assert.match(res.headers.get('content-security-policy') ?? '', /default-src 'none'.*sandbox|sandbox.*default-src 'none'/)
+    assert.equal(await res.text(), text)
+  }
+})
+
+test('never a file that is not text, a hidden one or a folder', async () => {
+  const { on } = await setUp()
+
+  for (const path of ['docs/blob.bin', '.env.png', 'docs', 'docs/missing.png', 'docs/missing.md']) {
     assert.equal((await on.get(`/_/api/projects/app/files/${path}`)).status, 404, path)
   }
 

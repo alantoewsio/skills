@@ -70,11 +70,17 @@ test('each permission prompt shows as a question, and Allow or Deny answers it',
   await userEvent.click(await buildIt())
   await screen.findByRole('region', { name: 'Build' })
 
-  api.ask({ id: 'p1', tool: 'Bash', text: 'Run the tests: npm test' })
-  api.ask({ id: 'p2', tool: 'Write', text: 'src/offline.ts' })
+  api.ask({ id: 'p1', tool: 'Bash', text: 'npm test', said: 'Run the tests' })
+  api.ask({ id: 'p2', tool: 'Write', text: 'src/offline.ts', edits: [{ path: 'src/offline.ts', before: '', after: 'export const offline = true' }] })
   await tick()
-  const first = await screen.findByRole('listitem', { name: 'Bash wants to: Run the tests: npm test' })
-  const second = screen.getByRole('listitem', { name: 'Write wants to: src/offline.ts' })
+  const first = await screen.findByRole('listitem', { name: 'Bash wants to run: npm test' })
+  const second = screen.getByRole('listitem', { name: 'Write wants to write: src/offline.ts' })
+
+  // The command comes first; the agent's description is marked as its words.
+  expect(within(first).getByLabelText('Command')).toHaveTextContent('npm test')
+  expect(within(first).getByText(/The agent says:/)).toHaveTextContent('The agent says: Run the tests')
+  // A write shows what it would write.
+  expect(within(second).getByRole('table', { name: 'Write to src/offline.ts' })).toHaveTextContent('export const offline = true')
 
   expect(screen.getByText('2 waiting on you')).toBeTruthy()
   await userEvent.click(within(first).getByRole('button', { name: 'Allow' }))
@@ -154,6 +160,28 @@ test('while Build works, its dashboard shows the agent at work, the lines and fi
   await tick()
   await waitFor(() => expect(numbers).toHaveTextContent(/6:0\d total/))
   expect(numbers).toHaveTextContent(/4:0\d waiting on you/)
+})
+
+test("the dashboard lists each running sub-agent beside the Build's main agent, by its label", async () => {
+  const panel = await startBuild()
+  const run = api.run as SkillRun
+  const turn = run.turns.at(-1)
+
+  if (turn !== undefined) {
+    turn.agents = [
+      { id: 'toolu_a', label: 'Write the offline tests', startedAt: later(1), endedAt: null },
+      { id: 'toolu_b', label: 'Explore', startedAt: later(1), endedAt: later(2) },
+    ]
+  }
+
+  vi.setSystemTime(AT + 3 * MINUTE)
+  await tick()
+  await waitFor(() => expect(within(panel).getByText('2 agents running')).toBeTruthy())
+  const agents = within(panel).getByRole('list', { name: 'Running agents' })
+
+  expect(within(agents).getAllByRole('listitem')).toHaveLength(2)
+  expect(agents).toHaveTextContent('Write the offline tests')
+  expect(agents).not.toHaveTextContent('Explore')
 })
 
 test('the numbers stay on the finished Build, with no agent at work', async () => {

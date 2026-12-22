@@ -31,6 +31,10 @@ _Avoid_: backlog (on its own)
 Where an **Idea** sits in its life: `new`, `grooming`, `has-spec`, `has-tickets`, `development`, `uat`, `done`, `shipped`, or `rejected`. `grooming`, `has-spec` and `has-tickets` say how far grooming has got: being groomed, spec written, tickets written. `uat` (user acceptance testing) means the work is built and waiting for the user to try it before it merges. `done` means everything the Idea links is closed and merged to the default branch; `shipped` means that merged work is also in a release. `planning` is the legacy status those three replace: it still works, and an Idea that carries it counts as being groomed, but nothing writes it any more. Separate from any **Triage role**.
 _Avoid_: writing `planning` on an Idea (use `grooming`); released, as a status (use `shipped`); testing, as a status (use `uat`)
 
+**UAT plan**:
+The acceptance test a person runs on built work before it merges: numbered steps, each an action, the result they should see and the requirement it checks. It is the person's half of verification, and names what the automated tests already cover instead of repeating it. An **Idea** in `uat` waits on its UAT plan.
+_Avoid_: test plan, QA checklist
+
 **Score**:
 A non-negative whole number ranking an **Idea** against the others. A vote raises or lowers it by a whole number of points (one unless another is given), never below 0; the Score can also be set outright.
 _Avoid_: votes (as a separate count), priority
@@ -55,6 +59,10 @@ A way out of a **Step** that the user chooses: on to a later **Step**, or back t
 **Skill run**:
 One skill started from the dev-skills UI, with every turn of the exchange that follows, until the skill finishes or the user stops it. It works in the project through the user's own Claude or Codex.
 _Avoid_: action (a write the UI makes itself), run (on its own, which means a CI run), session
+
+**Build run**:
+The **Skill run** that implements a groomed **Idea**, started by the user's click. Unlike every other Skill run it works with the harness's own tools, in a copy of the project of its own, and each permission it needs is put to the user to allow or deny. It ends with a pull request open and the Idea in `uat`.
+_Avoid_: build (on its own, which means compiling), implementation session
 
 **Round**:
 The questions a **Skill run** asks together. Each question is answered on its own, by accepting its recommended answer or by giving another; the next Round comes only after this one is answered. While a Round is open, the skill may add questions to it or revise one; a revised question keeps its earlier wording, marked as replaced, so nothing changes unseen. A Skill run may take many Rounds, or none.

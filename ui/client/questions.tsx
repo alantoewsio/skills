@@ -115,8 +115,9 @@ const clock = (ms: number): string => {
 const some = (count: number, what: string): string => `${count} ${what}${count === 1 ? '' : 's'}`
 
 // The agents still at work: an animated icon, a label and a live time each.
-// Hidden when none runs. Only the count is a live region.
-export function AgentIndicator({ agents }: { agents: readonly Pick<Lookup, 'id' | 'label' | 'startedAt'>[] }) {
+// Hidden when none runs, unless `idle` says what to show then (Build says
+// "Idle"). Only the count is a live region.
+export function AgentIndicator({ agents, idle }: { agents: readonly Pick<Lookup, 'id' | 'label' | 'startedAt'>[]; idle?: string }) {
   const [now, setNow] = React.useState(() => Date.now())
 
   React.useEffect(() => {
@@ -130,7 +131,7 @@ export function AgentIndicator({ agents }: { agents: readonly Pick<Lookup, 'id' 
   }, [agents.length])
 
   if (agents.length === 0) {
-    return null
+    return idle === undefined ? null : <div className="agents agents-idle muted">{idle}</div>
   }
 
   return (

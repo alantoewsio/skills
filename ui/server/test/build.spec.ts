@@ -334,3 +334,78 @@ test("a Build's tokens count under the Build stage", async () => {
   assert.deepEqual(tokens.build, { input: 120, output: 30, cacheRead: 900 })
   assert.deepEqual(tokens.rounds, { input: 0, output: 0, cacheRead: 0 })
 })
+
+// The dashboard's lines (#83): the worktree against its base, uncommitted
+// edits and new files included. Two lines of three in the first hunk replace
+// two: they count as changed, the third as added.
+const DIFF = [
+  'diff --git a/src/a.ts b/src/a.ts',
+  'index 1111111..2222222 100644',
+  '--- a/src/a.ts',
+  '+++ b/src/a.ts',
+  '@@ -3,2 +3,3 @@ export const a = 1',
+  '-old one',
+  '-old two',
+  '+new one',
+  '+new two',
+  '+new three',
+  'diff --git a/README.md b/README.md',
+  '--- a/README.md',
+  '+++ b/README.md',
+  '@@ -10,0 +11,2 @@',
+  '+--- not a header',
+  '+@@ nor this',
+  '@@ -20 +21,0 @@',
+  '-gone',
+  'diff --git a/logo.png b/logo.png',
+  'Binary files a/logo.png and b/logo.png differ',
+  '',
+].join('\n')
+
+const linesOf = (run: SkillRun | null) => {
+  const { added, removed, changed, files } = run?.lines ?? {}
+
+  return { added, removed, changed, files }
+}
+
+test("a working Build's lines count its worktree against the base, uncommitted edits and new files included, refreshed every few seconds", async () => {
+  let diff = DIFF
+  const on = await server({
+    answers: [
+      when(['git', 'merge-base'], 'abc123\n'),
+      when(['git', 'diff'], () => diff),
+      when(['git', 'ls-files', '--others'], 'src/new.ts\0'),
+    ],
+  })
+  const run = await runOf(await start(on, { skill: 'build', idea: 42 }))
+
+  on.files.set(`${run.worktree?.path}/src/new.ts`, 'one\ntwo\nthree')
+  assert.deepEqual(linesOf(await read(on)), { added: 6, removed: 1, changed: 2, files: 4 })
+  const counted = on.ran.find(({ argv }) => argv[0] === 'git' && argv[1] === 'diff')
+
+  assert.equal(counted?.cwd, run.worktree?.path)
+  // Against the base, the working tree included: no second commit is named.
+  assert.ok(counted?.argv.includes('abc123'))
+  assert.ok(!counted?.argv.some(word => word.includes('..')))
+
+  // Read again at once, the count stands; a few seconds on, it is taken anew.
+  diff = ''
+  assert.deepEqual(linesOf(await read(on)), { added: 6, removed: 1, changed: 2, files: 4 })
+  on.pass(0.1)
+  assert.deepEqual(linesOf(await read(on)), { added: 3, removed: 0, changed: 0, files: 1 })
+})
+
+test('the lines stay on the finished Build, counted when its turn ended', async () => {
+  let diff = ''
+  const on = await server({ answers: [when(['git', 'diff'], () => diff), when(['git', 'ls-files', '--others'], '')] })
+
+  await runOf(await start(on, { skill: 'build', idea: 42 }))
+  diff = DIFF
+  const done = await endTurn(on, DONE)
+
+  assert.equal(done.state, 'finished')
+  assert.deepEqual(linesOf(done), { added: 3, removed: 1, changed: 2, files: 3 })
+  diff = ''
+  on.pass(5)
+  assert.deepEqual(linesOf(await read(on)), { added: 3, removed: 1, changed: 2, files: 3 })
+})

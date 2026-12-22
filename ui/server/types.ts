@@ -441,6 +441,11 @@ export type PermissionPrompt = {
 // from, which its lines are counted against.
 export type BuildWorktree = { path: string; branch: string; base: string }
 
+// The size of a Build's change: its worktree against the base, uncommitted
+// edits and new files included. A removed line paired with an added one in
+// the same hunk counts as changed, not as either; `at` is when it was counted.
+export type BuildLines = { added: number; removed: number; changed: number; files: number; at: string }
+
 // A Skill run as it is saved and as the page reads it.
 export type SkillRun = {
   id: string
@@ -461,6 +466,9 @@ export type SkillRun = {
   // A Build's worktree, and the pull request it opened, once one is open.
   worktree?: BuildWorktree
   pr?: { number: number; url: string } | null
+  // A Build's lines, counted every few seconds while it works and when each
+  // of its turns ends, so the finished Build keeps them.
+  lines?: BuildLines
   // What the user said in the Side chat while a turn worked, oldest first,
   // each with the number of the turn it was said during. Each is sent, in
   // order, once a turn ends with a Round open. None in a file saved before

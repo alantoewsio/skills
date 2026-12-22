@@ -7,7 +7,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
-import { afterBuildTurn, buildWorktree, projectKey } from './build.ts'
+import { afterBuildTurn, buildWorktree, countLines, LINES_EVERY_MS, projectKey } from './build.ts'
 import { asListed } from './commands.ts'
 import type { Command } from './commands.ts'
 import type { Deps } from './deps.ts'
@@ -899,6 +899,10 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         }
 
         // A Build may have written anything: what it opened is read back.
+        if (!working.isStopping && skill.tools === 'own') {
+          await countInto(run)
+        }
+
         if (!working.isStopping && skill.tools === 'own' && turn.reply !== null) {
           await afterBuildTurn(deps, entry, run).catch(() => undefined)
           const found = await look(entry, run.idea)
@@ -1978,8 +1982,47 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     await Promise.allSettled([...queues.values(), ...saves.values()])
   }
 
-  // The page's read: the chain, and its tokens per stage.
+  // A Build's lines, counted now. One count at a time per run; a count git
+  // can't make leaves the last one standing.
+  const counting = new Map<string, Promise<void>>()
+  const countInto = (run: SkillRun): Promise<void> => {
+    const worktree = run.worktree
+
+    if (worktree === undefined) {
+      return Promise.resolve()
+    }
+
+    const going = counting.get(run.id)
+
+    if (going !== undefined) {
+      return going
+    }
+
+    const mine = countLines(deps, worktree)
+      .then(lines => {
+        if (lines !== null) {
+          run.lines = { ...lines, at: now() }
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => counting.delete(run.id))
+
+    counting.set(run.id, mine)
+
+    return mine
+  }
+
+  // The page's read: the chain, and its tokens per stage. A working Build's
+  // lines are counted again when the last count is a few seconds old.
   const view = async (entry: Entry, idea: number): Promise<RunView> => {
+    const path = pathOf(deps.dataDir, entry, idea)
+    const working = live.get(path)?.run
+
+    if (working?.worktree !== undefined && working.state === 'working' && (working.lines === undefined || deps.now().getTime() - Date.parse(working.lines.at) >= LINES_EVERY_MS)) {
+      await countInto(working)
+      await save(path, working).catch(() => undefined)
+    }
+
     const found = await open(entry, idea)
 
     return found.run === null ? found : { ...found, tokens: stageTokens([...found.earlier, found.run], skill => skills[skill]?.stage) }

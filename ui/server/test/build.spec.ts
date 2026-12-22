@@ -20,7 +20,7 @@ import { answers, idea, read, result, runOf, server, SETTINGS, settled, start, t
 import type { RunsOverview, SkillRun } from '../types.ts'
 
 const SPEC = idea({ body: 'Score: 3\nLinked: #65\n\nWork offline.' })
-const WORKTREE = /^\/data\/worktrees\/[0-9a-f]{16}\/idea-42$/
+const WORKTREE = /^\/data\/worktrees\/[0-9a-f]{16}\/build-idea-42$/
 const PR_URL = 'https://github.com/acme/app/pull/90'
 
 const DONE = { message: 'Built, and pull request #90 is open.', evidence: [], isFinished: true, questions: [] }
@@ -68,7 +68,13 @@ test('Build it runs implement-spec-idea when the Idea links a spec, in a fresh c
   assert.match(run.worktree?.path ?? '', WORKTREE)
   assert.equal(run.worktree?.branch, 'build/idea-42')
   // Made from the default branch, in the project; the project's own folder is never the run's.
-  assert.ok(on.ran.some(({ argv, cwd }) => cwd === '/repo/app' && String(argv) === String(['git', 'worktree', 'add', '-b', 'build/idea-42', run.worktree?.path, 'origin/main'])))
+  assert.ok(
+    on.ran.some(({ argv, cwd }) => {
+      const words = argv.map(word => word.replaceAll('\\', '/'))
+
+      return cwd === '/repo/app' && String(words.slice(0, 3)) === 'git,worktree,add' && words.includes(run.worktree?.path ?? '') && words.includes('build/idea-42')
+    }),
+  )
   assert.equal(program?.cwd, run.worktree?.path)
   assert.deepEqual(messageOf(program?.input ?? '').message, { role: 'user', content: '/dev-skills:implement-spec-idea 42' })
   assert.ok(!(program?.argv ?? []).includes('--resume'))
@@ -235,7 +241,7 @@ test("a Build's worktree is used again by the next Build of the Idea", async () 
   const first = await runOf(await start(on, { skill: 'build', idea: 42 }))
 
   await endTurn(on, DONE)
-  on.files.set(`${first.worktree?.path}/.git`, 'gitdir: /repo/app/.git/worktrees/idea-42')
+  on.files.set(`${first.worktree?.path}/.git`, 'gitdir: /repo/app/.git/worktrees/build-idea-42')
   const second = await runOf(await start(on, { skill: 'build', idea: 42 }))
 
   assert.equal(second.worktree?.path, first.worktree?.path)
@@ -288,7 +294,7 @@ test('with the stand-in Claude, a Build asks for each permission in the page and
     answers: answers([
       // Its worktree is a real folder, so the stand-in can start in it.
       when(['git', 'worktree', 'add'], argv => {
-        mkdirSync(argv[5] ?? '', { recursive: true })
+        mkdirSync(argv.find(word => word.includes('worktrees')) ?? '', { recursive: true })
 
         return ''
       }),

@@ -54,14 +54,15 @@ const isWording = shaped({ title: isAbsentOr(isText), text: isText, recommended:
 const isLookup = shaped({ id: isText, label: isText, startedAt: isDate, endedAt: orNull(isDate), error: orNull(isText), changes: isAbsentOr(isText) })
 
 const isTurnOf = (idea: number): Check => {
-  const isChange = shaped({ kind: value => value === 'idea-status', idea: value => value === idea, from: orNull(isStatus), to: isStatus })
+  const isStatusChange = shaped({ kind: value => value === 'idea-status', idea: value => value === idea, from: orNull(isStatus), to: isStatus })
+  const isDocEdit = shaped({ kind: value => value === 'doc-edit', path: isText, before: isText, after: isText })
   const isQuestion = shaped({
     id: isAbsentOr(isText),
     title: isAbsentOr(isText),
     text: isText,
     recommended: isText,
     choices: listOf(isText),
-    change: orNull(isChange),
+    change: orNull(value => isStatusChange(value) || isDocEdit(value)),
     mark: isAbsentOr(value => value === 'new' || value === 'updated'),
     earlier: isAbsentOr(listOf(isWording)),
   })
@@ -76,7 +77,9 @@ const isTurnOf = (idea: number): Check => {
     drafts: listOf(orNull(isDraft)),
     before: isIdeaState,
     isOutdated: isFlag,
-    change: orNull(isChange),
+    change: orNull(isStatusChange),
+    // Not in a file saved before edits were kept.
+    edits: value => value === undefined || listOf(shaped({ at: Number.isSafeInteger, path: isText, error: orNull(isText) }))(value),
     written: orNull(value => isObject(value) && isFlag(value.isAsAccepted) && (value.idea === null ? isText(value.error) : isIdeaState(value.idea) && value.error === null)),
     steps: listOf(shaped({ id: isText, kind: isText, text: isText, isRefused: isFlag })),
     reply: orNull(

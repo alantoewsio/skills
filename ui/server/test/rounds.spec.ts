@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { fail, fake, when } from './harness.ts'
 import type { Fake } from './harness.ts'
 import { answers, checked, idea, read, result, runOf, server, settled, SETTINGS, start, tell, unlocked, WRONG } from './run-driver.ts'
-import type { Question, RunReply, SkillRun } from '../types.ts'
+import type { Question, RunReply, SkillRun, StatusChange } from '../types.ts'
 
 // Rounds of many questions, which Check never asks: picking an answer for
 // each, the answers kept while the user is still at it, and a reply that
@@ -147,7 +147,7 @@ test('when a reply changes the questions, only the answers to unchanged ones sta
 
   await runOf(await send(on, run, 'reply', { text: 'Not files.', answers: [pick(0), pick(0), YES, null, typed('In March')] }))
 
-  const next = await endTurn(on, round(FIVE.questions[4]!, ask('Which store?', { recommended: 'SQLite', choices: ['Postgres'] }), { ...WRITES, change: { ...WRITES.change!, to: 'shipped' } }, FIVE.questions[0]!))
+  const next = await endTurn(on, round(FIVE.questions[4]!, ask('Which store?', { recommended: 'SQLite', choices: ['Postgres'] }), { ...WRITES, change: { ...(WRITES.change as StatusChange), to: 'shipped' } }, FIVE.questions[0]!))
 
   assert.deepEqual(last(next)?.drafts, [typed('In March'), null, null, pick(0)])
 })

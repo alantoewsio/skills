@@ -12,7 +12,7 @@ import { Button, Markdown } from './components.tsx'
 import { AnsweredQuestions, Proposal, RoundForm } from './rounds.tsx'
 import { ANSWER_LENGTH } from '../server/shared.ts'
 import { go, href } from './router.ts'
-import type { Answer, Change, HarnessId, HarnessStatus, Idea, IdeaStatus, Project, Question, RunState, RunStep, RunTurn, SkillRun, Written } from '../server/types.ts'
+import type { Answer, HarnessId, HarnessStatus, Idea, IdeaStatus, Project, Question, RunState, RunStep, RunTurn, SkillRun, StatusChange, Written } from '../server/types.ts'
 
 const BADGE: Record<RunState, { text: string; tone: string }> = {
   working: { text: 'working', tone: 'sync-ahead' },
@@ -27,7 +27,7 @@ const BADGE: Record<RunState, { text: string; tone: string }> = {
 const inWords = (statuses: IdeaStatus[]): string => statuses.join(' and ') || 'no status'
 
 // What GitHub has after a turn that could write, whatever the agent said.
-const writtenLine = ({ idea, to }: Change, { idea: found, error, isAsAccepted }: Written, before: RunTurn['before']): string => {
+const writtenLine = ({ idea, to }: StatusChange, { idea: found, error, isAsAccepted }: Written, before: RunTurn['before']): string => {
   if (found === null) {
     return `The change to ${to} may have been written, but it can't be checked: ${error}.`
   }
@@ -50,8 +50,8 @@ const writtenLine = ({ idea, to }: Change, { idea: found, error, isAsAccepted }:
 }
 
 // The run's last turn that could write, once it has ended.
-const lastWrite = (run: SkillRun): (RunTurn & { change: Change; written: Written }) | undefined =>
-  run.turns.findLast((turn): turn is RunTurn & { change: Change; written: Written } => turn.change !== null && turn.written !== null)
+const lastWrite = (run: SkillRun): (RunTurn & { change: StatusChange; written: Written }) | undefined =>
+  run.turns.findLast((turn): turn is RunTurn & { change: StatusChange; written: Written } => turn.change !== null && turn.written !== null)
 
 // A harness by the name its status gives, or by its id while that loads.
 const nameOf = (harnesses: readonly HarnessStatus[] | null, id: HarnessId): string =>
@@ -278,7 +278,7 @@ function QuestionForm({ question, isOpen, isPending, onAnswer, onEnd }: {
       <p>
         <strong>{question.text.replaceAll('`', '')}</strong>
       </p>
-      {change !== null ? (
+      {change?.kind === 'idea-status' ? (
         <Proposal change={change} isOpen={isOpen} label="Proposed for" />
       ) : (
         <p className="muted">

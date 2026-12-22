@@ -1,7 +1,8 @@
 // What the grooming flyout shows, worked out from a groom run's data alone:
 // its Rounds, what the user has given each question so far, and the Side
 // chat's groups. Nothing here parses the agent's Markdown into questions.
-import type { Answer, Draft, Lookup, Question, RunTurn, SkillRun } from '../server/types.ts'
+import type { FileDiff } from './components.tsx'
+import type { Answer, DocEdit, Draft, Lookup, Question, RunTurn, SkillRun } from '../server/types.ts'
 
 // What the user has given one question: the accept box, and the text in its
 // answer field, which a ticked box hides and keeps.
@@ -123,3 +124,39 @@ export const chatGroups = (run: SkillRun): ChatGroup[] => {
 // reply's summary. A later reply without one keeps it. Null before grilling ends.
 export const summaryOf = (run: SkillRun): string | null =>
   run.turns.findLast(turn => (turn.reply?.summary ?? '').trim() !== '')?.reply?.summary ?? null
+
+// A proposed edit as a diff: the lines it removes and the lines it adds, with
+// the lines both share around them. Numbered from the start of the text it
+// replaces, which is all the page has of the file.
+export const editDiff = ({ path, before, after }: DocEdit): FileDiff => {
+  const linesOf = (text: string) => (text === '' ? [] : text.replace(/\n$/, '').split('\n'))
+  const old = linesOf(before)
+  const next = linesOf(after)
+  let head = 0
+
+  while (head < old.length && head < next.length && old[head] === next[head]) {
+    head += 1
+  }
+
+  let tail = 0
+
+  while (tail < old.length - head && tail < next.length - head && old[old.length - 1 - tail] === next[next.length - 1 - tail]) {
+    tail += 1
+  }
+
+  const removed = old.slice(head, old.length - tail)
+  const added = next.slice(head, next.length - tail)
+  const shared = (texts: string[], oldFrom: number, newFrom: number) => texts.map((text, index) => ({ kind: 'ctx' as const, text, oldNo: oldFrom + index, newNo: newFrom + index }))
+
+  return {
+    path,
+    lines: [
+      ...shared(old.slice(0, head), 1, 1),
+      ...removed.map((text, index) => ({ kind: 'del' as const, text, oldNo: head + 1 + index })),
+      ...added.map((text, index) => ({ kind: 'add' as const, text, newNo: head + 1 + index })),
+      ...shared(old.slice(old.length - tail), old.length - tail + 1, next.length - tail + 1),
+    ],
+    additions: added.length,
+    deletions: removed.length,
+  }
+}

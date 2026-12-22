@@ -3,7 +3,6 @@
 // which moves the Idea to `uat` (ADR 0012).
 
 import { createHash } from 'node:crypto'
-import { join } from 'node:path'
 
 import type { Deps } from './deps.ts'
 import { ideaLabels, loadIdea } from './project.ts'
@@ -17,36 +16,14 @@ export const projectKey = (entry: Entry): string =>
 
 const said = (out: string): string => out.trim()
 
-// The Idea's Build worktree: the one an earlier Build made, or a new one on
-// `build/idea-<n>` from the default branch as GitHub has it. Kept in the
-// data folder, outside the project. A string says why it can't be had.
-export const worktreeFor = async (deps: Deps, entry: Entry, idea: number): Promise<BuildWorktree | string> => {
-  const path = join(deps.dataDir, 'worktrees', projectKey(entry), `idea-${idea}`).replaceAll('\\', '/')
-  const branch = `build/idea-${idea}`
+// A Build's worktree as the run keeps it: made by runs.ts on the entry's
+// branch from the default branch, and the commit it parts from that at,
+// which its lines are counted against.
+export const buildWorktree = async (deps: Deps, entry: Entry, path: string, branch: string): Promise<BuildWorktree> => {
   const from = `origin/${entry.defaultBranch}`
+  const base = await deps.run(['git', 'merge-base', 'HEAD', from], { cwd: path }).catch(() => ({ stdout: '' }))
 
-  if (await deps.files.exists(join(path, '.git'))) {
-    const base = await deps.run(['git', 'merge-base', 'HEAD', from], { cwd: path })
-
-    return { path, branch, base: said(base.stdout) || from }
-  }
-
-  // Not reaching GitHub leaves the base as it was last fetched.
-  await deps.run(['git', 'fetch', 'origin', entry.defaultBranch], { cwd: entry.path })
-  let made = await deps.run(['git', 'worktree', 'add', '-b', branch, path, from], { cwd: entry.path })
-
-  // The branch is there from a Build whose worktree was removed.
-  if (made.code !== 0 && /already exists/.test(made.stderr)) {
-    made = await deps.run(['git', 'worktree', 'add', path, branch], { cwd: entry.path })
-  }
-
-  if (made.code !== 0) {
-    return `The Build's worktree couldn't be made: ${said(made.stderr) || `git ended with ${made.code}`}`
-  }
-
-  const base = await deps.run(['git', 'rev-parse', 'HEAD'], { cwd: path })
-
-  return { path, branch, base: said(base.stdout) || from }
+  return { path: path.replaceAll('\\', '/'), branch, base: said(base.stdout) || from }
 }
 
 // After a Build turn: the open pull request of the branch its worktree is on,

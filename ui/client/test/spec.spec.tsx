@@ -2,7 +2,7 @@
 // Write the spec on the Shared understanding card, the draft rendered with
 // Approve and Revise, then the spec once published, with the glossary and
 // ADR pull request merged, or failed with its reason and Retry merge.
-import { act, cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
@@ -126,6 +126,30 @@ test('a published spec with its pull request merged says so, and offers no Appro
   expect(within(shown).queryByRole('button', { name: 'Retry merge' })).toBeNull()
   // The spec stays to be read.
   expect(within(shown).getByRole('heading', { name: 'Problem Statement' })).toBeTruthy()
+})
+
+test('a published spec offers the next steps on its own screen, and Break into tickets opens the Tickets stage', async () => {
+  mount(...SUMMED, DRAFT, publishedWith({ files: ['GLOSSARY.md'], pr: PR, isMerged: true, error: null }))
+  const shown = await toSpec()
+
+  // Write the spec has nothing left to do, and Prototype comes before it.
+  expect(within(shown).queryByRole('button', { name: 'Write the spec' })).toBeNull()
+  expect(within(shown).queryByRole('button', { name: 'Prototype' })).toBeNull()
+  expect(within(shown).getByRole('button', { name: 'Build it' })).toBeEnabled()
+
+  await user().click(within(shown).getByRole('button', { name: 'Break into tickets' }))
+
+  expect(api.to('tickets')).toEqual([{ id: 'run-1', round: 4, isBillingAccepted: false }])
+  expect(screen.getByRole('button', { name: 'Tickets' })).toHaveAttribute('aria-current', 'step')
+})
+
+test('opened from a next step on the Idea page, the flyout starts that stage on its screen', async () => {
+  api = fakeApi(runWith(...SUMMED, DRAFT, publishedWith(null)))
+  vi.stubGlobal('fetch', api.fetch)
+  render(<GroomingFlyout project={PROJECT} idea={IDEA} isStarting={false} intent={{ stage: 'tickets', n: 1 }} onClose={() => undefined} />)
+
+  await waitFor(() => expect(api.to('tickets')).toEqual([{ id: 'run-1', round: 4, isBillingAccepted: false }]))
+  expect(screen.getByRole('button', { name: 'Tickets' })).toHaveAttribute('aria-current', 'step')
 })
 
 test('a pull request that did not merge shows its reason and Retry merge, the spec still published', async () => {

@@ -327,6 +327,9 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
   const [tokens, setTokens] = React.useState<StageTokens | null>(null)
   // The ended runs of its chain before it, oldest first, as last read.
   const [earlier, setEarlier] = React.useState<SkillRun[]>([])
+  // Whether the first read is shown: set with it, so a caller never sees it
+  // read before the run it read is there.
+  const [isRead, setRead] = React.useState(false)
   // Counts what was shown, so an answer that took longer than the next one
   // is dropped.
   const version = React.useRef(0)
@@ -341,6 +344,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
       show(data.run)
       setEarlier(data.earlier ?? [])
       setTokens(data.tokens ?? null)
+      setRead(true)
     }
   }, [data])
 
@@ -428,7 +432,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
   return {
     run: shown,
     tokens,
-    isLoaded: data !== null,
+    isLoaded: isRead,
     error,
     // Why the Idea's saved run can't be shown.
     problem: shown === null ? (data?.problem ?? null) : null,

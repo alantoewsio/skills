@@ -16,7 +16,7 @@ Use the **Idea operations** section of the issue tracker doc for every read. If 
    |---|---|
    | `new`, `planning`, `grooming`, `has-spec`, `has-tickets` | Carry on |
    | `rejected` | Ask whether to groom it anyway. On a yes, call the Skill tool with "set-idea-status" to set it back to `new`, then carry on; on a no, stop |
-   | `development`, `done`, `shipped` | Report the status, and stop |
+   | `development`, `uat`, `done`, `shipped` | Report the status, and stop |
 
 2. If the Idea is in `new` or `planning`, call the Skill tool with "set-idea-status" to move it to `grooming`. An Idea in `grooming`, `has-spec` or `has-tickets` keeps its status, so a second pass never hides the spec or tickets it already has.
 3. Call the Skill tool twice, for "grilling" and "domain-modeling". The plan to grill is the Idea: open by stating its id, name and description.

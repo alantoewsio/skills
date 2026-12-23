@@ -8,21 +8,46 @@
 // Needs `gh` (signed in), `git`, and a clone with full history and tags. Exits
 // 1 when it can't read what it judges by, or when a write failed.
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 
 const USAGE = "usage: sync-shipped [<idea id>] [--preview] [--json]";
 const TRACKER_DOC = "docs/agents/issue-tracker.md";
 const EARLY = ["new", "planning", "grooming", "has-spec", "has-tickets"];
-const STATUSES = [...EARLY, "development", "done", "shipped", "rejected"];
+// Built but not merged: still being written, or waiting on the user (`uat`).
+const BUILDING = ["development", "uat"];
+const STATUSES = [...EARLY, ...BUILDING, "done", "shipped", "rejected"];
 const DROPPED = ["NOT_PLANNED", "DUPLICATE"];
 
 class Stop extends Error {}
 
 // ---------------------------------------------------------------- Reading
 
+// A program's full path, from PATH alone; null when it isn't there. By its
+// bare name Windows would look in the current folder first, which is the
+// checked project's, so a `gh.exe` committed there would run instead.
+const found = new Map();
+const programOf = (name) => {
+  if (!found.has(name)) {
+    const isProgram = (file) => {
+      try {
+        if (process.platform !== "win32") accessSync(file, constants.X_OK);
+        return statSync(file).isFile();
+      } catch {
+        return false;
+      }
+    };
+    const dirs = (process.env.PATH ?? "").split(delimiter).map((dir) => dir.replace(/^"(.*)"$/, "$1")).filter(isAbsolute);
+    const file = process.platform === "win32" ? `${name}.exe` : name;
+    found.set(name, dirs.map((dir) => join(dir, file)).find(isProgram) ?? null);
+  }
+  return found.get(name);
+};
+
 const tryRun = (command, ...args) => {
-  const result = spawnSync(command, args, { encoding: "utf8", maxBuffer: 1024 * 1024 * 1024, windowsHide: true });
+  const program = programOf(command);
+  if (program === null) return { ok: false, out: "", error: `there is no ${command} program on PATH` };
+  const result = spawnSync(program, args, { encoding: "utf8", maxBuffer: 1024 * 1024 * 1024, windowsHide: true });
   const error = result.error?.message ?? result.stderr?.trim().split(/\r?\n/)[0];
   return { ok: result.status === 0, out: result.stdout ?? "", error: error || `${command} exited with ${result.status}` };
 };
@@ -278,16 +303,17 @@ function decideIdea(idea, { judge, judgeAll, isComplete }) {
   const isMerged = found.state === "merged";
   const isShipped = isMerged && found.release !== -1;
 
-  if (status !== "development" && status !== "done" && status !== "shipped") {
+  const isBuilding = BUILDING.includes(status);
+  if (!isBuilding && status !== "done" && status !== "shipped") {
     return isMerged ? { kind: "contradiction", why: `it is ${status}, but its work is merged` } : { kind: "waiting", why: `it is ${status}` };
   }
   if (found.state === "dropped") return { kind: "untraced", why: "everything it links was closed without being built" };
   if (isUntraced(found)) return status === "shipped" ? { kind: "waiting", why: "it is shipped" } : { kind: "untraced", why: explain(found) };
-  if (!isMerged && status === "development") return { kind: found.isReady ? "contradiction" : "waiting", why: explain(found) };
+  if (!isMerged && isBuilding) return { kind: found.isReady ? "contradiction" : "waiting", why: explain(found) };
   if (!isMerged) return { kind: "contradiction", why: `it is ${status}, but ${explain(found)}` };
   if (idea.isDropped) return { kind: "contradiction", why: `it is ${status}, but its issue was closed as not planned` };
   if (status !== "shipped" && isShipped) return { kind: "change", to: "shipped", release: found.release };
-  if (status === "development") return { kind: "change", to: "done", release: -1 };
+  if (isBuilding) return { kind: "change", to: "done", release: -1 };
   if (status === "shipped" && !isShipped && isComplete) return { kind: "contradiction", why: `it is shipped, but ${explain(found)}` };
   if (idea.isOpen) return { kind: "contradiction", why: `it is ${status}, but its issue is open` };
   return { kind: "waiting", why: status === "done" ? "it is done, and its work is in no release yet" : "it is shipped" };

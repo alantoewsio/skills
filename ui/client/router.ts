@@ -2,10 +2,10 @@
 // so a link or a reload comes back to the same place. / is the homepage.
 import { useSyncExternalStore } from 'react'
 
-export type Section = 'status' | 'branches' | 'prs' | 'issues' | 'ideas'
+export type Section = 'status' | 'branches' | 'prs' | 'issues' | 'ideas' | 'settings'
 export type Route = { slug: string | null; section: Section; id: string | null }
 
-const SECTIONS: readonly Section[] = ['status', 'branches', 'prs', 'issues', 'ideas']
+const SECTIONS: readonly Section[] = ['status', 'branches', 'prs', 'issues', 'ideas', 'settings']
 
 const parse = (): Route => {
   const [slug, section, id] = location.pathname.split('/').filter(Boolean).map(decodeURIComponent)

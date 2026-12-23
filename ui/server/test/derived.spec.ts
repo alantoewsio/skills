@@ -80,10 +80,10 @@ test("an Idea's track: planning shows as Grooming, Has spec is skipped for ticke
   })
   const of = (n: number) => project.ideas.find(one => one.id === n)
 
-  assert.equal(states(of(1)?.track), 'New:done Grooming:current Has spec:todo Has tickets:todo Development:todo Done:todo Shipped:todo')
-  assert.equal(states(of(2)?.track), 'New:done Grooming:done Has spec:skipped Has tickets:current Development:todo Done:todo Shipped:todo')
-  assert.equal(states(of(3)?.track), 'New:done Grooming:done Has spec:done Has tickets:current Development:todo Done:todo Shipped:todo')
-  assert.equal(states(of(4)?.track), 'New:done Grooming:done Has spec:done Has tickets:done Development:done Done:done Shipped:todo')
+  assert.equal(states(of(1)?.track), 'New:done Grooming:current Has spec:todo Has tickets:todo Development:todo UAT:todo Done:todo Shipped:todo')
+  assert.equal(states(of(2)?.track), 'New:done Grooming:done Has spec:skipped Has tickets:current Development:todo UAT:todo Done:todo Shipped:todo')
+  assert.equal(states(of(3)?.track), 'New:done Grooming:done Has spec:done Has tickets:current Development:todo UAT:todo Done:todo Shipped:todo')
+  assert.equal(states(of(4)?.track), 'New:done Grooming:done Has spec:done Has tickets:done Development:done UAT:done Done:done Shipped:todo')
   assert.deepEqual(of(5)?.track.exit, { text: 'Rejected', tone: 'bad' })
   assert.equal(of(6)?.status, 'merged')
   assert.deepEqual(of(6)?.track.exit, { text: 'Merged away', tone: 'muted' })
@@ -123,6 +123,16 @@ test('Ideas come sorted by Score, and their commands follow the status', async (
   assert.deepEqual(project.ideas[1]?.commands, ['/groom-idea 1', '/reject-idea 1', '/merge-ideas 1 <other ids>'])
 })
 
+test('a uat Idea reads as uat, its track waits at UAT, and it offers its UAT plan and the implement command that takes failures back to development', async () => {
+  const project = await load({ issues: [idea(1, 'uat', '#2'), idea(3, 'uat', '#4, #5')] })
+  const of = (n: number) => project.ideas.find(one => one.id === n)
+
+  assert.equal(of(1)?.status, 'uat')
+  assert.equal(states(of(1)?.track), 'New:done Grooming:done Has spec:done Has tickets:done Development:done UAT:current Done:todo Shipped:todo')
+  assert.deepEqual(of(1)?.commands, ['/to-uat-plan-idea 1', '/implement-spec-idea 1'])
+  assert.deepEqual(of(3)?.commands, ['/to-uat-plan-idea 3', '/implement-idea 3'])
+})
+
 test("the Shipped step: done once the Idea is shipped or the closed Issue is labelled, still to come until then", async () => {
   const shipped = [{ name: 'shipped' }]
   const project = await load({
@@ -137,7 +147,7 @@ test("the Shipped step: done once the Idea is shipped or the closed Issue is lab
   const one = project.ideas[0]
 
   assert.equal(one?.status, 'shipped')
-  assert.equal(states(one?.track), 'New:done Grooming:done Has spec:done Has tickets:done Development:done Done:done Shipped:done')
+  assert.equal(states(one?.track), 'New:done Grooming:done Has spec:done Has tickets:done Development:done UAT:done Done:done Shipped:done')
   assert.equal(one?.track.exit, null)
   assert.deepEqual(one?.commands, [])
   assert.match(track(20) ?? '', /Closed:done Shipped:done$/)

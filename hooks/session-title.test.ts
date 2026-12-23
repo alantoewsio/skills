@@ -25,7 +25,7 @@ test('every Idea skill kind names an Idea in any grooming status, planning inclu
     }
   }
   expect(parseIdeaCommand('/groom-idea 1')).toMatchObject({ statuses: expect.arrayContaining(['new', 'rejected']) })
-  expect(parseIdeaCommand('/implement-spec-idea 1')).toMatchObject({ statuses: expect.arrayContaining(['development']) })
+  expect(parseIdeaCommand('/implement-spec-idea 1')).toMatchObject({ statuses: expect.arrayContaining(['development', 'uat']) })
 })
 
 test('groom-next-idea picks its own Idea', () => {

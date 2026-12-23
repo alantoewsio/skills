@@ -1,0 +1,66 @@
+// Where a Skill run keeps what it keeps: its saved chain, its worktree and
+// the files the user attaches, all in the data folder, by project.
+
+import { join } from 'node:path'
+
+import { projectKey } from './build.ts'
+import type { Entry } from './registry.ts'
+import type { Attachment, DocEdit, RunTurn, Question, StatusChange } from './types.ts'
+
+// Projects are kept by folder, as in build.ts: a slug is given out again.
+const keyOf = projectKey
+
+export const folderOf = (dataDir: string, entry: Entry): string => join(dataDir, 'skill-runs', keyOf(entry))
+
+export const pathOf = (dataDir: string, entry: Entry, idea: number): string => join(folderOf(dataDir, entry), `idea-${idea}.json`)
+
+// A run's worktree on `branch`, kept apart from the saved runs: the same for
+// every run of the project on that branch, so a later run goes on in it.
+export const worktreeOf = (dataDir: string, entry: Entry, branch: string): string => join(dataDir, 'worktrees', keyOf(entry), branch.replaceAll('/', '-'))
+
+// `text` with the line endings of `file`: git on Windows (core.autocrlf)
+// checks a file out with CRLF, while the agent writes `\n`.
+const withEndings = (text: string, file: string): string => {
+  const lines = text.replaceAll('\r\n', '\n')
+
+  return file.includes('\r\n') ? lines.replaceAll('\n', '\r\n') : lines
+}
+
+// The file as `edit` leaves it, from the file as it is (null: there is
+// none); or why the edit doesn't fit it. The edit is matched and written in
+// the file's own line endings.
+export const edited = (text: string | null, edit: DocEdit): { text: string } | { error: string } => {
+  const { path } = edit
+
+  if (edit.before === '') {
+    return text === null ? { text: edit.after } : { error: `${path} is there already, and the edit is for a new file` }
+  }
+
+  if (text === null) {
+    return { error: `there is no ${path}` }
+  }
+
+  const before = withEndings(edit.before, text)
+  const after = withEndings(edit.after, text)
+  const at = text.indexOf(before)
+
+  return at === -1 || text.indexOf(before, at + 1) !== -1
+    ? { error: `${path} doesn't hold the text it replaces once` }
+    : { text: `${text.slice(0, at)}${after}${text.slice(at + before.length)}` }
+}
+
+export const isStatusChange = (change: Question['change']): change is StatusChange => change?.kind === 'idea-status'
+export const isDocEdit = (change: Question['change']): change is DocEdit => change?.kind === 'doc-edit'
+
+// A run's own folder for the files the user attaches: in the data folder,
+// never the project. The run reads it, and nothing else of the data folder.
+export const filesOf = (dataDir: string, entry: Entry, idea: number, run: string): string => join(folderOf(dataDir, entry), 'attachments', `idea-${idea}`, run)
+
+// Every file a turn is sent with.
+export const sentFiles = (turn: Pick<RunTurn, 'answers' | 'aside'>): Attachment[] => [
+  ...(turn.answers ?? []).flatMap(answer => (answer.kind === 'text' ? (answer.attachments ?? []) : [])),
+  ...(turn.aside?.attachments ?? []),
+]
+
+// A run's id, as the browser names it in a path.
+export const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/

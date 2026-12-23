@@ -1,6 +1,7 @@
 // Derived views: pure functions over what git and gh returned, so the HTTP
 // API tests check them through the server without reaching in here.
 
+import { isClosingStatus } from './shared.ts'
 import type {
   Branch,
   Idea,
@@ -17,13 +18,14 @@ import type {
   Track,
 } from './types.ts'
 
-const IDEA_STATUSES: readonly IdeaStatus[] = [
+export const IDEA_STATUSES: readonly IdeaStatus[] = [
   'new',
   'planning',
   'grooming',
   'has-spec',
   'has-tickets',
   'development',
+  'uat',
   'done',
   'shipped',
   'rejected',
@@ -115,12 +117,13 @@ const IDEA_TRACK = [
   { key: 'has-spec', label: 'Has spec' },
   { key: 'has-tickets', label: 'Has tickets' },
   { key: 'development', label: 'Development' },
+  { key: 'uat', label: 'UAT' },
   { key: 'done', label: 'Done' },
   { key: 'shipped', label: 'Shipped' },
 ] as const
 
 // Where an Idea sits in New → Grooming → Has spec → Has tickets →
-// Development → Done → Shipped. Done is a finished step, not a current one:
+// Development → UAT → Done → Shipped. Done is a finished step, not a current one:
 // a project with no releases stops there. Has spec is skipped when tickets came straight from
 // grooming (a has-tickets Idea linking more than one Issue).
 export const ideaTrack = (status: IdeaStatus, linked: readonly number[]): Track => {
@@ -136,7 +139,7 @@ export const ideaTrack = (status: IdeaStatus, linked: readonly number[]): Track 
   const at = IDEA_TRACK.findIndex(step => step.key === shown)
   const isSpecSkipped = shown === 'has-tickets' && linked.length > 1
   const stateOf = (index: number): StepState => {
-    if (index < at || (index === at && (shown === 'done' || shown === 'shipped'))) {
+    if (index < at || (index === at && isClosingStatus(shown))) {
       return IDEA_TRACK[index]?.key === 'has-spec' && isSpecSkipped ? 'skipped' : 'done'
     }
 
@@ -214,6 +217,10 @@ export const prsForIdea = (prs: readonly PR[], id: number, linked: readonly numb
     .map(({ pr, via }) => ({ number: pr.number, via }))
 }
 
+// The skill that builds an Idea: through its spec when it links one,
+// else from the Idea alone.
+export const implementSkill = (linked: readonly number[]): 'implement-spec-idea' | 'implement-idea' => (linked.length === 1 ? 'implement-spec-idea' : 'implement-idea')
+
 // The skill commands that move an Idea on, offered to copy; status changes
 // and merges stay with their skills.
 export const ideaCommands = (id: number, status: IdeaStatus, linked: readonly number[]): string[] => {
@@ -226,9 +233,13 @@ export const ideaCommands = (id: number, status: IdeaStatus, linked: readonly nu
     case 'has-spec':
       return [`/to-tickets-idea ${id}`, `/implement-idea ${id}`, `/reject-idea ${id}`]
     case 'has-tickets':
-      return [linked.length === 1 ? `/implement-spec-idea ${id}` : `/implement-idea ${id}`, `/reject-idea ${id}`]
+      return [`/${implementSkill(linked)} ${id}`, `/reject-idea ${id}`]
     case 'development':
-      return [linked.length === 1 ? `/implement-spec-idea ${id}` : `/implement-idea ${id}`]
+      return [`/${implementSkill(linked)} ${id}`]
+    // From `uat`, plan the acceptance test, or build again, which takes the
+    // Idea back to `development`.
+    case 'uat':
+      return [`/to-uat-plan-idea ${id}`, `/${implementSkill(linked)} ${id}`]
     default:
       return []
   }

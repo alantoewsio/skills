@@ -1,10 +1,11 @@
 // The client's one way to the server: reads, and writes through the action
 // registry. Pages refetch when the tab regains focus, after any write and on
-// Refresh; nothing polls.
+// Refresh; only a Skill run that is working, or whose Lookups are, is read
+// again and again.
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, LaunchConfig, LaunchView, MergeProblem, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, ServerSettings, SkillRun, SkillRunSettings, StageTokens, StartProblem, TurnStep, UatRead, UatResult, UnfinishedRun, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -87,6 +88,523 @@ export const useIdeaTickets = (slug: string, id: number) =>
 // How much work is waiting to be marked done or shipped. Read apart from the
 // project, which would otherwise wait for it.
 export const useWaiting = (slug: string) => useResource<Waiting>(`/_/api/projects/${encodeURIComponent(slug)}/waiting`)
+
+// Which harnesses are installed and signed in. Read again on focus, so
+// signing in from a terminal shows up on the way back.
+export const useHarnesses = () => useResource<HarnessStatus[]>('/_/api/harnesses')
+
+export type SettingsChange = {
+  scope: 'machine' | 'project'
+  enabled?: boolean | null
+  harness?: HarnessId | null
+  models?: Partial<Record<HarnessId, string | null>>
+}
+
+// The Skill run settings, and a way to change them. A change shows at once
+// and goes out after the ones before it, so quick arrow keys end on the
+// choice they stopped at.
+export const useSettings = (slug: string) => {
+  const path = `/_/api/projects/${encodeURIComponent(slug)}/settings`
+  const { data, error } = useResource<SkillRunSettings>(path)
+  const [local, setLocal] = React.useState<SkillRunSettings | null>(null)
+  const pending = React.useRef(0)
+  const last = React.useRef<Promise<unknown>>(Promise.resolve())
+
+  // A fresh read replaces what was shown for a save, unless one is under way.
+  React.useEffect(() => {
+    if (pending.current === 0) {
+      setLocal(null)
+    }
+  }, [data])
+
+  const send = async (change: SettingsChange, done: string) => {
+    let saved: SkillRunSettings | null = null
+
+    try {
+      const answer = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(change) })
+      const body = (await answer.json()) as SkillRunSettings & { error?: string }
+
+      if (!answer.ok) {
+        throw new Error(body.error ?? `HTTP ${answer.status}`)
+      }
+
+      saved = body
+      toast.success(done)
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : String(failure))
+    }
+
+    pending.current -= 1
+
+    if (pending.current === 0) {
+      setLocal(saved)
+
+      if (saved === null) {
+        invalidate()
+      }
+    }
+
+    return saved !== null
+  }
+
+  // Whether it was saved; a refusal is toasted.
+  const change = (next: SettingsChange, done: string): Promise<boolean> => {
+    pending.current += 1
+    setLocal(shown => {
+      const before = shown ?? data
+
+      return before === null
+        ? null
+        : {
+            ...before,
+            [next.scope]: {
+              enabled: next.enabled === undefined ? before[next.scope].enabled : next.enabled,
+              models: { ...before[next.scope].models, ...next.models },
+            },
+          }
+    })
+    const mine = last.current.then(() => send(next, done))
+
+    last.current = mine
+
+    return mine
+  }
+
+  return { data: local ?? data, error, change }
+}
+
+// The server's own settings, for every project, and a way to change them.
+// Whether it was saved; a refusal is toasted.
+export const useServerSettings = () => {
+  const { data, error } = useResource<ServerSettings>('/_/api/server-settings')
+
+  const change = async (next: ServerSettings, done: string): Promise<boolean> => {
+    let isSaved = false
+
+    try {
+      const answer = await fetch('/_/api/server-settings', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(next) })
+      const body = (await answer.json()) as { error?: string }
+
+      if (!answer.ok) {
+        throw new Error(body.error ?? `HTTP ${answer.status}`)
+      }
+
+      isSaved = true
+      toast.success(done)
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : String(failure))
+    }
+
+    invalidate()
+
+    return isSaved
+  }
+
+  return { data, error, change }
+}
+
+const POLL_MS = 1000
+const OVERVIEW_POLL_MS = 3000
+
+// Called whenever a run on this page starts, answers or ends.
+const runListeners = new Set<() => void>()
+const runChanged = () => runListeners.forEach(listener => listener())
+
+// The project's unfinished runs, by Idea, and the Ideas with a run that
+// waits for an answer. It is read again while any run works, wherever in the
+// project the user is, and once a turn that could write has ended, the
+// project is read again as well.
+export type RunsAtAGlance = { waiting: ReadonlySet<number>; unfinished: ReadonlyMap<number, UnfinishedRun> }
+
+export const useRunsOverview = (slug: string): RunsAtAGlance => {
+  const path = `/_/api/projects/${encodeURIComponent(slug)}/runs`
+  const { data } = useResource<RunsOverview>(path)
+  const [shown, setShown] = React.useState<RunsOverview | null>(null)
+  const lastWrite = React.useRef<string | null | undefined>(undefined)
+
+  React.useEffect(() => {
+    if (data !== null) {
+      setShown(data)
+    }
+  }, [data])
+
+  React.useEffect(() => {
+    const reread = () => void read<RunsOverview>(path).then(setShown, () => undefined)
+
+    runListeners.add(reread)
+
+    return () => void runListeners.delete(reread)
+  }, [path])
+
+  const isWorking = shown?.unfinished.some(run => run.state === 'working') ?? false
+
+  React.useEffect(() => {
+    if (!isWorking) {
+      return
+    }
+
+    const timer = setInterval(runChanged, OVERVIEW_POLL_MS)
+
+    return () => clearInterval(timer)
+  }, [isWorking])
+
+  React.useEffect(() => {
+    if (shown === null) {
+      return
+    }
+
+    const before = lastWrite.current
+
+    lastWrite.current = shown.lastWriteAt
+
+    if (before !== undefined && shown.lastWriteAt !== null && shown.lastWriteAt > (before ?? '')) {
+      invalidate()
+    }
+  }, [shown])
+
+  return React.useMemo(
+    () => ({
+      // Waiting on the user: a Round, or a Build's permission prompt.
+      waiting: new Set(shown?.unfinished.filter(run => run.state === 'waiting' || run.unanswered > 0).map(run => run.idea)),
+      unfinished: new Map(shown?.unfinished.map(run => [run.idea, run])),
+    }),
+    [shown],
+  )
+}
+
+// The UAT plan of the Idea's Build, from its pull request comment, read
+// again whenever `at` changes (the Build's turn and state), and `mark`, which
+// edits a step of that comment and shows the plan as it then is.
+export const useUatPlan = (slug: string, idea: number, at: string | null) => {
+  const path = `/_/api/projects/${encodeURIComponent(slug)}/ideas/${idea}/run/uat`
+  const { data, error, isLoading } = useResource<UatRead>(at === null ? null : `${path}?at=${encodeURIComponent(at)}`)
+  const [marked, setMarked] = React.useState<UatRead | null>(null)
+
+  React.useEffect(() => setMarked(null), [data])
+
+  const shown = marked ?? data
+
+  return {
+    plan: shown?.plan ?? null,
+    error: error ?? shown?.error ?? null,
+    isLoading,
+    // Whether GitHub took it.
+    mark: async (run: SkillRun, step: number, result: UatResult, note: string): Promise<boolean> => {
+      try {
+        const answer = await fetch(`${path.slice(0, -'/uat'.length)}/uat-step`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: run.id, step, result, note }),
+        })
+        const body = (await answer.json()) as UatRead & { error?: string | null }
+
+        if (body.plan !== undefined) {
+          setMarked({ plan: body.plan ?? shown?.plan ?? null, error: body.error ?? null })
+        }
+
+        if (!answer.ok) {
+          toast.error(body.error ?? `HTTP ${answer.status}`)
+        }
+
+        return answer.ok
+      } catch (failure) {
+        toast.error(failure instanceof Error ? failure.message : String(failure))
+
+        return false
+      }
+    },
+  }
+}
+
+// An Idea's latest Skill run, whatever its skill, read every second while it
+// is working, and the ways to start one of `skill`, answer it and end it.
+export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'check') => {
+  const base = `/_/api/projects/${encodeURIComponent(slug)}`
+  const path = `${base}/ideas/${idea}/run`
+  const { data, error } = useResource<{ run: SkillRun | null; earlier?: SkillRun[]; problem: string | null; tokens?: StageTokens }>(path)
+  const [shown, setShown] = React.useState<SkillRun | null>(null)
+  // What the Idea's runs used per stage, as last read.
+  const [tokens, setTokens] = React.useState<StageTokens | null>(null)
+  // The ended runs of its chain before it, oldest first, as last read.
+  const [earlier, setEarlier] = React.useState<SkillRun[]>([])
+  // Counts what was shown, so an answer that took longer than the next one
+  // is dropped.
+  const version = React.useRef(0)
+
+  const show = (run: SkillRun | null) => {
+    version.current += 1
+    setShown(run)
+  }
+
+  React.useEffect(() => {
+    if (data !== null) {
+      show(data.run)
+      setEarlier(data.earlier ?? [])
+      setTokens(data.tokens ?? null)
+    }
+  }, [data])
+
+  // The project's overview of its runs follows what this one does.
+  React.useEffect(() => {
+    if (shown !== null) {
+      runChanged()
+    }
+  }, [shown?.id, shown?.state])
+
+  // Read again while it works, and while Lookups may still change its Round.
+  const isBusy = shown?.state === 'working' || (shown?.turns.at(-1)?.lookups ?? []).some(one => one.endedAt === null)
+
+  React.useEffect(() => {
+    if (!isBusy) {
+      return
+    }
+
+    const timer = setInterval(() => {
+      const asked = version.current
+
+      read<{ run: SkillRun | null; earlier?: SkillRun[]; tokens?: StageTokens }>(path).then(
+        ({ run, earlier: before, tokens: used }) => {
+          setTokens(used ?? null)
+
+          if (version.current === asked) {
+            show(run)
+            setEarlier(before ?? [])
+          }
+        },
+        // The server may be restarting: the next read tells.
+        () => undefined,
+      )
+    }, POLL_MS)
+
+    return () => clearInterval(timer)
+  }, [path, shown?.id, shown?.state, isBusy])
+
+  const send = async (to: string, body: unknown): Promise<{ run?: SkillRun; problem?: StartProblem | { error: string } }> => {
+    try {
+      const answer = await fetch(to, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      const result = (await answer.json()) as { run: SkillRun } & StartProblem
+
+      if (!answer.ok) {
+        return { problem: result }
+      }
+
+      show(result.run)
+
+      return { run: result.run }
+    } catch (failure) {
+      return { problem: { error: failure instanceof Error ? failure.message : String(failure) } }
+    }
+  }
+
+  const tell = async (verb: 'stop' | 'decline' | 'permit' | 'merge-docs', body: Record<string, unknown>): Promise<boolean> => {
+    const { problem } = await send(`${path}/${verb}`, body)
+
+    if (problem !== undefined) {
+      // Another tab was quicker, or the server is gone: show what is so now.
+      toast.error(problem.error)
+      invalidate()
+    }
+
+    return problem === undefined
+  }
+
+  // Starts the run's next turn. The problem when the server asks the user
+  // about billing first; any other is shown at once, as `tell` does.
+  const next = async (verb: 'answer' | 'reply' | 'send-checks' | Exclude<TurnStep, 'fix-checks'>, body: Record<string, unknown>): Promise<StartProblem | null> => {
+    const { problem } = await send(`${path}/${verb}`, body)
+
+    if (problem !== undefined && 'reason' in problem && problem.reason === 'billing') {
+      return problem
+    }
+
+    if (problem !== undefined) {
+      toast.error(problem.error)
+      invalidate()
+    }
+
+    return null
+  }
+
+  return {
+    run: shown,
+    tokens,
+    isLoaded: data !== null,
+    error,
+    // Why the Idea's saved run can't be shown.
+    problem: shown === null ? (data?.problem ?? null) : null,
+    earlier,
+    // The problem, when it didn't start. `other` starts that skill instead,
+    // as Build it does from a groom run; the run it ended joins `earlier`.
+    start: async (isBillingAccepted: boolean, other: RunnableSkill = skill) => {
+      const before = shown
+      const { problem } = await send(`${base}/runs`, { skill: other, idea, isBillingAccepted })
+
+      if (problem === undefined && before !== null && before.skill !== other) {
+        invalidate()
+      }
+
+      return problem ?? null
+    },
+    // Allows or denies a permission prompt of the turn at work.
+    permit: (run: SkillRun, prompt: string, allow: boolean) => tell('permit', { id: run.id, prompt, allow }),
+    stop: (run: SkillRun) => tell('stop', { id: run.id }),
+    // Tries a turn that was cut off or failed again. The problem, when nothing was started.
+    retry: async (run: SkillRun, isBillingAccepted: boolean) => (await send(`${path}/retry`, { id: run.id, round: run.turns.length, isBillingAccepted })).problem ?? null,
+    decline: (run: SkillRun) => tell('decline', { id: run.id, round: run.turns.length }),
+    // Retry merge on a published spec's glossary and ADR pull request.
+    mergeDocs: (run: SkillRun) => tell('merge-docs', { id: run.id, round: run.turns.length }),
+    // One answer per question of the Round on screen. The billing question,
+    // when the server asks it first.
+    answer: (run: SkillRun, answers: Answer[], isBillingAccepted: boolean) => next('answer', { id: run.id, round: run.turns.length, answers, isBillingAccepted }),
+    // What the user says instead, with the answers given so far.
+    reply: (run: SkillRun, text: string, answers: Drafts, isBillingAccepted: boolean) => next('reply', { id: run.id, round: run.turns.length, text, answers, isBillingAccepted }),
+    // Keeps a file the user pasted or dropped with the run. The attachment,
+    // or why it wasn't kept, in words.
+    attach: async (run: SkillRun, file: File): Promise<Attachment | { error: string }> => {
+      try {
+        const answer = await fetch(`${path}/attachments/${run.id}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name) }, body: file })
+        const result = (await answer.json()) as { attachment: Attachment } | { error: string }
+
+        return 'attachment' in result ? result.attachment : { error: result.error }
+      } catch (failure) {
+        return { error: `${file.name} wasn't attached: ${failure instanceof Error ? failure.message : String(failure)}` }
+      }
+    },
+    // Where an attachment of the run opens.
+    attachmentHref: (run: SkillRun, attachment: Attachment) => `${path}/attachments/${run.id}/${attachment.id}`,
+    // Where a prototype page of the groom run opens, read-only.
+    prototypeHref: (name: string) => `${path}/prototypes/${encodeURIComponent(name)}`,
+    // A groom run's stage step at the Round on screen: Write the spec or
+    // Break into tickets, or Approve on the draft or the board. The billing
+    // question, when the server asks it first. A Build's Generate test plan
+    // and Send failures to Build are the same kind of step.
+    step: (run: SkillRun, verb: Exclude<TurnStep, 'fix-checks'>, isBillingAccepted: boolean) => next(verb, { id: run.id, round: run.turns.length, isBillingAccepted }),
+    // Merge PR on a Build's pull request. Why it merged nothing, such as
+    // its failing checks; null once merged.
+    merge: async (run: SkillRun): Promise<MergeProblem | null> => {
+      const { problem } = await send(`${path}/merge`, { id: run.id })
+
+      return problem === undefined ? null : ('reason' in problem ? (problem as unknown as MergeProblem) : { reason: 'merge', error: problem.error })
+    },
+    // Send checks to Build: a Build turn that fixes the checks failing now.
+    sendChecks: (run: SkillRun, isBillingAccepted: boolean) => next('send-checks', { id: run.id, isBillingAccepted }),
+    // What the user says in the Side chat: sent at once with the open
+    // Round's drafts, or queued by the server while a turn works. Whether it
+    // was taken, or the billing question when the server asks it first.
+    say: async (run: SkillRun, text: string, answers: Drafts, isBillingAccepted: boolean, attachments: Attachment[] = []): Promise<StartProblem | boolean> => {
+      const { problem } = await send(`${path}/reply`, { id: run.id, round: run.turns.length, text, answers, isBillingAccepted, ...(attachments.length === 0 ? {} : { attachments }) })
+
+      if (problem === undefined) {
+        return true
+      }
+
+      if ('reason' in problem && problem.reason === 'billing') {
+        return problem
+      }
+
+      toast.error(problem.error)
+      invalidate()
+
+      return false
+    },
+    // Keeps the answers given so far. Whether it is settled: saved, or no
+    // longer wanted because the Round was answered or ended elsewhere.
+    draft: async (run: SkillRun, answers: Drafts): Promise<boolean> => {
+      const body = JSON.stringify({ id: run.id, round: run.turns.length, answers })
+
+      try {
+        // It outlives the page, except when it is too long for that.
+        const { ok, status } = await fetch(`${path}/draft`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, keepalive: body.length < 20_000 })
+        const isGone = status === 409 || status === 404
+
+        if (isGone) {
+          invalidate()
+        }
+
+        return ok || isGone
+      } catch {
+        return false
+      }
+    },
+  }
+}
+
+// Build and launch for an Idea's Build (#86): what the project declares,
+// the program launched, read every second while it runs, and the ways to
+// launch, stop it and save a launch command for the project.
+export const useLaunch = (slug: string, idea: number) => {
+  const base = `/_/api/projects/${encodeURIComponent(slug)}`
+  const path = `${base}/ideas/${idea}/launch`
+  const { data } = useResource<LaunchView>(path)
+  const [view, setView] = React.useState<LaunchView | null>(null)
+
+  React.useEffect(() => {
+    if (data !== null) {
+      setView(data)
+    }
+  }, [data])
+
+  const isRunning = view?.launch?.state === 'running'
+
+  React.useEffect(() => {
+    if (!isRunning) {
+      return
+    }
+
+    const timer = setInterval(() => {
+      read<LaunchView>(path).then(setView, () => undefined)
+    }, POLL_MS)
+
+    return () => clearInterval(timer)
+  }, [path, isRunning])
+
+  // Whether it was done; why not is toasted.
+  const post = async (to: string, body: unknown): Promise<boolean> => {
+    try {
+      const answer = await fetch(to, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      const result = (await answer.json()) as LaunchView & { error?: string }
+
+      if (!answer.ok) {
+        toast.error(result.error ?? `HTTP ${answer.status}`)
+
+        return false
+      }
+
+      if ('config' in result) {
+        setView(result)
+      }
+
+      return true
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : String(failure))
+
+      return false
+    }
+  }
+
+  return {
+    view,
+    // Launches the words of `config` the user was shown; the server refuses
+    // other words, and a Build's own config unless `isConfirmed`.
+    launch: (run: SkillRun, config: LaunchConfig, isConfirmed = false) => post(path, { id: run.id, argv: config.argv, isConfirmed }),
+    stop: () => post(`${path}/stop`, {}),
+    // Saves the project's launch command, then reads what it now declares:
+    // that config, or null when saving failed.
+    saveCommand: async (command: string | null): Promise<LaunchConfig | null> => {
+      if (!(await post(`${base}/launch-command`, { command }))) {
+        return null
+      }
+
+      const next = await read<LaunchView>(path).catch(() => null)
+
+      if (next !== null) {
+        setView(next)
+      }
+
+      return next?.config ?? null
+    },
+  }
+}
 
 // Runs a named action, toasts what happened or why it failed, and refetches.
 export const act = async (slug: string, name: string, input: unknown): Promise<ActionResult> => {

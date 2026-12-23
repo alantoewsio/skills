@@ -1,0 +1,361 @@
+// A fake of the UI server's API for the browser-level tests: one Idea's Skill
+// run, kept in memory, changed by the same requests the page sends, with
+// every request recorded. A test sets what the agent replies with `reply`.
+import { attachmentProblem, attachmentType } from '../../server/shared.ts'
+import type { HarnessId, Launch, LaunchConfig, Lookup, PermissionPrompt, PrCheck, Project, Question, RunReply, RunTurn, SkillRun, StageTokens, UatPlan, UatResult } from '../../server/types.ts'
+
+export const SLUG = 'app'
+export const IDEA = 42
+
+export type Sent = { method: string; path: string; body: unknown }
+
+const STATE = { statuses: ['grooming' as const], isOpen: true, linked: [] }
+const AT = '2026-12-22T12:00:00.000Z'
+
+// One turn: started from `answers` (null for the first), ended with `reply`
+// (null while it works).
+export const turnOf = (answers: RunTurn['answers'], reply: RunReply | null): RunTurn => ({
+  startedAt: AT,
+  endedAt: reply === null ? null : AT,
+  answers,
+  aside: null,
+  before: STATE,
+  isOutdated: false,
+  change: null,
+  written: null,
+  steps: [],
+  reply,
+  drafts: (reply?.questions ?? []).map(() => null),
+  error: null,
+})
+
+export const ask = (id: string, title: string, over: Partial<Question> = {}): Question => ({
+  id,
+  title,
+  text: `**${title}?** More about it in [the ADR](https://example.com/adr), and a second sentence that runs on.`,
+  recommended: `Yes to ${title.toLowerCase()}`,
+  choices: ['No', 'Later'],
+  change: null,
+  ...over,
+})
+
+// A Lookup, running unless it has ended.
+export const lookupOf = (id: string, label: string, startedAt = AT, endedAt: string | null = null): Lookup => ({ id, label, startedAt, endedAt, error: null })
+
+export const roundOf = (info: string, ...questions: Question[]): RunReply => ({ message: '', evidence: [], isFinished: false, questions, info })
+
+export const runWith = (...turns: RunTurn[]): SkillRun => ({
+  id: 'run-1',
+  skill: 'groom',
+  idea: IDEA,
+  harness: 'claude',
+  model: null,
+  isBillingAccepted: false,
+  conversation: 'talk-1',
+  state: turns.at(-1)?.reply === null ? 'working' : turns.at(-1)?.reply?.isFinished ? 'finished' : 'waiting',
+  startedAt: AT,
+  endedAt: null,
+  turns,
+})
+
+const NONE = { input: 0, output: 0, cacheRead: 0 }
+
+export const NO_TOKENS: StageTokens = { rounds: NONE, prototype: NONE, spec: NONE, tickets: NONE, build: NONE, uat: NONE }
+
+// `harness` is the one Skill runs use in Settings, if one is chosen there.
+export const fakeApi = (initial: SkillRun | null = null, { harness = null as HarnessId | null } = {}) => {
+  let run = initial === null ? null : structuredClone(initial)
+  // The ended runs of the chain before `run`, oldest first.
+  const earlier: SkillRun[] = []
+  // What the Idea's runs used, per stage, as the run's read gives it.
+  let tokens = NO_TOKENS
+  // Whether a start is billed to an API key, so it needs the user's yes.
+  let isApiKey = false
+  // The Build's UAT plan, as its pull request comment has it.
+  let plan: UatPlan | null = null
+  const sent: Sent[] = []
+  // Build and launch: what the project declares, and the program launched.
+  let launchConfig: LaunchConfig | null = null
+  let launch: Launch | null = null
+  // The pull request's checks, as Merge PR reads them.
+  let checks: PrCheck[] = []
+  let attached = 0
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+  const base = `/_/api/projects/${SLUG}`
+
+  const handle = (method: string, path: string, body: unknown): Response => {
+    if (path === '/_/api/harnesses') {
+      return json([])
+    }
+
+    if (method === 'GET' && path === `${base}/ideas/${IDEA}/run`) {
+      return json(run === null ? { run: null, problem: null, tokens } : { run, earlier, problem: null, tokens })
+    }
+
+    if (method === 'GET' && path === `${base}/settings`) {
+      const choices = { enabled: true, harness, models: { claude: null, codex: null } }
+
+      return json({ machine: choices, project: { enabled: null, harness: null, models: { claude: null, codex: null } }, effective: choices })
+    }
+
+    if (method === 'GET' && path === `${base}/runs`) {
+      return json({ unfinished: [], damaged: [], lastWriteAt: null })
+    }
+
+    if (method === 'POST' && path === `${base}/runs`) {
+      if (isApiKey && (body as { isBillingAccepted?: boolean } | null)?.isBillingAccepted !== true) {
+        return json({ reason: 'billing', error: 'Claude is signed in with an API key, so this run would be billed to it.' }, 409)
+      }
+
+      const { skill } = body as { skill: string }
+
+      // Build goes on from grooming: it ends the groom run and follows it.
+      if (skill === 'build' && run?.skill !== 'build') {
+        if (run !== null) {
+          earlier.push({ ...run, state: 'finished' })
+        }
+
+        run = {
+          ...runWith(turnOf(null, null)),
+          id: 'build-1',
+          skill: 'build',
+          conversation: null,
+          worktree: { path: '/data/worktrees/0123456789abcdef/idea-42', branch: 'build/idea-42', base: 'a1b2c3d' },
+          pr: null,
+        }
+      }
+
+      run ??= runWith(turnOf(null, null))
+
+      return json({ run })
+    }
+
+    if (method === 'GET' && path === `${base}/ideas/${IDEA}/run/uat`) {
+      return json({ plan, error: null })
+    }
+
+    if (method === 'POST' && path === `${base}/ideas/${IDEA}/run/uat-step`) {
+      const { step, result, note } = body as { step: number; result: UatResult; note: string }
+      const marked = plan?.steps.find(one => one.n === step)
+
+      if (plan === null || marked === undefined) {
+        return json({ error: `The UAT plan has no step ${step}.` }, 409)
+      }
+
+      marked.result = result
+      marked.note = result === 'fail' ? note.trim() || 'Failed' : ''
+
+      return json({ plan, error: null })
+    }
+
+    const launchPath = `${base}/ideas/${IDEA}/launch`
+
+    if (path === launchPath && method === 'GET') {
+      return json({ config: launchConfig, launch })
+    }
+
+    if (path === launchPath && method === 'POST') {
+      if (launchConfig === null) {
+        return json({ reason: 'no-config', error: 'The project declares no launch config.' }, 409)
+      }
+
+      const asked = body as { argv?: string[]; isConfirmed?: boolean }
+
+      if (JSON.stringify(asked.argv) !== JSON.stringify(launchConfig.argv)) {
+        return json({ reason: 'changed', error: 'The launch config changed since it was shown.' }, 409)
+      }
+
+      if (launchConfig.source === 'build' && asked.isConfirmed !== true) {
+        return json({ reason: 'confirm', error: 'Confirm its words before launching.' }, 409)
+      }
+
+      launch = launch?.state === 'running' ? launch : { state: 'running', argv: launchConfig.argv, startedAt: AT, endedAt: null, code: null, lines: [] }
+
+      return json({ config: launchConfig, launch })
+    }
+
+    if (path === `${launchPath}/stop` && method === 'POST') {
+      launch = launch === null ? null : { ...launch, state: 'ended', endedAt: AT }
+
+      return json({ config: launchConfig, launch })
+    }
+
+    if (path === `${base}/launch-command` && method === 'POST') {
+      const { command } = body as { command: string | null }
+
+      launchConfig = command === null ? null : { source: 'settings', name: command, argv: command.split(' '), build: null }
+
+      return json({ command })
+    }
+
+    if (method === 'POST' && run?.pr != null && path === `${base}/ideas/${IDEA}/run/merge`) {
+      if (checks.some(one => one.bucket === 'fail')) {
+        return json({ reason: 'checks', error: `Checks fail on #${run.pr.number}, so it wasn't merged.`, checks }, 409)
+      }
+
+      run.pr = { ...run.pr, mergedAt: AT }
+
+      return json({ run })
+    }
+
+    if (method === 'POST' && run !== null && path === `${base}/ideas/${IDEA}/run/send-checks`) {
+      run.turns.push({ ...turnOf(null, null), step: 'fix-checks', aside: { text: 'These checks fail', round: run.turns.length } })
+      run.state = 'working'
+
+      return json({ run })
+    }
+
+    const verb = path.startsWith(`${base}/ideas/${IDEA}/run/`) ? path.slice(`${base}/ideas/${IDEA}/run/`.length) : null
+
+    // A pasted or dropped file, kept as the server would: refused when a run can't read it.
+    if (method === 'POST' && run !== null && verb === `attachments/${run.id}`) {
+      const { name, size } = body as { name: string; size: number }
+      const problem = attachmentProblem(name, size)
+
+      attached += 1
+
+      return problem === null
+        ? json({ attachment: { id: `${String(attached).padStart(16, '0')}.${name.split('.').at(-1)?.toLowerCase()}`, name, type: attachmentType(name), size } })
+        : json({ error: problem }, problem.includes('10 MB') ? 413 : 415)
+    }
+    const given = body as { answers?: never[] }
+
+    if (method === 'POST' && run !== null && verb !== null) {
+      const last = run.turns.at(-1)
+
+      if (verb === 'draft' && last !== undefined) {
+        last.drafts = given.answers ?? []
+      } else if (verb === 'answer') {
+        run.turns.push(turnOf(given.answers ?? [], null))
+        run.state = 'working'
+      } else if (verb === 'tickets' || verb === 'create-tickets') {
+        run.turns.push({ ...turnOf(null, null), step: verb, change: verb === 'tickets' ? null : { kind: 'idea-status', idea: IDEA, from: 'grooming', to: 'has-tickets' } })
+        run.state = 'working'
+      } else if (verb === 'prototype') {
+        run.turns.push({ ...turnOf(null, null), step: verb })
+        run.state = 'working'
+      } else if (verb === 'uat-plan' || verb === 'uat-failures') {
+        run.turns.push({ ...turnOf(null, null), step: verb, stage: verb === 'uat-plan' ? 'uat' : 'build' })
+        run.state = 'working'
+      } else if (verb === 'spec' || verb === 'create-spec') {
+        run.turns.push({ ...turnOf(null, null), step: verb, change: verb === 'spec' ? null : { kind: 'idea-status', idea: IDEA, from: 'grooming', to: 'has-spec' } })
+        run.state = 'working'
+      } else if (verb === 'merge-docs') {
+        const landed = run.turns.findLast(turn => turn.docs != null)
+
+        if (landed?.docs != null) {
+          landed.docs = { ...landed.docs, isMerged: true, error: null }
+        }
+      } else if (verb === 'reply') {
+        const { text, round } = body as { text: string; round: number }
+
+        if (run.state === 'working') {
+          run.queued = [...(run.queued ?? []), { text, round }]
+        } else {
+          if (last !== undefined) {
+            last.drafts = given.answers ?? []
+          }
+
+          run.turns.push({ ...turnOf(null, null), aside: { text, round } })
+          run.state = 'working'
+        }
+      } else if (verb === 'stop') {
+        run.state = 'stopped'
+      } else if (verb === 'permit') {
+        const { prompt, allow } = body as { prompt: string; allow: boolean }
+        const asked = last?.prompts?.find(one => one.id === prompt)
+
+        if (asked !== undefined) {
+          asked.answer = allow ? 'allowed' : 'denied'
+          asked.answeredAt = AT
+        }
+      }
+
+      return json({ run })
+    }
+
+    return json({ error: `No fake for ${method} ${path}` }, 404)
+  }
+
+  const fetch = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input instanceof Request ? input.url : input), 'http://localhost')
+    const method = init?.method ?? 'GET'
+    // A file goes as itself, named in a header.
+    const file = init?.body instanceof Blob ? { name: decodeURIComponent(new Headers(init.headers).get('x-file-name') ?? ''), size: init.body.size } : null
+    const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : file
+
+    sent.push({ method, path: url.pathname, body })
+
+    return handle(method, url.pathname, body)
+  }
+
+  return {
+    fetch,
+    sent,
+    // The requests sent to one of the run's verbs, such as 'answer'.
+    to: (verb: string) => sent.filter(one => one.method === 'POST' && one.path.endsWith(`/run/${verb}`)).map(one => one.body),
+    // The agent's turn ends with `reply`.
+    reply: (reply: RunReply) => {
+      const last = run?.turns.at(-1)
+
+      if (run !== null && last !== undefined) {
+        last.reply = reply
+        last.endedAt = AT
+        last.drafts = reply.questions.map(() => null)
+        run.state = reply.isFinished ? 'finished' : 'waiting'
+      }
+    },
+    // The Build's harness asks for a permission.
+    ask: (prompt: Omit<PermissionPrompt, 'askedAt' | 'answer' | 'answeredAt'>) => {
+      const last = run?.turns.at(-1)
+
+      if (last !== undefined) {
+        last.prompts = [...(last.prompts ?? []), { ...prompt, askedAt: AT, answer: null, answeredAt: null }]
+      }
+    },
+    // The open Round changes, as a Lookup that ends changes it on the server.
+    change: (work: (turn: RunTurn) => void) => {
+      const last = run?.turns.at(-1)
+
+      if (last !== undefined) {
+        work(last)
+      }
+    },
+    get run() {
+      return run
+    },
+    set tokens(next: StageTokens) {
+      tokens = next
+    },
+    get plan() {
+      return plan
+    },
+    set plan(next: UatPlan | null) {
+      plan = next === null ? null : structuredClone(next)
+    },
+    set isApiKey(next: boolean) {
+      isApiKey = next
+    },
+    set launchConfig(next: LaunchConfig | null) {
+      launchConfig = next
+    },
+    set checks(next: PrCheck[]) {
+      checks = next
+    },
+    // The launched program prints, or ends.
+    print: (...lines: string[]) => {
+      launch?.lines.push(...lines)
+    },
+    get launch() {
+      return launch
+    },
+  }
+}
+
+export const PROJECT = {
+  slug: SLUG,
+  name: 'app',
+  path: '/repo/app',
+  url: 'https://github.com/acme/app',
+  ideas: [{ id: IDEA, name: 'Offline mode', status: 'grooming', score: 3, linked: [], description: '', added: '2026-12-01', base: { title: '', body: '' }, track: { steps: [], exit: null }, prs: [], commands: [] }],
+} as unknown as Project

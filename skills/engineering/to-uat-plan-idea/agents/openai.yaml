@@ -1,0 +1,5 @@
+interface:
+  display_name: "To UAT Plan (Idea)"
+  short_description: "Write the UAT plan for an Idea in uat"
+policy:
+  allow_implicit_invocation: false

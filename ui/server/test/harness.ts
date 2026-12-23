@@ -8,34 +8,65 @@ import { after } from 'node:test'
 
 import { createApp } from '../app.ts'
 import type { Deps, Files, RunResult } from '../deps.ts'
+import type { SkillRegistry } from '../skills.ts'
+import type { StreamEnd, Streamer } from '../stream-program.ts'
 
 export const TOKEN = 'test-token-0123456789abcdef'
 export const DATA = '/data'
+export const PLUGIN = '/plugin'
 
 export type Answer = (argv: string[], cwd: string) => RunResult | string | undefined
 
+// A harness program a test drives: it prints lines and ends when told to.
+export type Program = {
+  argv: string[]
+  cwd: string
+  env: Record<string, string | undefined>
+  input: string
+  // What the server wrote to it after `input`.
+  written: string[]
+  // The server ended its input, as it does once a stream-json turn replied.
+  isInputEnded: boolean
+  print: (...lines: unknown[]) => void
+  end: (over?: Partial<StreamEnd>) => void
+  isStopped: boolean
+}
+
 export type Fake = {
+  // The harness programs started, in order.
+  programs: Program[]
   url: string
-  ran: { argv: string[]; cwd: string }[]
+  // `env` only when the server chose the environment itself.
+  ran: { argv: string[]; cwd: string; env?: Record<string, string | undefined> }[]
   files: Map<string, string>
   answers: Answer[]
   // Requests carrying the cookie.
   get: (path: string) => Promise<Response>
   post: (path: string, body: unknown) => Promise<Response>
   stopped: () => boolean
+  // Moves the server's clock on.
+  pass: (minutes: number) => void
+  // What main.ts asks before it stops an idle server, in minutes.
+  idleMinutes: () => number
+  // Whether main.ts would stop it now, by the idle hours in its settings.
+  isIdleTooLong: () => Promise<boolean>
+  // What main.ts does before the server ends.
+  close: () => Promise<void>
 }
 
 const normal = (path: string) => path.replaceAll('\\', '/')
 
 // The fake starts with `answers` (the first that answers wins), any files,
-// and a gh/git that answers everything else with empty success.
+// a gh/git that answers everything else with empty success, and no codex.
 export const fake = async (
-  options: { answers?: Answer[]; files?: Record<string, string>; now?: string; token?: string } = {},
+  options: { answers?: Answer[]; files?: Record<string, string>; dataDir?: string; now?: string; token?: string; env?: Record<string, string>; stream?: Streamer; pluginRoot?: string; skills?: SkillRegistry } = {},
 ): Promise<Fake> => {
   const files = new Map(Object.entries(options.files ?? {}).map(([path, text]) => [normal(path), text]))
   const ran: Fake['ran'] = []
+  const programs: Program[] = []
   const answers = [...(options.answers ?? [])]
   let isStopped = false
+  let passed = 0
   let temps = 0
 
   const memory: Files = {
@@ -50,6 +81,19 @@ export const fake = async (
     },
     write: async (path, text) => {
       files.set(normal(path), text)
+    },
+    // Bytes are kept as one character each.
+    readBytes: async path => {
+      const text = files.get(normal(path))
+
+      if (text === undefined) {
+        throw new Error(`ENOENT ${path}`)
+      }
+
+      return Buffer.from(text, 'latin1')
+    },
+    writeBytes: async (path, bytes) => {
+      files.set(normal(path), bytes.toString('latin1'))
     },
     // A folder exists when any file is under it, or it is marked with a
     // `.keep` file.
@@ -73,11 +117,49 @@ export const fake = async (
     },
   }
 
-  const deps: Deps = {
-    run: async (argv, { cwd }) => {
-      ran.push({ argv: [...argv], cwd: normal(cwd) })
+  const stream: Streamer = (argv, { cwd, env, input, onLine }) => {
+    let settle: (end: StreamEnd) => void = () => undefined
+    const done = new Promise<StreamEnd>(resolve => {
+      settle = resolve
+    })
+    const program: Program = {
+      argv: [...argv],
+      cwd: normal(cwd),
+      env,
+      input,
+      written: [],
+      isInputEnded: false,
+      print: (...lines) => lines.forEach(line => onLine(typeof line === 'string' ? line : JSON.stringify(line))),
+      end: over => settle({ code: 0, stderr: '', ...over }),
+      isStopped: false,
+    }
 
-      for (const answer of answers) {
+    programs.push(program)
+
+    return {
+      done,
+      stop: async () => {
+        program.isStopped = true
+        settle({ code: 1, stderr: '' })
+        await done
+      },
+      write: text => {
+        program.written.push(text)
+      },
+      endInput: () => {
+        program.isInputEnded = true
+      },
+    }
+  }
+
+  const deps: Deps = {
+    stream: options.stream ?? stream,
+    pluginRoot: options.pluginRoot ?? PLUGIN,
+    run: async (argv, { cwd, env }) => {
+      ran.push({ argv: [...argv], cwd: normal(cwd), ...(env === undefined ? {} : { env }) })
+
+      // A machine without Codex, unless a test says otherwise.
+      for (const answer of [...answers, when(['codex'], notFound)]) {
         const result = answer([...argv], normal(cwd))
 
         if (result !== undefined) {
@@ -88,10 +170,11 @@ export const fake = async (
       return { code: 0, stdout: '', stderr: '' }
     },
     files: memory,
-    dataDir: DATA,
+    env: options.env ?? {},
+    dataDir: options.dataDir ?? DATA,
     token: options.token ?? TOKEN,
     version: '9.9.9',
-    now: () => new Date(options.now ?? '2026-12-17T12:00:00Z'),
+    now: () => new Date(Date.parse(options.now ?? '2026-12-17T12:00:00Z') + passed),
     host: '127.0.0.1',
     port: 4747,
     stop: () => {
@@ -100,7 +183,7 @@ export const fake = async (
     asset: async path => (path === 'index.html' ? { body: '<!doctype html><div id="root"></div>', type: 'text/html' } : null),
   }
 
-  const app = createApp(deps)
+  const app = createApp(deps, options.skills)
   const server = createServer((request, response) => void app.handle(request, response))
 
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -112,14 +195,24 @@ export const fake = async (
   return {
     url,
     ran,
+    programs,
     files,
     answers,
     get: path => fetch(`${url}${path}`, { headers: { cookie } }),
     post: (path, body) =>
       fetch(`${url}${path}`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) }),
     stopped: () => isStopped,
+    pass: minutes => {
+      passed += minutes * 60_000
+    },
+    idleMinutes: () => app.idleMs() / 60_000,
+    isIdleTooLong: app.isIdleTooLong,
+    close: app.close,
   }
 }
+
+// What the runner answers for a program that isn't on the machine.
+export const notFound: RunResult = { code: 1, stdout: '', stderr: 'spawn ENOENT', isNotFound: true }
 
 export const fail = (stderr: string): RunResult => ({ code: 1, stdout: '', stderr })
 

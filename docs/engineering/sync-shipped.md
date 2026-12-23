@@ -1,6 +1,6 @@
 ## What it does
 
-`sync-shipped` brings your Ideas and Issues up to date with what has merged and what has been released. An Idea whose linked work is closed and merged to the default branch becomes `done`. An Idea or a closed Issue whose work is in a release becomes `shipped`.
+`sync-shipped` brings your Ideas and Issues up to date with what has merged and what has been released. An Idea in `development` or `uat` whose linked work is closed and merged to the default branch becomes `done`, so a pull request merged outside the session that built it is still recorded. An Idea or a closed Issue whose work is in a release becomes `shipped`.
 
 It never guesses. Every change rests on a commit it found: the one that landed when the pull request merged, or the one that closed the Issue. Work it can't trace to a commit, and any status the evidence contradicts, it lists for you and leaves alone.
 
@@ -14,7 +14,7 @@ You invoke this by typing `/sync-shipped`, and the [agent](https://www.aihero.de
 | One Idea settled | `/sync-shipped <id>` |
 | To see the changes first | `/sync-shipped`, and ask for a preview |
 
-To fix one status that is simply wrong, use [set-idea-status](https://aihero.dev/skills-set-idea-status) and ask for a correction instead.
+When one Idea's status looks wrong and you want the evidence first, use [check-idea](https://aihero.dev/skills-check-idea) instead. It covers every status, not only `done` and `shipped`.
 
 ## Prerequisites
 
@@ -48,6 +48,10 @@ The newest one. An older fix that is already in a release doesn't ship an Issue 
 **Is it safe to run twice?**
 
 Yes. A second run changes nothing unless something merged or was released in between.
+
+**An Idea in `uat` wasn't moved.**
+
+Its pull request isn't merged yet, so it is still waiting on you. Once the merge lands, the next run moves it to `done`.
 
 **It says a spec is still open though all its tickets are merged.**
 

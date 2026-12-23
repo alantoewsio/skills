@@ -13,17 +13,20 @@ Type `/set-idea-status`, or the [agent](https://www.aihero.dev/ai-coding-diction
 | `grooming` | `new`, `planning`, `grooming` | [groom-idea](https://aihero.dev/skills-groom-idea) |
 | `has-spec` | `grooming`, `planning`, `has-spec` | [to-spec-idea](https://aihero.dev/skills-to-spec-idea) |
 | `has-tickets` | `grooming`, `planning`, `has-spec`, `has-tickets` | [to-tickets-idea](https://aihero.dev/skills-to-tickets-idea) |
-| `development` | `new`, `planning`, `grooming`, `has-spec`, `has-tickets`, `development` | [implement-idea](https://aihero.dev/skills-implement-idea), [implement-spec-idea](https://aihero.dev/skills-implement-spec-idea) |
-| `done` | `development`, once the work is merged to the default branch | [implement-idea](https://aihero.dev/skills-implement-idea), [implement-spec-idea](https://aihero.dev/skills-implement-spec-idea), [sync-shipped](https://aihero.dev/skills-sync-shipped) |
+| `development` | `new`, `planning`, `grooming`, `has-spec`, `has-tickets`, `development`, `uat` | [implement-idea](https://aihero.dev/skills-implement-idea), [implement-spec-idea](https://aihero.dev/skills-implement-spec-idea) |
+| `uat` | `development`, once the work is built and its pull request is open | [implement-idea](https://aihero.dev/skills-implement-idea), [implement-spec-idea](https://aihero.dev/skills-implement-spec-idea) |
+| `done` | `development`, `uat`, once the work is merged to the default branch | [implement-idea](https://aihero.dev/skills-implement-idea), [implement-spec-idea](https://aihero.dev/skills-implement-spec-idea), [sync-shipped](https://aihero.dev/skills-sync-shipped) |
 | `shipped` | `done`, once that work is in a release | [sync-shipped](https://aihero.dev/skills-sync-shipped) |
 | `rejected` | `new`, `planning`, `grooming`, `has-spec`, `has-tickets` | [reject-idea](https://aihero.dev/skills-reject-idea) |
 | `new` | `rejected` | [edit-idea](https://aihero.dev/skills-edit-idea), or [groom-idea](https://aihero.dev/skills-groom-idea) once you say yes |
 
 No move targets `planning`. It is the legacy status the three grooming statuses replace: an Idea already in it keeps working and moves on as if it were in `grooming`, so it dies out without a migration.
 
+`uat` (user acceptance testing) sits between `development` and `done`: the work is built, its pull request is open, and it waits on you to try it. A failed step sends it back to `development` through the implement skill; the merge moves it to `done`.
+
 ## Corrections
 
-Sometimes the recorded status is simply wrong. A **correction** can move an Idea to any status except `rejected`, whatever the table says, but only with evidence for the right status and your yes to that exact move. A move the table refuses is never treated as a correction by itself.
+Sometimes the recorded status is simply wrong. A **correction** can move an Idea to any status except `rejected`, whatever the table says, but only with evidence for the right status and your yes to that exact move. A move the table refuses is never treated as a correction by itself. [check-idea](https://aihero.dev/skills-check-idea) finds that evidence for you and asks for the correction when you accept its proposal.
 
 ## Prerequisites
 

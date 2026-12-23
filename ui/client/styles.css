@@ -155,6 +155,12 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .detail { padding: 16px 20px; } .detail-head { margin-bottom: 10px; }
 .review-actions { display: flex; gap: 8px; }
 .next-commands { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 12px 0; font-size: 12.5px; }
+.idea-next { margin: 12px 0; }
+.idea-next .next-steps { margin: 6px 0; }
+.next-steps { margin-top: 10px; }
+.copy-commands .next-commands { margin: 6px 0 0; }
+.copy-commands-toggle .copy-commands-mark { display: inline-block; transition: transform 0.15s; }
+.copy-commands-toggle[aria-expanded="true"] .copy-commands-mark { transform: rotate(90deg); }
 .status-block { display: flex; flex-direction: column; gap: 6px; } .status-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
 .sync-summary { display: flex; flex-direction: column; gap: 6px; } .sync-line { display: flex; gap: 8px; align-items: center; }
 .status-facts { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }

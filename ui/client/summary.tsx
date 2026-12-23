@@ -3,15 +3,8 @@
 // Idea #8). The user revises it through the Side chat. Each stage's button is
 // wired up by that stage's own ticket: until it is, the button is disabled.
 import { Button, Markdown } from './components.tsx'
-
-export type NextStage = 'prototype' | 'spec' | 'tickets' | 'build'
-
-const NEXT: { key: NextStage; label: string; isPrimary?: boolean }[] = [
-  { key: 'prototype', label: 'Prototype' },
-  { key: 'spec', label: 'Write the spec', isPrimary: true },
-  { key: 'tickets', label: 'Break into tickets' },
-  { key: 'build', label: 'Build it' },
-]
+import { NEXT } from './next-steps.tsx'
+import type { NextStage } from './next-steps.tsx'
 
 // `next` holds what each stage's button does; one left out is disabled, as
 // they all are while `isBusy` (a turn of the run is working). `unavailable`

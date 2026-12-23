@@ -19,8 +19,10 @@ import { OpenRound, PastRound } from './questions.tsx'
 import { href } from './router.ts'
 import { hasPrototypes, isPrototypeBusy, PrototypeHref, PrototypePanel } from './prototype.tsx'
 import { ChatField, SideChat } from './side-chat.tsx'
-import { hasSpec, isSpecBusy, isSpecPublished, SpecPanel } from './spec.tsx'
+import { hasSpec, isSpecBusy, SpecPanel } from './spec.tsx'
 import { SharedUnderstanding } from './summary.tsx'
+import { chainOf, isEndedRun, nextStages, NextStepButtons } from './next-steps.tsx'
+import type { NextStage } from './next-steps.tsx'
 import { hasTickets, isTicketsBusy, TicketsPanel } from './tickets.tsx'
 import { TokenFooter } from './token-footer.tsx'
 import { hasUat, isUatBusy, UatPanel } from './uat.tsx'
@@ -194,8 +196,6 @@ function StopButton({ onStop, isBuild = false }: { onStop: () => void; isBuild?:
   )
 }
 
-const isEndedRun = (run: SkillRun): boolean => run.state === 'finished' || run.state === 'declined' || run.state === 'stopped'
-
 // What the Rounds section says when no Round is open.
 const stateLine = (run: SkillRun, who: string): string | null => {
   switch (run.state) {
@@ -220,11 +220,17 @@ const stateLine = (run: SkillRun, who: string): string | null => {
 type Problem = StartProblem | { reason?: undefined; error: string }
 type Trouble = Problem & { anyway?: () => void }
 
-export function GroomingFlyout({ project, idea, isStarting, onClose }: {
+// A next stage the flyout was opened to start, from the Idea page. `n`
+// tells one click from the next for the same stage.
+export type FlyoutIntent = { stage: NextStage; n: number }
+
+export function GroomingFlyout({ project, idea, isStarting, intent = null, onClose }: {
   project: Project
   idea: number
   // Opened from Groom: start a groom run unless one is going.
   isStarting: boolean
+  // Opened from a next step's button: start that stage, on its screen.
+  intent?: FlyoutIntent | null
   onClose: () => void
 }) {
   const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, mergeDocs, permit, merge, sendChecks, attach, attachmentHref, prototypeHref } = useIdeaRun(project.slug, idea, GROOM)
@@ -238,12 +244,12 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   // The open Round's drafts as they are now, for the Side chat to save.
   const given = React.useRef<Drafts | null>(null)
   const name = project.ideas.find(one => one.id === idea)?.name ?? ''
+  const status = project.ideas.find(one => one.id === idea)?.status ?? 'new'
   // The Build, when the chain has gone on from grooming to one; the groom
   // run is then the one before it. They show as consecutive stages.
-  const build = latest?.skill === BUILD ? latest : null
+  const { run, build } = chainOf(latest, earlier, GROOM, BUILD)
   // Another skill's unfinished run keeps the Idea: an Idea has one at a time.
   const isOther = latest !== null && latest.skill !== GROOM && build === null && !isEndedRun(latest)
-  const run = latest?.skill === GROOM ? latest : build !== null ? (earlier.findLast(one => one.skill === GROOM) ?? null) : null
   const who = harnesses?.find(one => one.id === run?.harness)?.name ?? 'The agent'
   const builder = harnesses?.find(one => one.id === build?.harness)?.name ?? 'The agent'
   const cantBuild = buildUnavailable(nextHarness(settings, harnesses))
@@ -290,8 +296,6 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   const summary = run === null ? null : summaryOf(run)
   // Files pasted or dropped into an answer, or the Side chat, go with the run.
   const composerFiles = run === null || isEndedRun(run) ? null : { attach: (file: File) => attach(run, file), hrefOf: (file: Attachment) => attachmentHref(run, file) }
-  // At the shared understanding or a board, with no Round open: a next stage can start.
-  const isAtStage = run?.state === 'waiting' && open === undefined
   const reached: Stage[] =
     run === null ? ['rounds'] : ['rounds', ...(hasPrototypes(run) ? ['prototype' as const] : []), ...(hasSpec(run) ? ['spec' as const] : []), ...(hasTickets(run) ? ['tickets' as const] : [])]
   // Lookups still running keep the Rounds stage busy after the turn ends.
@@ -327,6 +331,35 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
       void during(isBillingAccepted => step(run, 'tickets', isBillingAccepted))
     }
   }
+
+  const buildIt = () => {
+    setStage('build')
+    void during(isBillingAccepted => start(isBillingAccepted, BUILD))
+  }
+  const handlers: Record<NextStage, () => void> = { prototype: buildPrototypes, spec: writeSpec, tickets: breakIntoTickets, build: buildIt }
+  // The next stages that can start now, the same on every stage screen.
+  const next: Partial<Record<NextStage, () => void>> = Object.fromEntries(nextStages(run, build, status).map(key => [key, handlers[key]]))
+  const unavailable: Partial<Record<NextStage, string>> = cantBuild === null || next.build === undefined ? {} : { build: cantBuild }
+  const nextButtons = (except: NextStage) => <NextStepButtons next={next} unavailable={unavailable} except={except} isBusy={isPending} />
+
+  // Opened from a next step's button: start it once the run is read, if it
+  // still can. It can't when the run has moved on meanwhile, and then the
+  // flyout only opens.
+  const acted = React.useRef<number | null>(null)
+
+  React.useEffect(() => {
+    if (intent === null || !isLoaded || acted.current === intent.n) {
+      return
+    }
+
+    acted.current = intent.n
+
+    if (next[intent.stage] !== undefined && unavailable[intent.stage] === undefined) {
+      next[intent.stage]?.()
+    } else if (reached.includes(intent.stage)) {
+      setStage(intent.stage)
+    }
+  }, [intent?.n, isLoaded])
 
   // The run takes a message while a Round is open, and queues one while it works.
   const canSay = run?.state === 'waiting' || run?.state === 'working'
@@ -371,8 +404,8 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           summary={summary}
           isBusy={run?.state === 'working' || isPending}
           // Once Build has started, the groom run is over: it goes on there.
-          next={isAtStage ? { ...(run !== null && isSpecPublished(run) ? {} : { prototype: buildPrototypes, spec: writeSpec }), tickets: breakIntoTickets, ...(build === null ? { build: () => void during(isBillingAccepted => start(isBillingAccepted, BUILD)) } : {}) } : {}}
-          unavailable={cantBuild === null || build !== null ? {} : { build: cantBuild }}
+          next={next}
+          unavailable={unavailable}
         />
       )}
       {run === null && !isOther && trouble === null && <p className="muted">{isLoaded ? 'Starting the grooming…' : 'Reading the run…'}</p>}
@@ -440,6 +473,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           onRevise={text => void sayToRun(text)}
           onRetryMerge={() => void during(async () => (await mergeDocs(run), null))}
         />
+        {nextButtons('spec')}
         {retryButton}
       </>
     )
@@ -455,6 +489,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           onApprove={() => void during(isBillingAccepted => step(run, 'create-tickets', isBillingAccepted))}
           onRevise={text => void sayToRun(text)}
         />
+        {nextButtons('tickets')}
         {retryButton}
       </>
     )
@@ -463,6 +498,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
       <>
         {troubleNotice}
         <PrototypePanel run={run} who={who} />
+        {nextButtons('prototype')}
         {retryButton}
       </>
     )

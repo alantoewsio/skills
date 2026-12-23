@@ -7,6 +7,8 @@ import { useProject, useProjects, useRunsOverview } from './api.ts'
 import type { Project, ProjectSummary, RunsAtAGlance } from './api.ts'
 import { AddIdeaButton, Button, CopyCommand, FileIssueButton, FileIssueDialog, Filter, ItemList, Pager, ProjectFiles, ProjectSearch, ProjectTabs, behindText, useProjectDirectory } from './components.tsx'
 import { GROOM, GroomingFlyout, PageWithFlyout } from './flyout.tsx'
+import type { FlyoutIntent } from './flyout.tsx'
+import type { NextStage } from './next-steps.tsx'
 import { BUILD } from './build.tsx'
 
 // The skills whose runs the grooming flyout shows.
@@ -181,24 +183,28 @@ function MissingProject({ project }: { project: Project }) {
 
 // The Idea whose grooming flyout is open, kept for the tab so a reload
 // opens it again. `isStarting`: opened from Groom, to start a run.
-type FlyoutOpen = { idea: number; isStarting: boolean }
+// `intent`: opened from a next step's button, to start that stage.
+type FlyoutOpen = { idea: number; isStarting: boolean; intent: FlyoutIntent | null }
 
 const useFlyout = (slug: string) => {
   const key = `grooming-open:${slug}`
   const [open, setOpen] = React.useState<FlyoutOpen | null>(() => {
     const idea = Number(sessionStorage.getItem(key))
 
-    return Number.isSafeInteger(idea) && idea > 0 ? { idea, isStarting: false } : null
+    return Number.isSafeInteger(idea) && idea > 0 ? { idea, isStarting: false, intent: null } : null
   })
   // What had focus when it opened gets it back when it closes.
   const opener = React.useRef<HTMLElement | null>(null)
+  // Counts the next steps' clicks, so each one starts its stage.
+  const clicks = React.useRef(0)
 
   return {
     open,
-    show: (idea: number, isStarting: boolean) => {
+    show: (idea: number, isStarting: boolean, stage: NextStage | null = null) => {
       opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       sessionStorage.setItem(key, String(idea))
-      setOpen({ idea, isStarting })
+      clicks.current += 1
+      setOpen({ idea, isStarting, intent: stage === null ? null : { stage, n: clicks.current } })
     },
     close: () => {
       sessionStorage.removeItem(key)
@@ -219,7 +225,7 @@ function ProjectView({ project, section, id }: { project: Project; section: Sect
       slug={project.slug}
       flyout={
         flyout.open === null ? null : (
-          <GroomingFlyout key={flyout.open.idea} project={project} idea={flyout.open.idea} isStarting={flyout.open.isStarting} onClose={flyout.close} />
+          <GroomingFlyout key={flyout.open.idea} project={project} idea={flyout.open.idea} isStarting={flyout.open.isStarting} intent={flyout.open.intent} onClose={flyout.close} />
         )
       }
     >
@@ -365,8 +371,9 @@ function IdeaSplit({ project, id, runs, onOpenPr, onGroom }: {
   // The project's unfinished Skill runs.
   runs: RunsAtAGlance
   onOpenPr: (pr: PR) => void
-  // Opens an Idea's grooming flyout, starting a run when `isStarting`.
-  onGroom: (idea: number, isStarting: boolean) => void
+  // Opens an Idea's grooming flyout, starting a run when `isStarting`, or
+  // the next stage `stage`.
+  onGroom: (idea: number, isStarting: boolean, stage?: NextStage) => void
 }) {
   const [filter, setFilter] = React.useState<IdeaFilter>('active')
   const ideas = project.ideas.filter(idea => matchesIdeaFilter(idea.status, filter))
@@ -415,6 +422,7 @@ function IdeaSplit({ project, id, runs, onOpenPr, onGroom }: {
             // A Build goes on from grooming, in the same flyout.
             isGrooming={isInFlyout(runs.unfinished.get(idea.id)?.skill)}
             onGroom={() => onGroom(idea.id, !isInFlyout(runs.unfinished.get(idea.id)?.skill))}
+            onNext={stage => onGroom(idea.id, false, stage)}
           />
         ) : (
           <p className="empty">Pick an Idea.</p>

@@ -18,20 +18,35 @@ export const pathOf = (dataDir: string, entry: Entry, idea: number): string => j
 // every run of the project on that branch, so a later run goes on in it.
 export const worktreeOf = (dataDir: string, entry: Entry, branch: string): string => join(dataDir, 'worktrees', keyOf(entry), branch.replaceAll('/', '-'))
 
+// `text` with the line endings of `file`: git on Windows (core.autocrlf)
+// checks a file out with CRLF, while the agent writes `\n`.
+const withEndings = (text: string, file: string): string => {
+  const lines = text.replaceAll('\r\n', '\n')
+
+  return file.includes('\r\n') ? lines.replaceAll('\n', '\r\n') : lines
+}
+
 // The file as `edit` leaves it, from the file as it is (null: there is
-// none); or why the edit doesn't fit it.
-export const edited = (text: string | null, { path, before, after }: DocEdit): { text: string } | { error: string } => {
-  if (before === '') {
-    return text === null ? { text: after } : { error: `${path} is there already, and the edit is for a new file` }
+// none); or why the edit doesn't fit it. The edit is matched and written in
+// the file's own line endings.
+export const edited = (text: string | null, edit: DocEdit): { text: string } | { error: string } => {
+  const { path } = edit
+
+  if (edit.before === '') {
+    return text === null ? { text: edit.after } : { error: `${path} is there already, and the edit is for a new file` }
   }
 
-  const at = text?.indexOf(before) ?? -1
+  if (text === null) {
+    return { error: `there is no ${path}` }
+  }
 
-  return text === null
-    ? { error: `there is no ${path}` }
-    : at === -1 || text.indexOf(before, at + 1) !== -1
-      ? { error: `${path} doesn't hold the text it replaces once` }
-      : { text: `${text.slice(0, at)}${after}${text.slice(at + before.length)}` }
+  const before = withEndings(edit.before, text)
+  const after = withEndings(edit.after, text)
+  const at = text.indexOf(before)
+
+  return at === -1 || text.indexOf(before, at + 1) !== -1
+    ? { error: `${path} doesn't hold the text it replaces once` }
+    : { text: `${text.slice(0, at)}${after}${text.slice(at + before.length)}` }
 }
 
 export const isStatusChange = (change: Question['change']): change is StatusChange => change?.kind === 'idea-status'

@@ -64,6 +64,10 @@ _Avoid_: action (a write the UI makes itself), run (on its own, which means a CI
 The **Skill run** that implements a groomed **Idea**, started by the user's click. Unlike every other Skill run it works with the harness's own tools, in a copy of the project of its own, and each permission it needs is put to the user to allow or deny. It ends with a pull request open and the Idea in `uat`.
 _Avoid_: build (on its own, which means compiling), implementation session
 
+**Setup run**:
+The **Skill run** of `/setup-dev-skills`, started from a project's Status page. Unlike every other Skill run it is about the project, not an **Idea**, and it writes what the skill writes in the project's own folder, as it would from the terminal. A project has at most one at a time.
+_Avoid_: onboarding, setup wizard
+
 **Round**:
 The questions a **Skill run** asks together. Each question is answered on its own, by accepting its recommended answer or by giving another; the next Round comes only after this one is answered. While a Round is open, the skill may add questions to it or revise one; a revised question keeps its earlier wording, marked as replaced, so nothing changes unseen. A Skill run may take many Rounds, or none.
 _Avoid_: form, batch

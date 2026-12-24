@@ -22,17 +22,43 @@ const TYPING_PAUSE_MS = 500
 // The key a question goes by: its id, or its place for a skill without ids.
 const keyOf = (question: Question, at: number): string => question.id ?? `${at + 1}`
 
+// The accept box, or, once the answer field holds the user's own words, an
+// orange pencil in its place. The pencil accepts the recommendation, keeping
+// those words hidden as a draft, and hands focus to the check it turns into.
 function AcceptBox({ question, at, given, isDisabled, onChange }: { question: Question; at: number; given: Given; isDisabled: boolean; onChange: (accepted: boolean) => void }) {
+  const id = keyOf(question, at)
+  const slot = React.useRef<HTMLSpanElement>(null)
+  const isPressed = React.useRef(false)
+  const isOwnWords = !given.accepted && given.text.trim() !== ''
+
+  React.useEffect(() => {
+    if (isPressed.current && given.accepted) {
+      slot.current?.querySelector<HTMLElement>('[role="checkbox"]')?.focus()
+    }
+
+    isPressed.current = false
+  }, [given.accepted])
+
   return (
-    <Checkbox
-      className="qaccept"
-      aria-label={`Accept ${keyOf(question, at)}`}
-      checked={given.accepted}
-      disabled={isDisabled}
-      onCheckedChange={next => onChange(next === true)}
-    >
-      <CheckboxIndicator aria-hidden="true">✓</CheckboxIndicator>
-    </Checkbox>
+    <span className="qaccept-slot" ref={slot}>
+      {isOwnWords ? (
+        <Button
+          className="qaccept qpencil"
+          aria-label={`Answered ${id} in your own words. Accept the recommendation instead`}
+          disabled={isDisabled}
+          onClick={() => {
+            isPressed.current = true
+            onChange(true)
+          }}
+        >
+          <span aria-hidden="true">✎</span>
+        </Button>
+      ) : (
+        <Checkbox className="qaccept" aria-label={`Accept ${id}`} checked={given.accepted} disabled={isDisabled} onCheckedChange={next => onChange(next === true)}>
+          <CheckboxIndicator aria-hidden="true">✓</CheckboxIndicator>
+        </Checkbox>
+      )}
+    </span>
   )
 }
 

@@ -352,6 +352,7 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .qaccept { flex: none; width: 16px; height: 16px; margin-top: 3px; border: 1px solid var(--muted); border-radius: 3px; background: var(--bg); color: var(--bg); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; padding: 0; cursor: pointer; }
 .qaccept[data-checked] { background: var(--ok); border-color: var(--ok); } .qaccept:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .qaccept[data-disabled] { opacity: .45; cursor: default; }
+.qaccept-slot { display: contents; } .qpencil { background: var(--warn); border-color: var(--warn); }
 .qrow-open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; background: none; border: 0; color: var(--text); text-align: left; padding: 0; font: inherit; cursor: pointer; border-radius: 4px; }
 .qrow-open:hover .qrow-title { color: var(--accent); } .qrow-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .qrow-line { display: flex; align-items: center; gap: 8px; min-width: 0; }

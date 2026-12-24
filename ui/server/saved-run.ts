@@ -4,7 +4,7 @@
 
 import { IDEA_STATUSES } from './derive.ts'
 import { isHarness } from './harness-list.ts'
-import { PAGE_NAME } from './reply.ts'
+import { PAGE_NAME, TRACKERS } from './reply.ts'
 import { setupDraftProblem } from './setup-draft.ts'
 import type { RunAbout } from './run-files.ts'
 import { isProjectLevel, isRunnable } from './skills.ts'
@@ -113,6 +113,7 @@ const isTurnOf = (idea: number | null): Check => {
         spec: value => value === undefined || value === null || shaped({ title: isText, body: isText })(value),
         setupDraft: value => value === undefined || value === null || isSetupDraft(value),
         questions: listOf(isQuestion),
+        tracker: value => value === undefined || value === null || TRACKERS.some(one => one === value),
       }),
     ),
     error: orNull(shaped({ source: isText, message: isText })),

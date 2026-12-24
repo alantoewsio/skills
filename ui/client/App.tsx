@@ -16,6 +16,7 @@ const isInFlyout = (skill: string | undefined): boolean => skill === GROOM || sk
 import { go, href, useRoute } from './router.ts'
 import type { Section } from './router.ts'
 import { SettingsBlock } from './settings.tsx'
+import { TrackerProblem } from './setup-notes.tsx'
 import { SetupSection } from './setup.tsx'
 import {
   ACTIVE_IDEA,
@@ -405,6 +406,7 @@ function IdeaSplit({ project, id, runs, onOpenPr, onGroom }: {
               </span>
             )}
           </div>
+          <TrackerProblem project={project} />
           <ItemList
             label="Ideas"
             items={ideas.map(one => ({ ...one, value: String(one.id) }))}

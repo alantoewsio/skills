@@ -407,5 +407,6 @@ export const PROJECT = {
   name: 'app',
   path: '/repo/app',
   url: 'https://github.com/acme/app',
+  local: { path: '/repo/app', currentBranch: 'main', dirtyFiles: 0, defaultBranch: { name: 'main', ahead: 0, behind: 0 } },
   ideas: [{ id: IDEA, name: 'Offline mode', status: 'grooming', score: 3, linked: [], description: '', added: '2026-12-01', base: { title: '', body: '' }, track: { steps: [], exit: null }, prs: [], commands: [] }],
 } as unknown as Project

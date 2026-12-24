@@ -319,11 +319,17 @@ export type RunReply = {
   // rejected in the Side chat. The server writes each page to the groom
   // worktree and keeps only `RunTurn.pages`: a saved reply holds no page.
   prototypes?: PrototypePage[] | null
+  // A Setup run's tracker: the one the user chose for this setup, as the
+  // skill names its choices, or null (or absent) before they have chosen.
+  tracker?: Tracker | null
   // A Setup run's draft (#97), given in place of a Round: the files it would
   // write and the commands it would run. A later reply's draft replaces it
   // whole; null or absent keeps it.
   setupDraft?: SetupDraft | null
 }
+
+// The issue trackers /setup-dev-skills offers (local is local markdown).
+export type Tracker = 'github' | 'gitlab' | 'local' | 'other'
 
 // One file a setup draft writes: its path from the project root, its full
 // new contents, and the file as it was when the draft came (null: there was

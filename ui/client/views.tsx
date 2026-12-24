@@ -30,6 +30,7 @@ import {
 } from './components.tsx'
 import { href } from './router.ts'
 import { CheckRun } from './runs.tsx'
+import { TrackerProblem } from './setup-notes.tsx'
 import type { Idea, IdeaStatus, IssueView, PR, Project, TicketStatus, UnfinishedRun } from '../server/types.ts'
 
 export const ACTIVE_IDEA = new Set(['new', 'grooming', 'has-spec', 'has-tickets', 'planning', 'development', 'uat'])
@@ -770,7 +771,7 @@ export function IdeaDetail({ project, idea, onOpenPr, onGroom, onNext, isGroomin
       {!isMergedAway && <CheckRun key={`${project.slug}/${idea.id}`} project={project} idea={idea} />}
       <IdeaTicketTable project={project} idea={idea} onOpenPr={onOpenPr} />
       <IdeaPrList project={project} idea={idea} onOpenPr={onOpenPr} />
-      {project.trackerProblem === null ? <VoteControl slug={project.slug} idea={idea} /> : <p className="notice">{project.trackerProblem}</p>}
+      {project.trackerProblem === null ? <VoteControl slug={project.slug} idea={idea} /> : <TrackerProblem project={project} />}
       <Markdown text={idea.description} />
       {!isMergedAway && <IdeaNextSteps key={`${project.slug}/${idea.id}`} project={project} idea={idea} onNext={onNext} />}
       <IdeaDialog slug={project.slug} idea={idea} open={isEditing} onOpenChange={setEditing} />

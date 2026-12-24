@@ -3,7 +3,7 @@
 // format when it starts a turn; no skill knows about it.
 
 import { setupDraftProblem } from './setup-draft.ts'
-import type { Change, PrototypePage, ProposedTicket, Question, RunReply, SetupDraft, SpecDraft } from './types.ts'
+import type { Change, PrototypePage, ProposedTicket, Question, RunReply, SetupDraft, SpecDraft, Tracker } from './types.ts'
 
 // What a skill's proposals look like as data, and how to check one.
 export type ChangeFormat = {
@@ -546,8 +546,13 @@ export const GROOM_REPLY: ReplyFormat = { instructions: GROOM_INSTRUCTIONS, sche
 // turns only read.
 //
 // The setup draft (#97) is the file writes and commands it shows in place of
-// a Round: what the user approves, or revises through the Side chat. A note
-// on the chosen tracker (#98) goes beside it.
+// a Round: what the user approves, or revises through the Side chat. Beside
+// it, the tracker the user chose (#98): the page notes that its Ideas, PRs
+// and Issues pages need GitHub. The skill's questions pass through as it
+// words them, so the model names the choice.
+// The issue trackers /setup-dev-skills offers, in its order.
+export const TRACKERS: readonly Tracker[] = ['github', 'gitlab', 'local', 'other']
+
 const setupSchema = (change: ChangeFormat): Record<string, unknown> => {
   const { properties } = groomSchema(change) as unknown as Schema
 
@@ -580,8 +585,9 @@ const setupSchema = (change: ChangeFormat): Record<string, unknown> => {
           },
         ],
       },
+      tracker: { type: ['string', 'null'], enum: [...TRACKERS, null], description: 'The issue tracker the user chose for this setup: github, gitlab, local (local markdown) or other. null until they have answered the issue-tracker question.' },
     },
-    required: ['info', 'isFinished', 'questions', 'draft'],
+    required: ['info', 'isFinished', 'questions', 'tracker', 'draft'],
     additionalProperties: false,
   }
 }
@@ -592,6 +598,7 @@ export const SETUP_INSTRUCTIONS = [
   '- Each question the skill asks goes in questions, one item per question, never in info: each section it presents, and any other question it asks, such as which file to create or the URL of a missing remote. Give each an id (Q1, Q2 and so on, numbered on across Rounds), a short title, its full text in Markdown, the answer you recommend and every other choice the skill offers. Ask only what the skill asks: skip the sections it says to skip. The user answers each one in a later message, by its id.',
   '- Never write, in info or anywhere else: tool narration, sub-agent hand-backs, harness notices, refused commands, and filler such as greetings or offers to help. Say what you found, not how you found it.',
   '- When the setup is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one.',
+  '- Once the user has answered the issue-tracker question, set tracker in every reply to the tracker they chose: github, gitlab, local for local markdown, or other. Until then set it to null.',
   '- Write nothing yourself: no file, no label, no git command that changes anything. Where the skill says to show a draft, give it in draft, in place of a Round: set isFinished to false, ask no questions, and say in info what it does. Give every file in full, as it will be, never a part or a diff, and every command word for word. Leave draft null otherwise.',
   '- A draft may only write docs/agents/issue-tracker.md, docs/agents/domain.md, docs/agents/triage-labels.md, the root CLAUDE.md or AGENTS.md (one of them), files directly in .github/workflows/, and .github/scripts/sync-shipped.mjs. Its commands may only be git mv CONTEXT.md GLOSSARY.md, git mv CONTEXT-MAP.md GLOSSARY-MAP.md, gh label create <name>, glab label create --name <name>, git init, and git remote add origin <url>. A draft holding anything else is refused.',
   '- When the user asks for changes to the draft, give the whole draft again, revised. The user approves it on the page; then you are told what was written and which commands to run.',
@@ -630,7 +637,14 @@ const parseSetupReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolea
     return raw.isFinished ? 'it says it is finished and still asks something' : 'it is neither finished nor asking anything'
   }
 
-  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info, ...(draft === null ? {} : { setupDraft: draft }) }
+  // The schema asks for a tracker; a reply without one has none yet.
+  const tracker = raw.tracker ?? null
+
+  if (tracker !== null && !TRACKERS.some(one => one === tracker)) {
+    return `it names a tracker the skill doesn't offer: ${String(tracker)}`
+  }
+
+  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info, tracker: tracker as Tracker | null, ...(draft === null ? {} : { setupDraft: draft }) }
 }
 
 // A reply's setup draft, checked against what a draft may hold; its files'

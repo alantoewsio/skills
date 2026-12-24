@@ -564,7 +564,7 @@ export type SkillRun = {
 // `lookups`: Lookups of the open Round still run, so it may yet change.
 // `unfinished`: the project's run of that project-level entry hasn't ended,
 // and there is at most one at a time.
-export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea' | 'lookups' | 'unfinished'; error: string }
+export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea' | 'lookups' | 'unfinished' | 'changed'; error: string }
 
 // An Idea's latest run, if it has one, and the ended runs of its chain
 // before it, oldest first. `problem` says why a saved one can't be shown.

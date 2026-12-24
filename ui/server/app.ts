@@ -14,8 +14,9 @@ import { forget, readRegistry, register, touch, writeRegistry } from './registry
 import { SKILLS } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
 import { PAGE_NAME } from './reply.ts'
-import { ATTACHMENT_MOST, attachmentProblem } from './shared.ts'
+import { ATTACHMENT_MOST, attachmentProblem, SETUP_WRITES } from './shared.ts'
 import { parseAnswers, parseAside, parseDrafts, parsePermit, parseRetry, parseStart, parseStep } from './run-requests.ts'
+import { ideaOf, projectOf } from './run-files.ts'
 import type { RunAbout } from './run-files.ts'
 import { createRuns, projectAbout } from './runs.ts'
 import { parseServerChange, readServerSettings, writeServerSettings } from './server-settings.ts'
@@ -108,12 +109,18 @@ const fileName = (raw: string | string[] | undefined): string => {
 // already, or a turn that was tried again already. A project-level run is
 // told as the project's, never as an Idea's.
 const noLonger = (run: null | 'stale', about: RunAbout): Reply => {
-  const name = typeof about !== 'number' && about.project === 'setup' ? 'Setup run' : 'Skill run'
+  const project = projectOf(about)
+  const name = project === 'setup' ? 'Setup run' : 'Skill run'
 
   return run === null
-    ? reply(404, { error: `That ${name} is gone: the ${typeof about === 'number' ? 'Idea' : 'project'} has a newer one, or none.` })
-    : reply(409, { error: typeof about === 'number' ? 'This check has moved on, perhaps in another tab.' : `This ${name} has moved on, perhaps in another tab.` })
+    ? reply(404, { error: `That ${name} is gone: the ${project === null ? 'Idea' : 'project'} has a newer one, or none.` })
+    : reply(409, { error: project === null ? 'This check has moved on, perhaps in another tab.' : `This ${name} has moved on, perhaps in another tab.` })
 }
+
+// What a run verb answers: the run, why it can't go on (409), or that it is
+// no longer there.
+const runReply = (run: SkillRun | { reason: string; error: string } | null | 'stale', about: RunAbout): Reply =>
+  run === null || run === 'stale' ? noLonger(run, about) : 'reason' in run ? reply(409, run) : reply(200, { run })
 
 // Writes come only from the UI's own pages (or the command): JSON, and no
 // cross-site Origin.
@@ -376,7 +383,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     }
 
     if (about !== null && more === 'run') {
-      const idea = typeof about === 'number' ? about : null
+      const idea = ideaOf(about)
 
       if (method === 'GET' && verb === undefined) {
         return reply(200, idea === null ? await runs.readProject(entry, about) : await runs.read(entry, idea))
@@ -438,7 +445,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
           return reply(400, { error: 'Answer every question of the Round, each by accepting it, by another of its choices, or in your own words (up to 10,000 characters).' })
         }
 
-        return run === null || run === 'stale' ? noLonger(run, about) : 'reason' in run ? reply(409, run) : reply(200, { run })
+        return runReply(run, about)
       }
 
       if (method === 'POST' && verb === 'draft') {
@@ -449,7 +456,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
           return reply(400, { error: 'Those are not answers to the questions of this Round.' })
         }
 
-        return run === null || run === 'stale' ? noLonger(run, about) : reply(200, { run })
+        return runReply(run, about)
       }
 
       if (method === 'POST' && verb === 'reply') {
@@ -460,7 +467,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
           return reply(400, { error: 'Say something (up to 10,000 characters), with the answers given so far.' })
         }
 
-        return run === null || run === 'stale' ? noLonger(run, about) : 'reason' in run ? reply(409, run) : reply(200, { run })
+        return runReply(run, about)
       }
 
       if (method === 'POST' && verb === 'retry') {
@@ -472,11 +479,11 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
         const run = await runs.retry(entry, about, given)
 
-        return run === null || run === 'stale' ? noLonger(run, about) : 'reason' in run ? reply(409, run) : reply(200, { run })
+        return runReply(run, about)
       }
 
       // Approve on a Setup run's draft: the server writes its files, and one turn runs its commands.
-      if (method === 'POST' && verb === 'setup-writes' && idea === null) {
+      if (method === 'POST' && verb === SETUP_WRITES && idea === null) {
         const given = parseStep(await readBody(request))
 
         if (given === null) {
@@ -485,7 +492,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
         const run = await runs.approveSetup(entry, about, given)
 
-        return run === null || run === 'stale' ? noLonger(run, about) : 'reason' in run ? reply(409, run) : reply(200, { run })
+        return runReply(run, about)
       }
 
       if (method === 'POST' && verb === 'permit' && idea !== null) {
@@ -497,7 +504,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
         const run = await runs.permit(entry, idea, given)
 
-        return run === null || run === 'stale' ? noLonger(run, about) : reply(200, { run })
+        return runReply(run, about)
       }
 
       // The UAT stage: Merge PR, and Send checks to Build.
@@ -505,14 +512,14 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         const input = ((await readBody(request)) ?? {}) as { id?: unknown; argv?: unknown; isConfirmed?: unknown }
         const run = await runs.merge(entry, idea, String(input.id))
 
-        return run === null || run === 'stale' ? noLonger(run, about) : 'reason' in run ? reply(409, run) : reply(200, { run })
+        return runReply(run, about)
       }
 
       if (method === 'POST' && verb === 'send-checks' && idea !== null) {
         const input = ((await readBody(request)) ?? {}) as { id?: unknown; isBillingAccepted?: unknown }
         const run = await runs.sendChecks(entry, idea, { id: String(input.id), isBillingAccepted: input.isBillingAccepted === true })
 
-        return run === null || run === 'stale' ? noLonger(run, about) : 'reason' in run ? reply(409, run) : reply(200, { run })
+        return runReply(run, about)
       }
 
       // A groom run's later stages: Prototype, Write the spec and Break into tickets, and Approve on each.
@@ -526,7 +533,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         const steps = { tickets: runs.tickets, 'create-tickets': runs.createTickets, spec: runs.spec, 'create-spec': runs.createSpec, prototype: runs.prototype }
         const run = await steps[verb](entry, idea, given)
 
-        return run === null || run === 'stale' ? noLonger(run, about) : 'reason' in run ? reply(409, run) : reply(200, { run })
+        return runReply(run, about)
       }
 
       // Retry merge on a published spec's glossary and ADR pull request.
@@ -539,7 +546,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
         const run = await runs.mergeDocs(entry, idea, { id: input.id, round: input.round as number })
 
-        return run === null || run === 'stale' ? noLonger(run, about) : reply(200, { run })
+        return runReply(run, about)
       }
 
       // A Build's UAT: Generate test plan, and Send failures to Build.
@@ -552,7 +559,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
         const run = verb === 'uat-plan' ? await runs.uatPlan(entry, idea, given) : await runs.uatFailures(entry, idea, given)
 
-        return run === null || run === 'stale' ? noLonger(run, about) : 'reason' in run ? reply(409, run) : reply(200, { run })
+        return runReply(run, about)
       }
 
       // The Build's UAT plan, as its pull request comment has it, and a step
@@ -593,7 +600,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         const run =
           verb === 'stop' ? await runs.stop(entry, about, String(input.id)) : await runs.decline(entry, about, String(input.id), Number(input.round))
 
-        return run === null || run === 'stale' ? noLonger(run, about) : reply(200, { run })
+        return runReply(run, about)
       }
     }
 

@@ -20,6 +20,7 @@ import { SetupDraftPanel, setupDraftState } from './setup-draft.tsx'
 import { SetupEndList } from './setup-end.tsx'
 import { ChatField, SideChat } from './side-chat.tsx'
 import { fmtTokens } from './token-footer.tsx'
+import { SETUP_WRITES } from '../server/shared.ts'
 import type { Attachment, Drafts, Project, SkillRun, Tokens } from '../server/types.ts'
 
 // The registry entry a Setup run runs.
@@ -97,7 +98,7 @@ export function SetupSection({ project }: { project: Project }) {
   // Once the approved writes are made, the tracker doc may be there and the
   // project may have a remote, so every resource is read again: the tracker
   // problem and the button follow.
-  const isWriting = setup.run?.state === 'working' && setup.run.turns.at(-1)?.step === 'setup-writes'
+  const isWriting = setup.run?.state === 'working' && setup.run.turns.at(-1)?.step === SETUP_WRITES
   const wasWriting = React.useRef(isWriting)
 
   React.useEffect(() => {
@@ -201,7 +202,7 @@ function SetupRunView({ project, setup, trouble, isPending, during }: {
           path={project.path}
           who={who}
           isPending={isPending}
-          onApprove={() => void during(isBillingAccepted => step(run, 'setup-writes', isBillingAccepted))}
+          onApprove={() => void during(isBillingAccepted => step(run, SETUP_WRITES, isBillingAccepted))}
           onRevise={text => void sayToRun(text)}
         />
       )}

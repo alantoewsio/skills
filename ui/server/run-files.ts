@@ -21,6 +21,9 @@ export const aboutOf = (run: Pick<SkillRun, 'idea' | 'skill'>): RunAbout => run.
 // The Idea a run is about; null for one about the project.
 export const ideaOf = (about: RunAbout): number | null => (typeof about === 'number' ? about : null)
 
+// The project-level registry entry a run is about; null for one about an Idea.
+export const projectOf = (about: RunAbout): string | null => (typeof about === 'number' ? null : about.project)
+
 // An Idea's file is `idea-<n>`, which the overview lists; a project-level
 // run's is `project-<entry>`, which it never does.
 const nameOf = (about: RunAbout): string => (typeof about === 'number' ? `idea-${about}` : `project-${about.project}`)

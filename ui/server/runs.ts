@@ -21,9 +21,9 @@ import type { FoundIdea } from './project.ts'
 import { repoOf } from './registry.ts'
 import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
-import { attachmentProblem, attachmentType, boardOf, isImageType, prototypeBranch, prototypeFolder, prototypesOf, setupDraftOf, specOf } from './shared.ts'
+import { attachmentProblem, attachmentType, boardOf, isImageType, prototypeBranch, prototypeFolder, prototypesOf, SETUP_WRITES, setupDraftOf, specOf } from './shared.ts'
 import { setupDraftProblem } from './setup-draft.ts'
-import { afterTurn, reidentify, withBefore, writeDraft } from './setup-writes.ts'
+import { afterTurn, changedSinceDraft, reidentify, withBefore, writeDraft } from './setup-writes.ts'
 import { addTokens, NO_TOKENS, stageTokens } from './tokens.ts'
 import { readSettings } from './settings.ts'
 import { isAsChanged, isProjectLevel, NO_CHANGE, singleStatus, SKILLS, specCommands, ticketCommands } from './skills.ts'
@@ -380,7 +380,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     const open = turn.aside === null ? undefined : run.turns[turn.aside.round - 1]
     const { reply: format } = entryOf(run)
     // Publishing a board or a spec, or making a setup draft's writes, may end with nothing more to ask.
-    const reply = 'error' in end ? null : format.parse(end.reply, changeFormatOf(run, target), open !== undefined || turn.step === 'create-tickets' || turn.step === 'create-spec' || turn.step === 'setup-writes')
+    const reply = 'error' in end ? null : format.parse(end.reply, changeFormatOf(run, target), open !== undefined || turn.step === 'create-tickets' || turn.step === 'create-spec' || turn.step === SETUP_WRITES)
     const proposed = reply === null || typeof reply === 'string' ? null : (reply.questions.map(question => question.change).find(isStatusChange) ?? null)
     const found = turn.change !== null || proposed !== null ? await look(entry, run.idea) : null
     const misfit = reply === null || typeof reply === 'string' ? null : await misfitOf(entry, run, reply.questions)
@@ -1674,6 +1674,12 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return unready
       }
 
+      const changed = await changedSinceDraft(deps, entry, shown.draft)
+
+      if (changed !== null) {
+        return { reason: 'changed', error: `${changed} has changed since the draft was shown, so nothing was written. Ask in the Side chat for a revised draft.` }
+      }
+
       const setupWrites = await writeDraft(deps, entry, shown.draft)
 
       await startTurn(path, run, entry, await targetOf(entry, about), {
@@ -1684,7 +1690,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         change: null,
         edits: [],
         writeCommands: shown.draft.commands.map(argv => argv.map(literal)),
-        step: 'setup-writes',
+        step: SETUP_WRITES,
         setupWrites,
       })
 

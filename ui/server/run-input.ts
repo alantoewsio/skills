@@ -9,6 +9,7 @@ import type { Command } from './commands.ts'
 import type { TurnRequest } from './harness.ts'
 import { failing } from './merge.ts'
 import type { FoundIdea } from './project.ts'
+import { SETUP_WRITES } from './shared.ts'
 import { skillOf, STEP_SKILLS } from './skills.ts'
 import type { SkillEntry, SkillTarget } from './skills.ts'
 import type { Answer, Attachment, Drafts, EditWritten, IdeaState, PrototypesKept, RunStage, RunTurn, Question, SkillRun, TurnStep } from './types.ts'
@@ -17,7 +18,7 @@ import type { Answer, Attachment, Drafts, EditWritten, IdeaState, PrototypesKept
 export type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step' | 'revise' | 'kept' | 'setupWrites'> & { writeCommands: Command[] }
 
 // The flyout stage a stage step's tokens count for.
-const STEP_STAGE: Record<TurnStep, RunStage> = { tickets: 'tickets', 'create-tickets': 'tickets', spec: 'spec', 'create-spec': 'spec', 'uat-plan': 'uat', 'uat-failures': 'build', 'fix-checks': 'build', prototype: 'prototype', 'setup-writes': 'rounds' }
+const STEP_STAGE: Record<TurnStep, RunStage> = { tickets: 'tickets', 'create-tickets': 'tickets', spec: 'spec', 'create-spec': 'spec', 'uat-plan': 'uat', 'uat-failures': 'build', 'fix-checks': 'build', prototype: 'prototype', [SETUP_WRITES]: 'rounds' }
 export const stageOfStep = (step: TurnStep): RunStage => STEP_STAGE[step]
 
 // What the spec turn is told of the prototypes kept for it: each one's
@@ -143,7 +144,7 @@ export const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Questi
   }
 
   // Approve on a setup draft: the server wrote its files; the turn runs its commands.
-  if (step === 'setup-writes') {
+  if (step === SETUP_WRITES) {
     const files = (turn.setupWrites ?? []).flatMap(write => (write.kind === 'file' ? [`- ${write.path}: ${write.error === null ? 'written' : `not written, ${write.error}`}`] : []))
 
     return {

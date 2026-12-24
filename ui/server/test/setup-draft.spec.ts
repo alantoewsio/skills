@@ -285,3 +285,35 @@ test('a file in the folder with CRLF line endings keeps them, and its diff is sh
   await runOf(await tellSetup(on, 'setup-writes', { id: run.id, round: 1, isBillingAccepted: false }))
   assert.equal(on.files.get('/repo/app/CLAUDE.md'), NEW_CLAUDE.replaceAll('\n', '\r\n'))
 })
+
+test('Approve refuses, writing nothing, when a drafted file has changed since the draft was shown', async () => {
+  for (const [path, now] of [
+    ['/repo/app/CLAUDE.md', '# App\n\nEdited by hand.\n'],
+    ['/repo/app/docs/agents/triage-labels.md', '# Made meanwhile\n'],
+  ] as const) {
+    const { on, run } = await atDraft()
+
+    on.files.set(path, now)
+    const refused = await tellSetup(on, 'setup-writes', { id: run.id, round: 1, isBillingAccepted: false })
+
+    assert.equal(refused.status, 409)
+    const { error } = (await refused.json()) as { error: string }
+
+    assert.match(error, new RegExp(path.replace('/repo/app/', '').replaceAll('.', '\\.')))
+    assert.match(error, /changed since the draft was shown/)
+    assert.match(error, /revised draft/)
+    // Nothing is written, and no turn starts.
+    assert.equal(on.files.get('/repo/app/CLAUDE.md'), path.endsWith('CLAUDE.md') ? now : OLD_CLAUDE)
+    assert.equal(on.files.get('/repo/app/docs/agents/triage-labels.md'), path.endsWith('CLAUDE.md') ? undefined : now)
+    assert.equal(on.programs.length, 1)
+    assert.equal((await open(on))?.state, 'waiting')
+  }
+})
+
+test('a file that only gained CRLF line endings since the draft still counts as unchanged', async () => {
+  const { on, run } = await atDraft()
+
+  on.files.set('/repo/app/CLAUDE.md', OLD_CLAUDE.replaceAll('\n', '\r\n'))
+  assert.equal((await tellSetup(on, 'setup-writes', { id: run.id, round: 1, isBillingAccepted: false })).status, 200)
+  assert.equal(on.files.get('/repo/app/CLAUDE.md'), NEW_CLAUDE.replaceAll('\n', '\r\n'))
+})

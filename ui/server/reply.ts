@@ -2,7 +2,7 @@
 // names its own in skills.ts; this file holds Check's and grooming's. The server adds the
 // format when it starts a turn; no skill knows about it.
 
-import { setupDraftProblem } from './setup-draft.ts'
+import { SETUP_DRAFT_RULE, setupDraftProblem } from './setup-draft.ts'
 import type { Change, PrototypePage, ProposedTicket, Question, RunReply, SetupDraft, SpecDraft, Tracker } from './types.ts'
 
 // What a skill's proposals look like as data, and how to check one.
@@ -550,6 +550,7 @@ export const GROOM_REPLY: ReplyFormat = { instructions: GROOM_INSTRUCTIONS, sche
 // it, the tracker the user chose (#98): the page notes that its Ideas, PRs
 // and Issues pages need GitHub. The skill's questions pass through as it
 // words them, so the model names the choice.
+
 // The issue trackers /setup-dev-skills offers, in its order.
 export const TRACKERS: readonly Tracker[] = ['github', 'gitlab', 'local', 'other']
 
@@ -600,7 +601,7 @@ export const SETUP_INSTRUCTIONS = [
   '- When the setup is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one.',
   '- Once the user has answered the issue-tracker question, set tracker in every reply to the tracker they chose: github, gitlab, local for local markdown, or other. Until then set it to null.',
   '- Write nothing yourself: no file, no label, no git command that changes anything. Where the skill says to show a draft, give it in draft, in place of a Round: set isFinished to false, ask no questions, and say in info what it does. Give every file in full, as it will be, never a part or a diff, and every command word for word. Leave draft null otherwise.',
-  '- A draft may only write docs/agents/issue-tracker.md, docs/agents/domain.md, docs/agents/triage-labels.md, the root CLAUDE.md or AGENTS.md (one of them), files directly in .github/workflows/, and .github/scripts/sync-shipped.mjs. Its commands may only be git mv CONTEXT.md GLOSSARY.md, git mv CONTEXT-MAP.md GLOSSARY-MAP.md, gh label create <name>, glab label create --name <name>, git init, and git remote add origin <url>. A draft holding anything else is refused.',
+  `- ${SETUP_DRAFT_RULE}`,
   '- When the user asks for changes to the draft, give the whole draft again, revised. The user approves it on the page; then you are told what was written and which commands to run.',
   "- Commands run only through the run tool, and only the ones it lists. When one is refused, don't look for another way: go on without it, or say what is missing.",
 ].join('\n')

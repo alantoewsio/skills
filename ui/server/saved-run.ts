@@ -5,7 +5,9 @@
 import { IDEA_STATUSES } from './derive.ts'
 import { isHarness } from './harness-list.ts'
 import { PAGE_NAME, TRACKERS } from './reply.ts'
+import { SETUP_WRITES } from './shared.ts'
 import { setupDraftProblem } from './setup-draft.ts'
+import { ideaOf, projectOf } from './run-files.ts'
 import type { RunAbout } from './run-files.ts'
 import { isProjectLevel, isRunnable } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
@@ -118,7 +120,7 @@ const isTurnOf = (idea: number | null): Check => {
     ),
     error: orNull(shaped({ source: isText, message: isText })),
     prompts: optional(listOf(shaped({ id: isText, tool: isText, text: isText, said: optional(isText), edits: optional(listOf(shaped({ path: isText, before: isText, after: isText }))), askedAt: isDate, answer: value => value === null || value === 'allowed' || value === 'denied', answeredAt: orNull(isDate) }))),
-    step: value => value === undefined || value === 'tickets' || value === 'create-tickets' || value === 'spec' || value === 'create-spec' || value === 'uat-plan' || value === 'uat-failures' || value === 'fix-checks' || value === 'prototype' || value === 'setup-writes',
+    step: value => value === undefined || value === 'tickets' || value === 'create-tickets' || value === 'spec' || value === 'create-spec' || value === 'uat-plan' || value === 'uat-failures' || value === 'fix-checks' || value === 'prototype' || value === SETUP_WRITES,
     revise: optional(isText),
     // A page's path is read from the worktree, so it is never anything but a page there.
     pages: optional(
@@ -151,9 +153,10 @@ const isTurnOf = (idea: number | null): Check => {
 const isCount = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= 0
 
 const parseRun = (run: unknown, about: RunAbout, skills: SkillRegistry): SkillRun | null => {
-  const idea = typeof about === 'number' ? about : null
+  const idea = ideaOf(about)
+  const project = projectOf(about)
   // An Idea's file holds runs of Idea entries; a project-level one's, runs of that entry alone.
-  const isSkill: Check = name => isRunnable(name, skills) && (typeof about === 'number' ? !isProjectLevel(skills[name]) : name === about.project && isProjectLevel(skills[name]))
+  const isSkill: Check = name => isRunnable(name, skills) && (project === null ? !isProjectLevel(skills[name]) : name === project && isProjectLevel(skills[name]))
   const isRun = shaped({
     id: isText,
     skill: isSkill,
@@ -190,7 +193,7 @@ export const parseChain = (saved: unknown, about: RunAbout, skills: SkillRegistr
 
   const given = saved.earlier ?? []
   const run = parseRun(saved.run, about, skills)
-  const earlier = Array.isArray(given) && (typeof about === 'number' || given.length === 0) ? given.map(one => parseRun(one, about, skills)) : [null]
+  const earlier = Array.isArray(given) && (ideaOf(about) !== null || given.length === 0) ? given.map(one => parseRun(one, about, skills)) : [null]
   const isEarlierEnded = earlier.every(one => one !== null && FINAL.includes(one.state))
 
   return run === null || !isEarlierEnded ? null : { run, earlier: earlier as SkillRun[] }

@@ -10,7 +10,7 @@ import { Button, DiffView } from './components.tsx'
 import { editDiff } from './grooming.ts'
 import { Revise } from './tickets.tsx'
 import { shown } from '../server/commands.ts'
-import { setupDraftOf } from '../server/shared.ts'
+import { SETUP_WRITES, setupDraftOf } from '../server/shared.ts'
 import type { SetupDraft, SkillRun } from '../server/types.ts'
 
 // Where the draft stands, worked out from the run.
@@ -28,7 +28,7 @@ export const setupDraftState = (run: SkillRun): SetupDraftState | null => {
   }
 
   if (found.isApproved) {
-    return run.state === 'working' && last?.step === 'setup-writes' ? { kind: 'writing', draft: found.draft } : { kind: 'written', draft: found.draft }
+    return run.state === 'working' && last?.step === SETUP_WRITES ? { kind: 'writing', draft: found.draft } : { kind: 'written', draft: found.draft }
   }
 
   return { kind: 'draft', draft: found.draft, isRevising: run.state === 'working' && last !== undefined && last.aside !== null }

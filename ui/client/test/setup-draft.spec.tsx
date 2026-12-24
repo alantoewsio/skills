@@ -11,7 +11,7 @@ import { SetupSection } from '../setup.tsx'
 import { fakeApi, PROJECT, setupWith, turnOf } from './fake-api.ts'
 import type { Project, RunReply, SetupDraft } from '../../server/types.ts'
 
-const SET_UP = { ...PROJECT, trackerProblem: 'Re-run /setup-dev-skills.' } as Project
+const SET_UP = { ...PROJECT, trackerProblem: "This tracker's Read, Edit and Create lines aren't single commands the UI can run." } as Project
 const DRAFT: SetupDraft = {
   files: [
     { path: 'CLAUDE.md', before: '# App\n\nNotes.\n', contents: '# App\n\nNotes.\n\n## Agent skills\n' },

@@ -11,7 +11,7 @@ import { SetupSection } from '../setup.tsx'
 import { ask, fakeApi, PROJECT, roundOf, setupWith, turnOf } from './fake-api.ts'
 import type { Project, SkillRun } from '../../server/types.ts'
 
-const PROBLEM = 'No docs/agents/issue-tracker.md here. Run /setup-dev-skills first.'
+const PROBLEM = 'No docs/agents/issue-tracker.md here.'
 const BROKEN = { ...PROJECT, trackerProblem: PROBLEM } as Project
 const SET_UP = { ...PROJECT, trackerProblem: null } as Project
 const FINDINGS = 'Found **origin** at github.com/acme/app.'

@@ -13,7 +13,7 @@ import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field'
 import { Input } from '@ui-sdk/react/input'
 
 import { useLaunch } from './api.ts'
-import { Button, Modal } from './components.tsx'
+import { ActionBar, Button, Modal } from './components.tsx'
 import type { Launch, LaunchConfig, MergeProblem, PrCheck, SkillRun } from '../server/types.ts'
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`
@@ -120,16 +120,18 @@ function BuildAndLaunch({ slug, idea, run }: { slug: string; idea: number; run: 
 
   return (
     <div className="uat-launch">
-      <div className="stage-actions">
-        <Button className="btn btn-small btn-primary" disabled={view === null || isRunning} onClick={onLaunch}>
-          Build and launch
-        </Button>
-        {isRunning && (
-          <Button className="btn btn-small btn-danger" onClick={() => void stop()}>
-            Stop
+      <ActionBar>
+        <div className="stage-actions">
+          <Button className="btn btn-small btn-primary" disabled={view === null || isRunning} onClick={onLaunch}>
+            Build and launch
           </Button>
-        )}
-      </div>
+          {isRunning && (
+            <Button className="btn btn-small btn-danger" onClick={() => void stop()}>
+              Stop
+            </Button>
+          )}
+        </div>
+      </ActionBar>
       {view !== null &&
         (config === null ? (
           <p className="muted small">The project declares no launch config. Build and launch offers to set up a launch command.</p>
@@ -241,9 +243,11 @@ export function UatActions({ slug, idea, run, isPending, onMerge, onSendChecks }
   return (
     <>
       <BuildAndLaunch slug={slug} idea={idea} run={run} />
-      <div className="stage-actions">
-        <MergeButton pr={pr.number} isPending={isPending || run.state === 'working'} onMerge={() => void onMerge().then(setProblem)} />
-      </div>
+      <ActionBar>
+        <div className="stage-actions">
+          <MergeButton pr={pr.number} isPending={isPending || run.state === 'working'} onMerge={() => void onMerge().then(setProblem)} />
+        </div>
+      </ActionBar>
       {problem !== null && (
         <div className="notice" role="alert">
           {problem.error}

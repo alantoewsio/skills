@@ -46,9 +46,10 @@ afterEach(() => {
 
 test('Break into tickets runs the tickets step and shows the Tickets stage while it works', async () => {
   mount(...SUMMED)
-  const card = await screen.findByRole('region', { name: 'Shared understanding' })
+  // The card's next stages are pinned to the foot of the Rounds section.
+  await screen.findByRole('region', { name: 'Shared understanding' })
 
-  await user().click(within(card).getByRole('button', { name: 'Break into tickets' }))
+  await user().click(within(screen.getByRole('region', { name: 'Rounds' })).getByRole('button', { name: 'Break into tickets' }))
 
   expect(api.to('tickets')).toEqual([{ id: 'run-1', round: 2, isBillingAccepted: false }])
   const shown = await panel()

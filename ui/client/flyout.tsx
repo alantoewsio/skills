@@ -12,7 +12,7 @@ import { createResizableController, Resizable, ResizableHandle, ResizablePanel }
 import { useHarnesses, useIdeaRun, useSettings, useUatPlan } from './api.ts'
 import { BUILD, BuildBand, BuildPanel, buildUnavailable, isBuildGoing, nextHarness } from './build.tsx'
 import { UatActions } from './uat-actions.tsx'
-import { Button, ProjectFiles } from './components.tsx'
+import { ActionBarFoot, Button, ProjectFiles } from './components.tsx'
 import { ComposerFilesContext } from './composer.tsx'
 import { chatGroups, openRound, roundsOf, runningLookups, summaryOf } from './grooming.ts'
 import { OpenRound, PastRound } from './questions.tsx'
@@ -115,7 +115,8 @@ function Rail({ reached, current, busy, onPick }: { reached: readonly Stage[]; c
 }
 
 // `foot` stays below the scrolling content, as the header stays above it.
-export type SectionContent = { title: string; extra?: React.ReactNode; body: React.ReactNode; foot?: React.ReactNode }
+// With `hasActionBar`, the body's ActionBar rows render into that foot too.
+export type SectionContent = { title: string; extra?: React.ReactNode; body: React.ReactNode; foot?: React.ReactNode; hasActionBar?: boolean }
 
 // Two sections, one over the other, split by a handle; each collapses to its
 // header, which stays pinned above its own scrolling content. The split is
@@ -123,9 +124,16 @@ export type SectionContent = { title: string; extra?: React.ReactNode; body: Rea
 export function Sections({ saveKey, top, bottom }: { saveKey: string; top: SectionContent; bottom: SectionContent }) {
   const [split] = React.useState(createResizableController)
   const [collapsed, setCollapsed] = React.useState<Record<string, boolean>>({})
+  const [feet, setFeet] = React.useState<Record<string, HTMLElement | null>>({})
   const read = () => setCollapsed({ top: split.isCollapsed('top'), bottom: split.isCollapsed('bottom') })
+  // One ref per foot, kept across renders, so each is set once.
+  const [footAt] = React.useState(() => {
+    const at = (id: 'top' | 'bottom') => (element: HTMLDivElement | null) => setFeet(was => (was[id] === element ? was : { ...was, [id]: element }))
 
-  const section = (id: 'top' | 'bottom', { title, extra, body, foot }: SectionContent) => {
+    return { top: at('top'), bottom: at('bottom') }
+  })
+
+  const section = (id: 'top' | 'bottom', { title, extra, body, foot, hasActionBar = false }: SectionContent) => {
     const isCollapsed = collapsed[id] === true
 
     return (
@@ -151,8 +159,10 @@ export function Sections({ saveKey, top, bottom }: { saveKey: string; top: Secti
           <span className="section-title">{title}</span>
           {extra}
         </div>
-        <div className="section-scroll">{body}</div>
-        {foot}
+        <div className="section-scroll">{hasActionBar ? <ActionBarFoot value={feet[id] ?? null}>{body}</ActionBarFoot> : body}</div>
+        <div className={`section-foot ${hasActionBar ? 'action-bar' : ''}`} ref={footAt[id]} hidden={isCollapsed}>
+          {foot}
+        </div>
       </section>
     )
   }
@@ -584,8 +594,10 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
             <PrototypeHref value={prototypeHref}>
               <Sections
                 saveKey={`grooming-split:${project.slug}`}
-                top={
-                  stage === 'uat' && build !== null && hasUat(build)
+                top={{
+                  // Each stage's main actions stay in view, pinned to the foot.
+                  hasActionBar: true,
+                  ...(stage === 'uat' && build !== null && hasUat(build)
                     ? {
                         title: 'UAT',
                         body: (
@@ -653,8 +665,8 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
                         ? { title: 'Spec', body: specBody }
                         : isPrototype
                           ? { title: 'Prototype', body: prototypeBody }
-                          : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }
-                }
+                          : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }),
+                }}
                 bottom={{
                   title: 'Side chat',
                   body: <SideChat groups={run === null ? [] : chatGroups(run)} isEnded={run !== null && isEndedRun(run)} />,

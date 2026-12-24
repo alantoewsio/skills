@@ -9,7 +9,7 @@ import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent,
 import { Checkbox, CheckboxIndicator } from '@ui-sdk/react/checkbox'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible'
 
-import { Button, DiffView, Markdown } from './components.tsx'
+import { ActionBar, Button, DiffView, Markdown } from './components.tsx'
 import { Composer } from './composer.tsx'
 import { answerOf, answerText, draftOf, editDiff, givenOf, isAnswered, NOTHING, plain, roundLine, runningLookups } from './grooming.ts'
 import type { Given, Round } from './grooming.ts'
@@ -499,31 +499,33 @@ export function OpenRound({ round, isPending, onGiven, onDraft, onSubmit }: {
         ))}
       </ol>
       <AgentIndicator agents={running} />
-      <div className="qsubmit" ref={submitAt}>
-        <div className="qsubmit-row">
-          <Button className="btn" disabled={isPending || (bulk === null && bulkable.length === 0)} onClick={toggleBulk}>
-            {bulk === null ? 'Accept remaining recommendations' : 'Undo accept remaining'}
-          </Button>
-          <Button
-            className="btn btn-primary"
-            data-pending={isPending ? '' : undefined}
-            disabled={isPending || running.length > 0}
-            onClick={() => {
-              if (open.length > 0) {
-                isSending.current = false
-                setAsking(true)
-              } else {
-                send(given)
-              }
-            }}
-          >
-            Submit
-          </Button>
+      <ActionBar>
+        <div className="qsubmit" ref={submitAt}>
+          <div className="qsubmit-row">
+            <Button className="btn" disabled={isPending || (bulk === null && bulkable.length === 0)} onClick={toggleBulk}>
+              {bulk === null ? 'Accept remaining recommendations' : 'Undo accept remaining'}
+            </Button>
+            <Button
+              className="btn btn-primary"
+              data-pending={isPending ? '' : undefined}
+              disabled={isPending || running.length > 0}
+              onClick={() => {
+                if (open.length > 0) {
+                  isSending.current = false
+                  setAsking(true)
+                } else {
+                  send(given)
+                }
+              }}
+            >
+              Submit
+            </Button>
+          </div>
+          <span className="muted small" aria-live="polite">
+            {running.length > 0 ? `Waiting for ${some(running.length, 'Lookup')}` : open.length > 0 ? `${open.length} unanswered` : ''}
+          </span>
         </div>
-        <span className="muted small" aria-live="polite">
-          {running.length > 0 ? `Waiting for ${some(running.length, 'Lookup')}` : open.length > 0 ? `${open.length} unanswered` : ''}
-        </span>
-      </div>
+      </ActionBar>
       <AlertDialog
         open={isAsking}
         onOpenChange={(isOpen, details) => {

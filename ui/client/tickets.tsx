@@ -8,7 +8,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react
 import { Field, FieldLabel } from '@ui-sdk/react/field'
 import { Textarea } from '@ui-sdk/react/textarea'
 
-import { Button, Markdown } from './components.tsx'
+import { ActionBar, Button, Markdown } from './components.tsx'
 import { ANSWER_LENGTH, boardOf } from '../server/shared.ts'
 import type { ProposedTicket, SkillRun, Written } from '../server/types.ts'
 
@@ -160,25 +160,28 @@ export function TicketsPanel({ run, who, isPending, onApprove, onRevise }: { run
       )}
       {state.kind !== 'proposing' && <Board tickets={state.tickets} />}
       {state.kind === 'created' && <p className="small">{writtenLine(run.idea, state.written)}</p>}
-      {canAct && !isRevising && (
-        <div className="stage-actions">
-          <Button className="btn btn-small btn-primary" disabled={isPending} onClick={onApprove}>
-            Approve and create
-          </Button>
-          <Button className="btn btn-small" disabled={isPending} onClick={() => setRevising(true)}>
-            Revise
-          </Button>
-        </div>
-      )}
-      {canAct && isRevising && (
-        <Revise
-          isPending={isPending}
-          onClose={() => setRevising(false)}
-          onSend={text => {
-            setRevising(false)
-            onRevise(text)
-          }}
-        />
+      {canAct && (
+        <ActionBar>
+          {isRevising ? (
+            <Revise
+              isPending={isPending}
+              onClose={() => setRevising(false)}
+              onSend={text => {
+                setRevising(false)
+                onRevise(text)
+              }}
+            />
+          ) : (
+            <div className="stage-actions">
+              <Button className="btn btn-small btn-primary" disabled={isPending} onClick={onApprove}>
+                Approve and create
+              </Button>
+              <Button className="btn btn-small" disabled={isPending} onClick={() => setRevising(true)}>
+                Revise
+              </Button>
+            </div>
+          )}
+        </ActionBar>
       )}
     </div>
   )

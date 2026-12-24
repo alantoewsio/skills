@@ -54,9 +54,11 @@ test('a summary shows as the Shared understanding card, pinned above the Rounds'
 
 test('the card offers Prototype, Write the spec, Break into tickets and Build it', async () => {
   mount(...rounds(), turnOf([YES, YES], asReply(TICKETS_SUMMARY)))
-  const shown = await card()
+  await card()
+  // Its next stages are pinned to the foot of the Rounds section.
+  const foot = screen.getByRole('region', { name: 'Rounds' }).querySelector<HTMLElement>('.section-foot')!
 
-  expect(within(shown).getAllByRole('button').map(button => button.textContent)).toEqual(['Prototype', 'Write the spec', 'Break into tickets', 'Build it'])
+  expect(within(foot).getAllByRole('button').map(button => button.textContent)).toEqual(['Prototype', 'Write the spec', 'Break into tickets', 'Build it'])
 })
 
 test('a revision from the Side chat replaces the summary; a reply that only talks keeps it', async () => {

@@ -5,7 +5,7 @@
 // from the run's data: the page never parses the agent's Markdown.
 import * as React from 'react'
 
-import { Button, Markdown } from './components.tsx'
+import { ActionBar, Button, Markdown } from './components.tsx'
 import { Revise } from './tickets.tsx'
 import { specOf } from '../server/shared.ts'
 import type { DocsLanding, SkillRun, SpecDraft, Written } from '../server/types.ts'
@@ -142,25 +142,28 @@ export function SpecPanel({ run, who, isPending, onApprove, onRevise, onRetryMer
           <Markdown text={state.spec.body} />
         </article>
       )}
-      {canAct && !isRevising && (
-        <div className="stage-actions">
-          <Button className="btn btn-small btn-primary" disabled={isPending} onClick={onApprove}>
-            Approve and publish
-          </Button>
-          <Button className="btn btn-small" disabled={isPending} onClick={() => setRevising(true)}>
-            Revise
-          </Button>
-        </div>
-      )}
-      {canAct && isRevising && (
-        <Revise
-          isPending={isPending}
-          onClose={() => setRevising(false)}
-          onSend={text => {
-            setRevising(false)
-            onRevise(text)
-          }}
-        />
+      {canAct && (
+        <ActionBar>
+          {isRevising ? (
+            <Revise
+              isPending={isPending}
+              onClose={() => setRevising(false)}
+              onSend={text => {
+                setRevising(false)
+                onRevise(text)
+              }}
+            />
+          ) : (
+            <div className="stage-actions">
+              <Button className="btn btn-small btn-primary" disabled={isPending} onClick={onApprove}>
+                Approve and publish
+              </Button>
+              <Button className="btn btn-small" disabled={isPending} onClick={() => setRevising(true)}>
+                Revise
+              </Button>
+            </div>
+          )}
+        </ActionBar>
       )}
     </div>
   )

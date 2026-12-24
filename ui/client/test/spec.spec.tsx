@@ -59,9 +59,10 @@ afterEach(() => {
 
 test('Write the spec runs the spec step and shows the Spec stage while it works', async () => {
   mount(...SUMMED)
-  const card = await screen.findByRole('region', { name: 'Shared understanding' })
+  // The card's next stages are pinned to the foot of the Rounds section.
+  await screen.findByRole('region', { name: 'Shared understanding' })
 
-  await user().click(within(card).getByRole('button', { name: 'Write the spec' }))
+  await user().click(within(screen.getByRole('region', { name: 'Rounds' })).getByRole('button', { name: 'Write the spec' }))
 
   expect(api.to('spec')).toEqual([{ id: 'run-1', round: 2, isBillingAccepted: false }])
   const shown = await panel()

@@ -346,6 +346,12 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .section-toggle { padding: 0 4px; }
 .section-scroll { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 16px; }
 .section[data-collapsed] .section-scroll { display: none; }
+/* The foot stays below the scrolling content; a stage's action row pins to it as one bar, a row that holds more than buttons taking a line of its own. */
+.section-foot { flex: none; }
+.section-foot[hidden], .section[data-collapsed] .section-foot { display: none; }
+.action-bar:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; max-height: 50%; overflow: auto; padding: 6px 12px 8px; border-top: 1px solid var(--line); background: var(--panel); }
+.action-bar > * { margin: 0; }
+.action-bar > :not(.stage-actions) { flex-basis: 100%; }
 .qrows { list-style: none; margin: 0; padding: 0; }
 .qrow { display: flex; align-items: flex-start; gap: 8px; border-bottom: 1px solid var(--line); padding: 6px 0; }
 .qrow.is-answered .qrow-title, .qrow.is-answered .qrow-body { color: var(--muted); }

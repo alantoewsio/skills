@@ -480,7 +480,8 @@ export const claude: Harness = {
   turn: (deps, request, events) => {
     const { input } = request
     const isOwn = request.tools === 'own'
-    const isAuto = isOwn && request.permissionMode === AUTO
+    // Whether the turn's program was started in Auto, once it is.
+    let isAuto = false
     let fallback: ModeFallback | null = null
     const fellBack = (): ModeFallback | null => fallback
 
@@ -509,6 +510,10 @@ export const claude: Harness = {
     const said = 'skill' in input ? `/dev-skills:${input.skill} ${input.args}` : input.text
     let isStopped = false
     let program: ReturnType<Deps['stream']> | null = null
+    // The Permission mode as last set: a change before the program starts
+    // goes on its command line.
+    let permissionMode = request.permissionMode
+    let modeChanges = 0
 
     const run = async (): Promise<TurnEnd> => {
       const model = request.model ?? (await ownModel(deps))
@@ -542,12 +547,14 @@ export const claude: Harness = {
         return started.done
       }
 
-      let { code, stderr } = await once(request.permissionMode)
+      isAuto = isOwn && permissionMode === AUTO
+      let { code, stderr } = await once(permissionMode)
       const before = fellBack()
 
       if (isAuto && !reader.hasStarted() && code !== 0 && isAboutAuto(stderr) && !isStopped) {
         // Refused before it started, naming Auto: the turn again, in default.
         fallBack(FALLBACK, reasonOf(stderr))
+        permissionMode = FALLBACK
         ;({ code, stderr } = await once(FALLBACK))
       } else if (before !== null && isAboutAuto(stderr)) {
         // It ran on in another mode, and said why as it ended.
@@ -573,6 +580,16 @@ export const claude: Harness = {
           program?.write(response)
         }
       },
+      ...(isOwn
+        ? {
+            // Claude Code's control request, as the Agent SDK sends it.
+            setPermissionMode: (mode: string) => {
+              permissionMode = mode
+              modeChanges += 1
+              program?.write(`${JSON.stringify({ type: 'control_request', request_id: `permission-mode-${modeChanges}`, request: { subtype: 'set_permission_mode', mode } })}\n`)
+            },
+          }
+        : {}),
     }
   },
 }

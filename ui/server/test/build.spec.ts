@@ -343,6 +343,45 @@ test('with the stand-in Claude, a Build asks for each permission in the page and
   assert.equal(seen.cwd.replaceAll('\\', '/').toLowerCase(), run.worktree?.path.toLowerCase())
 })
 
+// Ticket #106: a Permission mode saved while the stand-in waits at a prompt
+// reaches it on stdin, as a control request, before the answer does.
+test('with the stand-in Claude, a Permission mode saved mid-turn reaches it as a set-permission-mode control request', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'dev-skills-ui-build-')))
+  const bin = join(root, 'bin')
+  const planFile = join(root, 'plan.json')
+  const data = join(root, 'data').replaceAll('\\', '/')
+
+  after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+  await mkdir(bin)
+  await copyFile(fileURLToPath(new URL('./stand-in-claude.cjs', import.meta.url)), join(bin, 'stand-in-claude.cjs'))
+  await install(bin, 'claude', join(bin, 'stand-in-claude.cjs'))
+  await writeFile(planFile, JSON.stringify({ permissions: [{ tool: 'Bash', input: { command: 'npm test' } }], reply: DONE }))
+  const on = await fake({
+    stream: realStreamer,
+    dataDir: data,
+    env: { PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, SystemRoot: process.env.SystemRoot ?? '', STAND_IN: planFile },
+    files: { ...projectFiles({ [`${data}/skill-run-settings.json`]: JSON.stringify({ machine: { enabled: true, harness: 'claude' } }) }), [`${data}/ui-registry.json`]: registryWith({ slug: 'app', path: '/repo/app' }) },
+    answers: answers([
+      when(['git', 'worktree', 'add'], argv => {
+        mkdirSync(argv.find(word => word.includes('worktrees')) ?? '', { recursive: true })
+
+        return ''
+      }),
+    ]),
+  })
+  const run = await runOf(await start(on, { skill: 'build', idea: 42 }))
+
+  await until(on, one => (one.turns[0]?.prompts ?? []).length === 1)
+  assert.equal((await on.post('/_/api/projects/app/settings', { scope: 'project', permissionModes: { claude: 'acceptEdits' } })).status, 200)
+  await runOf(await permit(on, { id: run.id, prompt: 'perm-0', allow: true }))
+  const done = await until(on, one => one.state !== 'working')
+  const seen = JSON.parse(await readFile(`${planFile}.seen`, 'utf8')) as { requests: unknown[]; answers: { response: { response: { behavior: string } } }[] }
+
+  assert.equal(done.state, 'finished', JSON.stringify(done.turns[0]?.error))
+  assert.deepEqual(seen.requests, [{ subtype: 'set_permission_mode', mode: 'acceptEdits' }])
+  assert.deepEqual(seen.answers.map(one => one.response.response.behavior), ['allow'])
+})
+
 // The dashboard's running agents (#83): the run's main agent plus each
 // sub-agent it starts, from its Task (or Agent) tool call to that call's
 // result.

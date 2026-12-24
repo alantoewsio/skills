@@ -71,6 +71,9 @@ export type RunningTurn = {
   stop: () => Promise<void>
   // The user's answer to a prompt `onPermission` gave.
   permit?: (id: string, isAllowed: boolean) => void
+  // In a turn with its own tools: a new Permission mode, from the agent's
+  // next tool call on.
+  setPermissionMode?: (mode: string) => void
 }
 
 export type Harness = {

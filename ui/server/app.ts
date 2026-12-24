@@ -14,9 +14,11 @@ import { forget, readRegistry, register, touch, writeRegistry } from './registry
 import { SKILLS } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
 import { PAGE_NAME } from './reply.ts'
-import { ATTACHMENT_MOST, attachmentProblem } from './shared.ts'
+import { ATTACHMENT_MOST, attachmentProblem, SETUP_WRITES } from './shared.ts'
 import { parseAnswers, parseAside, parseDrafts, parsePermit, parseRetry, parseStart, parseStep } from './run-requests.ts'
-import { createRuns } from './runs.ts'
+import { ideaOf, projectOf } from './run-files.ts'
+import type { RunAbout } from './run-files.ts'
+import { createRuns, projectAbout } from './runs.ts'
 import { parseServerChange, readServerSettings, writeServerSettings } from './server-settings.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
 import { parseUatStep, readPlan, writeStep } from './uat.ts'
@@ -104,11 +106,21 @@ const fileName = (raw: string | string[] | undefined): string => {
 }
 
 // A Skill run that was replaced (null), or a Round that was answered or ended
-// already, or a turn that was tried again already.
-const noLonger = (run: null | 'stale'): Reply =>
-  run === null
-    ? reply(404, { error: 'That Skill run is gone: the Idea has a newer one, or none.' })
-    : reply(409, { error: 'This check has moved on, perhaps in another tab.' })
+// already, or a turn that was tried again already. A project-level run is
+// told as the project's, never as an Idea's.
+const noLonger = (run: null | 'stale', about: RunAbout): Reply => {
+  const project = projectOf(about)
+  const name = project === 'setup' ? 'Setup run' : 'Skill run'
+
+  return run === null
+    ? reply(404, { error: `That ${name} is gone: the ${project === null ? 'Idea' : 'project'} has a newer one, or none.` })
+    : reply(409, { error: project === null ? 'This check has moved on, perhaps in another tab.' : `This ${name} has moved on, perhaps in another tab.` })
+}
+
+// What a run verb answers: the run, why it can't go on (409), or that it is
+// no longer there.
+const runReply = (run: SkillRun | { reason: string; error: string } | null | 'stale', about: RunAbout): Reply =>
+  run === null || run === 'stale' ? noLonger(run, about) : 'reason' in run ? reply(409, run) : reply(200, { run })
 
 // Writes come only from the UI's own pages (or the command): JSON, and no
 // cross-site Origin.
@@ -360,12 +372,13 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       return reply(200, await runs.overview(entry))
     }
 
-    // Skill runs. The browser names a skill and an Idea, and nothing else.
+    // Skill runs. The browser names a skill and an Idea, and nothing else; a
+    // project-level skill, about the project, it names with no Idea.
     if (method === 'POST' && sub === 'runs' && id === undefined) {
       const wanted = parseStart(await readBody(request), skills)
 
       if (wanted === null) {
-        return reply(400, { error: 'A Skill run is started by the name of its skill and an Idea, and nothing else.' })
+        return reply(400, { error: 'A Skill run is started by the name of its skill and an Idea (none for a skill about the project), and nothing else.' })
       }
 
       const started = await runs.start(entry, wanted)
@@ -373,11 +386,20 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       return 'reason' in started ? reply(409, started) : reply(200, { run: started })
     }
 
-    if (sub === 'ideas' && id !== undefined && /^\d+$/.test(id) && more === 'run') {
-      const idea = Number(id)
+    // An Idea's run is at `ideas/<n>/run`, and the project's run of a
+    // project-level skill at `project/<skill>/run`. Both take the verbs that
+    // aren't about an Idea; the rest are an Idea's alone.
+    const about = sub === 'ideas' && id !== undefined && /^\d+$/.test(id) ? Number(id) : sub === 'project' && id !== undefined ? projectAbout(skills, id) : null
+
+    if (sub === 'project' && more === 'run' && about === null) {
+      return reply(404, { error: 'No skill about the project has that name.' })
+    }
+
+    if (about !== null && more === 'run') {
+      const idea = ideaOf(about)
 
       if (method === 'GET' && verb === undefined) {
-        return reply(200, await runs.read(entry, idea))
+        return reply(200, idea === null ? await runs.readProject(entry, about) : await runs.read(entry, idea))
       }
 
       // A prototype page of the groom run, read-only. It runs its own scripts
@@ -389,7 +411,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         }
 
         const name = parts[6] ?? ''
-        const page = PAGE_NAME.test(name) ? await runs.prototypePage(entry, idea, name) : null
+        const page = PAGE_NAME.test(name) && idea !== null ? await runs.prototypePage(entry, idea, name) : null
 
         return page === null
           ? reply(404, { error: 'No such prototype page.' })
@@ -405,10 +427,10 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       if (method === 'POST' && verb === 'attachments' && parts.length === 7) {
         const name = fileName(request.headers['x-file-name'])
         const bytes = await readBytes(request, ATTACHMENT_MOST)
-        const kept = bytes === null ? { problem: attachmentProblem(name, ATTACHMENT_MOST + 1) ?? '', isTooBig: true } : await runs.attach(entry, idea, parts[6] ?? '', name, bytes)
+        const kept = bytes === null ? { problem: attachmentProblem(name, ATTACHMENT_MOST + 1) ?? '', isTooBig: true } : await runs.attach(entry, about, parts[6] ?? '', name, bytes)
 
         if (kept === null || kept === 'stale') {
-          return noLonger(kept)
+          return noLonger(kept, about)
         }
 
         return 'problem' in kept ? reply(kept.isTooBig ? 413 : 415, { error: kept.problem }) : reply(200, { attachment: kept })
@@ -416,7 +438,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
       // One the user opens from its thumbnail. Text is shown as text, never run.
       if (method === 'GET' && verb === 'attachments' && parts.length === 8) {
-        const file = await runs.attachment(entry, idea, parts[6] ?? '', parts[7] ?? '')
+        const file = await runs.attachment(entry, about, parts[6] ?? '', parts[7] ?? '')
 
         return file === null
           ? reply(404, { error: 'No such attachment.' })
@@ -430,35 +452,35 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
       if (method === 'POST' && verb === 'answer') {
         const given = parseAnswers(await readBody(request))
-        const run = given === null ? 'incomplete' : await runs.answer(entry, idea, given)
+        const run = given === null ? 'incomplete' : await runs.answer(entry, about, given)
 
         if (run === 'incomplete') {
           return reply(400, { error: 'Answer every question of the Round, each by accepting it, by another of its choices, or in your own words (up to 10,000 characters).' })
         }
 
-        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+        return runReply(run, about)
       }
 
       if (method === 'POST' && verb === 'draft') {
         const given = parseDrafts(await readBody(request))
-        const run = given === null ? 'incomplete' : await runs.draft(entry, idea, given)
+        const run = given === null ? 'incomplete' : await runs.draft(entry, about, given)
 
         if (run === 'incomplete') {
           return reply(400, { error: 'Those are not answers to the questions of this Round.' })
         }
 
-        return run === null || run === 'stale' ? noLonger(run) : reply(200, { run })
+        return runReply(run, about)
       }
 
       if (method === 'POST' && verb === 'reply') {
         const given = parseAside(await readBody(request))
-        const run = given === null ? 'incomplete' : await runs.reply(entry, idea, given)
+        const run = given === null ? 'incomplete' : await runs.reply(entry, about, given)
 
         if (run === 'incomplete') {
           return reply(400, { error: 'Say something (up to 10,000 characters), with the answers given so far.' })
         }
 
-        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+        return runReply(run, about)
       }
 
       if (method === 'POST' && verb === 'retry') {
@@ -468,12 +490,25 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
           return reply(400, { error: 'A retry names the run and its Round, and whether you agree to a run billed to an API key.' })
         }
 
-        const run = await runs.retry(entry, idea, given)
+        const run = await runs.retry(entry, about, given)
 
-        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+        return runReply(run, about)
       }
 
-      if (method === 'POST' && verb === 'permit') {
+      // Approve on a Setup run's draft: the server writes its files, and one turn runs its commands.
+      if (method === 'POST' && verb === SETUP_WRITES && idea === null) {
+        const given = parseStep(await readBody(request))
+
+        if (given === null) {
+          return reply(400, { error: 'Approve names the run and its Round, and whether you agree to a run billed to an API key.' })
+        }
+
+        const run = await runs.approveSetup(entry, about, given)
+
+        return runReply(run, about)
+      }
+
+      if (method === 'POST' && verb === 'permit' && idea !== null) {
         const given = parsePermit(await readBody(request))
 
         if (given === null) {
@@ -482,26 +517,26 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
         const run = await runs.permit(entry, idea, given)
 
-        return run === null || run === 'stale' ? noLonger(run) : reply(200, { run })
+        return runReply(run, about)
       }
 
       // The UAT stage: Merge PR, and Send checks to Build.
-      if (method === 'POST' && verb === 'merge') {
+      if (method === 'POST' && verb === 'merge' && idea !== null) {
         const input = ((await readBody(request)) ?? {}) as { id?: unknown; argv?: unknown; isConfirmed?: unknown }
         const run = await runs.merge(entry, idea, String(input.id))
 
-        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+        return runReply(run, about)
       }
 
-      if (method === 'POST' && verb === 'send-checks') {
+      if (method === 'POST' && verb === 'send-checks' && idea !== null) {
         const input = ((await readBody(request)) ?? {}) as { id?: unknown; isBillingAccepted?: unknown }
         const run = await runs.sendChecks(entry, idea, { id: String(input.id), isBillingAccepted: input.isBillingAccepted === true })
 
-        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+        return runReply(run, about)
       }
 
       // A groom run's later stages: Prototype, Write the spec and Break into tickets, and Approve on each.
-      if (method === 'POST' && (verb === 'tickets' || verb === 'create-tickets' || verb === 'spec' || verb === 'create-spec' || verb === 'prototype')) {
+      if (method === 'POST' && idea !== null && (verb === 'tickets' || verb === 'create-tickets' || verb === 'spec' || verb === 'create-spec' || verb === 'prototype')) {
         const given = parseStep(await readBody(request))
 
         if (given === null) {
@@ -511,11 +546,11 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         const steps = { tickets: runs.tickets, 'create-tickets': runs.createTickets, spec: runs.spec, 'create-spec': runs.createSpec, prototype: runs.prototype }
         const run = await steps[verb](entry, idea, given)
 
-        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+        return runReply(run, about)
       }
 
       // Retry merge on a published spec's glossary and ADR pull request.
-      if (method === 'POST' && verb === 'merge-docs') {
+      if (method === 'POST' && verb === 'merge-docs' && idea !== null) {
         const input = ((await readBody(request)) ?? {}) as { id?: unknown; round?: unknown }
 
         if (typeof input.id !== 'string' || !Number.isSafeInteger(input.round)) {
@@ -524,11 +559,11 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
         const run = await runs.mergeDocs(entry, idea, { id: input.id, round: input.round as number })
 
-        return run === null || run === 'stale' ? noLonger(run) : reply(200, { run })
+        return runReply(run, about)
       }
 
       // A Build's UAT: Generate test plan, and Send failures to Build.
-      if (method === 'POST' && (verb === 'uat-plan' || verb === 'uat-failures')) {
+      if (method === 'POST' && idea !== null && (verb === 'uat-plan' || verb === 'uat-failures')) {
         const given = parseStep(await readBody(request))
 
         if (given === null) {
@@ -537,12 +572,12 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
         const run = verb === 'uat-plan' ? await runs.uatPlan(entry, idea, given) : await runs.uatFailures(entry, idea, given)
 
-        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+        return runReply(run, about)
       }
 
       // The Build's UAT plan, as its pull request comment has it, and a step
       // of it marked Pass or Fail, which edits that comment.
-      if (verb === 'uat' || verb === 'uat-step') {
+      if (idea !== null && (verb === 'uat' || verb === 'uat-step')) {
         const read = await runs.read(entry, idea)
         const build = read.run?.skill === 'build' ? read.run : null
 
@@ -558,7 +593,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
           }
 
           if (build === null || build.id !== given.id) {
-            return noLonger(null)
+            return noLonger(null, about)
           }
 
           const found = build.pr == null ? null : await readPlan(deps, entry, build.pr.number)
@@ -576,9 +611,9 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       if (method === 'POST' && (verb === 'stop' || verb === 'decline')) {
         const input = ((await readBody(request)) ?? {}) as { id?: unknown; round?: unknown }
         const run =
-          verb === 'stop' ? await runs.stop(entry, idea, String(input.id)) : await runs.decline(entry, idea, String(input.id), Number(input.round))
+          verb === 'stop' ? await runs.stop(entry, about, String(input.id)) : await runs.decline(entry, about, String(input.id), Number(input.round))
 
-        return run === null || run === 'stale' ? noLonger(run) : reply(200, { run })
+        return runReply(run, about)
       }
     }
 

@@ -84,6 +84,10 @@ _Avoid_: sub-agent (a harness mechanism), research (a skill)
 Messages between the user and a **Skill run** that are not answers to a **Round**: the skill's framing and findings, and anything the user asks or tells it along the way.
 _Avoid_: chat (on its own), comment
 
+**Grooming update**:
+An **Idea**'s grooming **Skill run** taken up again after the Idea's name or description changed, to review what it has asked and been told against the new wording. It revises the open **Round**, or asks a new Round of only the questions the change affects, keeping the answers that still stand. It never changes the Idea's **Idea status**.
+_Avoid_: re-groom, regrooming
+
 ### Architecture visuals
 
 **Architecture Model**:

@@ -54,14 +54,14 @@ const trackerCommands = async ({ deps, entry }: Context): Promise<RecordCommands
   try {
     doc = await deps.files.read(join(entry.path, TRACKER_DOC))
   } catch {
-    throw new Refused(`No ${TRACKER_DOC} in this project. Run /setup-dev-skills first.`)
+    throw new Refused(`No ${TRACKER_DOC} in this project. Set up dev skills on the project's Status page.`)
   }
 
   const commands = findRecordCommands(doc)
   const create = findCreateCommand(doc)
 
   if (commands === null || create === null) {
-    throw new Refused("The tracker doc's Read, Edit and Create lines aren't single commands. Re-run /setup-dev-skills.")
+    throw new Refused("The tracker doc's Read, Edit and Create lines aren't single commands. Re-run setup on the project's Status page.")
   }
 
   return { ...commands, create }

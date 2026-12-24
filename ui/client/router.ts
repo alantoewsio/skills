@@ -1,6 +1,7 @@
 // The address carries the project, section and item: /<slug>/<section>/<id>,
 // so a link or a reload comes back to the same place. / is the homepage.
-import { useSyncExternalStore } from 'react'
+// A link's #<id> lands on that element (see useLanding).
+import { useEffect, useSyncExternalStore } from 'react'
 
 export type Section = 'status' | 'branches' | 'prs' | 'issues' | 'ideas' | 'settings'
 export type Route = { slug: string | null; section: Section; id: string | null }
@@ -47,8 +48,8 @@ document.addEventListener('click', event => {
 
   event.preventDefault()
 
-  if (link.pathname !== location.pathname) {
-    history.pushState(null, '', link.pathname)
+  if (link.pathname + link.hash !== location.pathname + location.hash) {
+    history.pushState(null, '', link.pathname + link.hash)
     emit()
   }
 })
@@ -58,6 +59,25 @@ export const useRoute = () =>
     subscriber => (subscribers.add(subscriber), () => void subscribers.delete(subscriber)),
     () => current,
   )
+
+// A link to <page>#<id> lands on the element with that id once `isReady`
+// says it shows: it scrolls into view and takes the focus. The address then
+// drops the #<id>, so a reload doesn't land there again.
+export const useLanding = (id: string, isReady: boolean) => {
+  const route = useRoute()
+
+  useEffect(() => {
+    const target = document.getElementById(id)
+
+    if (!isReady || location.hash !== `#${id}` || target === null) {
+      return
+    }
+
+    target.scrollIntoView?.({ block: 'center' })
+    target.focus()
+    history.replaceState(null, '', location.pathname)
+  }, [id, isReady, route])
+}
 
 // / for the homepage, /<slug>/ for a project's Status, else
 // /<slug>/<section> and /<slug>/<section>/<id>.

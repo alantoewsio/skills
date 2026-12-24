@@ -89,7 +89,7 @@ Three steps of the main flow come in a **visual variant**: the same skill, untou
 | `/to-spec` | **`/to-spec-visual`** | The same overlay for the spec's change, shown before the spec is published |
 | `/to-tickets` | **`/to-tickets-visual`** | An Issue board in dependency waves, with coloured lines from each draft Issue to the blocks it touches: a slice that stays in one band is a horizontal slice |
 
-The Idea Backlog flow has the same three: **`/groom-idea-visual`** (and **`/groom-next-idea-visual`**), **`/to-spec-idea-visual`**, and **`/to-tickets-idea-visual`**.
+The Idea Backlog flow has the same three: **`/groom-idea-visual`** (and **`/groom-next-idea-visual`**), **`/to-spec-idea-visual`**, and **`/to-tickets-idea-visual`**. When the change groomed by **`/groom-idea`** is a **Cross-layer change** (it touches more than one layer of the Layer Stack), its closing list offers **`/to-spec-idea-visual`** and **`/to-tickets-idea-visual`** in place of the plain commands.
 
 They all draw on the repo's committed **Architecture Model**, so run **`/map-architecture`** once first (and again when the architecture moves on). It also renders the repo's full set of diagrams on its own: Layer Stack, Context, Component, Service Topology, and Sequence. Without a model the variants still run their skill and skip only the picture. **`/architecture-visuals`** is the model-invoked renderer underneath all four.
 

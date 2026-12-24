@@ -14,7 +14,8 @@ import { isClosingStatus } from './shared.ts'
 import type { HarnessId, IdeaState, IdeaStatus, ProposedTicket, RunStage, SpecDraft, StatusChange, TurnStep } from './types.ts'
 
 export type SkillTarget = {
-  idea: number
+  // Null for a project-level entry's run, which is about no Idea.
+  idea: number | null
   // The project's repo as `owner/name`, and the one it publishes releases to
   // when that is another.
   repo: string
@@ -88,7 +89,17 @@ export type SkillEntry = {
   // The flyout stage its tokens count for; none for a skill outside it,
   // such as Check. A turn may name another (`RunTurn.stage`).
   stage?: RunStage
+  // 'project': the run is about the project, not an Idea. It is started
+  // with no Idea, reads none, changes no status (`startChange` and `change`
+  // are not asked), has no chain of runs (`follows` is not asked) and no
+  // worktree (`branch` is not asked): it works in the project's own folder.
+  // The project has one saved run of the entry, and a second is refused
+  // while that one is unfinished. Left out, the run is about an Idea.
+  about?: 'project'
 }
+
+// Whether the entry's runs are about the project, not an Idea.
+export const isProjectLevel = (entry: Pick<SkillEntry, 'about'> | undefined): boolean => entry?.about === 'project'
 
 // Every skill the UI can run, by the name the browser gives it.
 export type SkillRegistry = Readonly<Record<string, SkillEntry>>
@@ -230,7 +241,7 @@ const statusChange = ({ idea }: SkillTarget): ChangeFormat => ({
     const to = statusOf(raw.to)
     const isKnown = (from !== null || raw.from === null) && to !== null && to !== 'rejected' && to !== 'planning'
 
-    return raw.idea === idea && isKnown && from !== to ? { kind: 'idea-status', idea, from, to } : null
+    return idea !== null && raw.idea === idea && isKnown && from !== to ? { kind: 'idea-status', idea, from, to } : null
   },
 })
 
@@ -278,14 +289,14 @@ const docEdit: ChangeFormat = {
 }
 
 // For a skill that proposes no change: whatever it proposes is refused.
-const NO_CHANGE: ChangeFormat = { about: 'This skill proposes no change.', schema: { type: 'null' }, parse: () => null }
+export const NO_CHANGE: ChangeFormat = { about: 'This skill proposes no change.', schema: { type: 'null' }, parse: () => null }
 
 // Clicking Groom is the yes to moving an Idea that grooming starts on to
 // `grooming`, as /groom-idea does first; one in it, or past it, keeps its status.
 const toGrooming = ({ idea }: SkillTarget, state: IdeaState): StatusChange | null => {
   const from = singleStatus(state)
 
-  return from === 'new' || from === 'planning' ? { kind: 'idea-status', idea, from, to: 'grooming' } : null
+  return idea !== null && (from === 'new' || from === 'planning') ? { kind: 'idea-status', idea, from, to: 'grooming' } : null
 }
 
 export const SKILLS = {

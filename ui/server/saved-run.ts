@@ -5,7 +5,8 @@
 import { IDEA_STATUSES } from './derive.ts'
 import { isHarness } from './harness-list.ts'
 import { PAGE_NAME } from './reply.ts'
-import { isRunnable } from './skills.ts'
+import type { RunAbout } from './run-files.ts'
+import { isProjectLevel, isRunnable } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
 import { isTokens, STAGES } from './tokens.ts'
 import type { RunState, SkillRun } from './types.ts'
@@ -58,7 +59,8 @@ const isAbsentOr =
 const isWording = shaped({ title: isAbsentOr(isText), text: isText, recommended: isText, choices: listOf(isText) })
 const isLookup = shaped({ id: isText, label: isText, task: isAbsentOr(isText), startedAt: isDate, endedAt: orNull(isDate), error: orNull(isText), changes: isAbsentOr(isText) })
 
-const isTurnOf = (idea: number): Check => {
+// `idea` is null for a project-level run: no status change is about it.
+const isTurnOf = (idea: number | null): Check => {
   const isStatusChange = shaped({ kind: value => value === 'idea-status', idea: value => value === idea, from: orNull(isStatus), to: isStatus })
   const isDocEdit = shaped({ kind: value => value === 'doc-edit', path: isText, before: isText, after: isText })
   const isQuestion = shaped({
@@ -136,10 +138,13 @@ const isTurnOf = (idea: number): Check => {
 
 const isCount = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= 0
 
-const parseRun = (run: unknown, idea: number, skills: SkillRegistry): SkillRun | null => {
+const parseRun = (run: unknown, about: RunAbout, skills: SkillRegistry): SkillRun | null => {
+  const idea = typeof about === 'number' ? about : null
+  // An Idea's file holds runs of Idea entries; a project-level one's, runs of that entry alone.
+  const isSkill: Check = name => isRunnable(name, skills) && (typeof about === 'number' ? !isProjectLevel(skills[name]) : name === about.project && isProjectLevel(skills[name]))
   const isRun = shaped({
     id: isText,
-    skill: name => isRunnable(name, skills),
+    skill: isSkill,
     idea: value => value === idea,
     harness: isHarness,
     model: orNull(isText),
@@ -162,17 +167,18 @@ const parseRun = (run: unknown, idea: number, skills: SkillRegistry): SkillRun |
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 
 // An Idea's chain in a saved file's content: its latest run, and the ended
-// runs before it, oldest first. Null when it isn't a chain of `idea` with at
-// most one unfinished run, its latest. A file saved before chains were kept
-// holds the latest run alone.
-export const parseChain = (saved: unknown, idea: number, skills: SkillRegistry): { run: SkillRun; earlier: SkillRun[] } | null => {
+// runs before it, oldest first. Null when it isn't a chain of what `about`
+// names with at most one unfinished run, its latest. A file saved before
+// chains were kept holds the latest run alone, and so does a project-level
+// run's, which has no chain.
+export const parseChain = (saved: unknown, about: RunAbout, skills: SkillRegistry): { run: SkillRun; earlier: SkillRun[] } | null => {
   if (!isObject(saved) || saved.version !== 1 || !isObject(saved.run)) {
     return null
   }
 
   const given = saved.earlier ?? []
-  const run = parseRun(saved.run, idea, skills)
-  const earlier = Array.isArray(given) ? given.map(one => parseRun(one, idea, skills)) : [null]
+  const run = parseRun(saved.run, about, skills)
+  const earlier = Array.isArray(given) && (typeof about === 'number' || given.length === 0) ? given.map(one => parseRun(one, about, skills)) : [null]
   const isEarlierEnded = earlier.every(one => one !== null && FINAL.includes(one.state))
 
   return run === null || !isEarlierEnded ? null : { run, earlier: earlier as SkillRun[] }

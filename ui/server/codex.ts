@@ -205,7 +205,7 @@ const messageOf = async (deps: Deps, request: TurnRequest): Promise<string> => {
       throw new Error(`The plugin has no ${input.skill} skill.`)
     }
 
-    parts.push(`Run the dev-skills skill ${input.skill} with these arguments: ${input.args}\n\nIts instructions are in ${file}. Read them with ${READ_TOOL} first, then follow them.`)
+    parts.push(`Run the dev-skills skill ${input.skill} ${input.args === '' ? 'with no arguments.' : `with these arguments: ${input.args}`}\n\nIts instructions are in ${file}. Read them with ${READ_TOOL} first, then follow them.`)
   } else {
     parts.push(input.text)
   }

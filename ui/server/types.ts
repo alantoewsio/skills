@@ -496,7 +496,9 @@ export type BuildLines = { added: number; removed: number; changed: number; file
 export type SkillRun = {
   id: string
   skill: RunnableSkill
-  idea: number
+  // The Idea it is about; null for a run of a project-level entry, which is
+  // about the project and no Idea (`SkillEntry.about`).
+  idea: number | null
   harness: HarnessId
   // As the settings named it when the run started; null is the harness's own.
   model: string | null
@@ -526,7 +528,9 @@ export type SkillRun = {
 // Why a run didn't start. `off` leads to Settings; `billing` asks the user,
 // who may start it anyway.
 // `lookups`: Lookups of the open Round still run, so it may yet change.
-export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea' | 'lookups'; error: string }
+// `unfinished`: the project's run of that project-level entry hasn't ended,
+// and there is at most one at a time.
+export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea' | 'lookups' | 'unfinished'; error: string }
 
 // An Idea's latest run, if it has one, and the ended runs of its chain
 // before it, oldest first. `problem` says why a saved one can't be shown.
@@ -535,6 +539,11 @@ export type RunRead = { run: SkillRun; earlier: SkillRun[]; problem: null } | { 
 // What the page reads of an Idea's runs: the chain, and the tokens its turns
 // used per stage, for the flyout's footer. No run, no tokens.
 export type RunView = (RunRead & { run: SkillRun } & { tokens: StageTokens }) | (RunRead & { run: null })
+
+// What the page reads of a project-level run: the project's one saved run of
+// that entry (it has no chain, so `earlier` is always empty), and the tokens
+// all its turns used, counted on their own.
+export type ProjectRunView = (RunRead & { run: SkillRun } & { tokens: Tokens }) | (RunRead & { run: null })
 
 // A project's Skill runs at a glance: the ones that haven't ended, the Ideas
 // whose saved run can't be read, and when a turn that could write last ended,

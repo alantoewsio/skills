@@ -49,13 +49,14 @@ export const afterBuildTurn = async (deps: Deps, entry: Entry, run: SkillRun): P
   }
 
   run.pr = { number: pr.number as number, url: pr.url }
-  const found = await loadIdea(deps, entry, run.idea).catch(() => null)
+  const { idea } = run
+  const found = idea === null ? null : await loadIdea(deps, entry, idea).catch(() => null)
 
-  if (found === null || found.isMergedAway || !found.isOpen || found.statuses.some(one => one === 'uat' || one === 'done' || one === 'shipped')) {
+  if (idea === null || found === null || found.isMergedAway || !found.isOpen || found.statuses.some(one => one === 'uat' || one === 'done' || one === 'shipped')) {
     return
   }
 
-  const commands = statusCommands({ kind: 'idea-status', idea: run.idea, from: singleStatus(found), to: 'uat' }, found, await ideaLabels(deps, entry))
+  const commands = statusCommands({ kind: 'idea-status', idea, from: singleStatus(found), to: 'uat' }, found, await ideaLabels(deps, entry))
 
   for (const command of commands) {
     if ((await deps.run(command, { cwd: entry.path })).code !== 0) {

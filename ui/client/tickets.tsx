@@ -87,7 +87,8 @@ function Board({ tickets }: { tickets: readonly ProposedTicket[] }) {
 }
 
 // What GitHub showed once the turn that created them ended.
-const writtenLine = (idea: number, written: Written | null): string =>
+// A groom run is always about an Idea (`idea` is null only for a project-level run).
+const writtenLine = (idea: SkillRun['idea'], written: Written | null): string =>
   written === null
     ? 'GitHub was not read after the tickets were created.'
     : written.idea === null

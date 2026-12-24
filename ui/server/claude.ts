@@ -378,7 +378,8 @@ export const claude: Harness = {
     const reader = createReader(request.commands, events)
     const { input } = request
     const isOwn = request.tools === 'own'
-    const said = 'skill' in input ? `/dev-skills:${input.skill} ${input.args}` : input.text
+    // A skill that takes no arguments is typed as its name alone.
+    const said = 'skill' in input ? `/dev-skills:${input.skill}${input.args === '' ? '' : ` ${input.args}`}` : input.text
     let isStopped = false
     let program: ReturnType<Deps['stream']> | null = null
 

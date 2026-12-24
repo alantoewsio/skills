@@ -106,7 +106,10 @@ const codexStatus = async (answer: Parameters<typeof when>[1]) => {
   const on = await server({ answers: [when(['codex', 'login', 'status'], answer)] })
   const all = (await (await on.get('/_/api/harnesses')).json()) as HarnessStatus[]
 
-  return { status: all.find(one => one.id === 'codex'), ran: on.ran.filter(({ argv }) => argv[0] === 'codex') }
+  // Without its Permission modes, which permission-mode.spec.ts reads.
+  const { permissionModes: _, ...status } = all.find(one => one.id === 'codex') ?? {}
+
+  return { status, ran: on.ran.filter(({ argv }) => argv[0] === 'codex') }
 }
 
 const CODEX = {

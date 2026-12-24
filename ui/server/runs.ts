@@ -428,6 +428,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     const folder = filesOf(deps.dataDir, entry, run.idea, run.id)
     // The run's folder opens to its reading once the user has attached something.
     const hasFiles = await deps.files.exists(folder)
+    // Every Build turn starts in the Permission mode saved when it starts.
+    const permissionMode = skill.tools === 'own' ? (await readSettings(deps, entry.path)).effective.permissionModes[run.harness] : undefined
     const working: Live = { run, turn: null, isStopping: false }
 
     run.turns.push(turn)
@@ -479,7 +481,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       deps,
       {
         cwd: branch === null ? entry.path : worktreeOf(deps.dataDir, entry, branch),
-        ...(skill.tools === 'own' ? { tools: 'own' as const } : {}),
+        ...(skill.tools === 'own' ? { tools: 'own' as const, permissionMode } : {}),
         model: run.model,
         conversation: run.conversation,
         input: changes === null || !('text' in given) ? given : { text: `${changes}\n${given.text}` },

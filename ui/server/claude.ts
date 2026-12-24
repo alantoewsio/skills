@@ -24,12 +24,24 @@ import { isModel } from './harness.ts'
 import type { Harness, PermissionAsk, TurnEnd, TurnEvents, TurnRequest } from './harness.ts'
 import { harnessEnv } from './programs.ts'
 import { addTokens, claudeModelUsage, claudeUsage, NO_TOKENS } from './tokens.ts'
-import type { Billing, RunStep, Tokens } from './types.ts'
+import type { Billing, PermissionModes, RunStep, Tokens } from './types.ts'
 
 const COMMAND_TOOL = fileURLToPath(new URL('./command-tool.ts', import.meta.url))
 const SERVER = 'dev-skills'
 const RUN_TOOL = `mcp__${SERVER}__${TOOL_NAME}`
 const FILE_TOOLS = ['Read', 'Glob', 'Grep']
+
+// A Build turn's Permission modes, by the name `--permission-mode` takes.
+// Plan mode is left out: Build can't build in it.
+const PERMISSION_MODES: PermissionModes = {
+  choices: [
+    { id: 'default', label: 'Ask permissions', description: 'Asks before every edit and command it is not already allowed.', isDangerous: false },
+    { id: 'acceptEdits', label: 'Accept edits', description: 'Edits files in the worktree without asking; asks before commands.', isDangerous: false },
+    { id: 'auto', label: 'Auto', description: 'Approves safe actions itself; asks only about the ones Claude flags as risky.', isDangerous: false },
+    { id: 'bypassPermissions', label: 'Bypass permissions', description: 'Never asks: the worktree and the sandbox are the only guards.', isDangerous: true },
+  ],
+  default: 'auto',
+}
 
 const billingOf = (status: Record<string, unknown>): Billing => {
   // A Console login reads as `claude.ai` too, but names the key it made.
@@ -75,6 +87,7 @@ const ownArgvOf = (deps: Deps, request: TurnRequest, model: string | null): stri
   'host',
   '--permission-prompt-tool',
   'stdio',
+  ...(request.permissionMode === undefined ? [] : ['--permission-mode', request.permissionMode]),
   '--plugin-dir',
   deps.pluginRoot,
   '--add-dir',
@@ -344,6 +357,7 @@ const createReader = (commands: readonly Command[], events: TurnEvents) => {
 export const claude: Harness = {
   id: 'claude',
   canBranch: true,
+  permissionModes: PERMISSION_MODES,
   status: async deps => {
     const about = {
       id: 'claude',
@@ -351,6 +365,7 @@ export const claude: Harness = {
       loginCommand: 'claude auth login',
       planName: 'Claude subscription',
       apiKeyHelp: 'If a variable such as ANTHROPIC_API_KEY holds the key, unset it and restart the UI from a new session.',
+      permissionModes: PERMISSION_MODES,
     } as const
     // Without the user's setting files, as a Skill run starts it: an API key
     // set in one of them is not what a run would be billed to.

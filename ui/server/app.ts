@@ -284,7 +284,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       if (method === 'POST') {
         const change = parseChange(await readBody(request))
 
-        return change === null ? reply(400, { error: 'Not a setting that can be saved. A model name has no spaces and can\'t start with a dash.' }) : reply(200, await saveSettings(entry.path, change))
+        return change === null ? reply(400, { error: 'Not a setting that can be saved. A model name has no spaces and can\'t start with a dash, and a Permission mode is one its harness lists, for a project only.' }) : reply(200, await saveSettings(entry.path, change))
       }
     }
 

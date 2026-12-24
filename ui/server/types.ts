@@ -319,7 +319,13 @@ export type RunReply = {
   // rejected in the Side chat. The server writes each page to the groom
   // worktree and keeps only `RunTurn.pages`: a saved reply holds no page.
   prototypes?: PrototypePage[] | null
+  // A Setup run's tracker: the one the user chose for this setup, as the
+  // skill names its choices, or null (or absent) before they have chosen.
+  tracker?: Tracker | null
 }
+
+// The issue trackers /setup-dev-skills offers (local is local markdown).
+export type Tracker = 'github' | 'gitlab' | 'local' | 'other'
 
 // One self-contained prototype page as a reply gives it: its file name
 // (`name`.html), its title, and its HTML in full; empty HTML leaves the page

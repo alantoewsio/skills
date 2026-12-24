@@ -12,6 +12,8 @@ import { RunRounds, Sections, StopButton, TroubleNotice, useDuring } from './fly
 import type { StopWording } from './flyout.tsx'
 import { chatGroups, openRound, roundsOf } from './grooming.ts'
 import { isEndedRun } from './next-steps.tsx'
+import { useLanding } from './router.ts'
+import { SETUP_BUTTON, SetupNotes } from './setup-notes.tsx'
 import { ChatField, SideChat } from './side-chat.tsx'
 import { fmtTokens } from './token-footer.tsx'
 import type { Attachment, Drafts, Project, SkillRun, Tokens } from '../server/types.ts'
@@ -85,6 +87,9 @@ export function SetupSection({ project }: { project: Project }) {
   const { trouble, isPending, during } = useDuring()
   const { label, isPrimary } = buttonOf(project, setup.run)
 
+  // The Ideas pages' tracker problem links here.
+  useLanding(SETUP_BUTTON, setup.isLoaded)
+
   const begin = () => {
     modal.show()
 
@@ -99,7 +104,7 @@ export function SetupSection({ project }: { project: Project }) {
       {project.trackerProblem !== null && <p className="notice">{project.trackerProblem}</p>}
       {/* Its state is known once the run slot is read. */}
       {setup.isLoaded && (
-        <Button className={`btn ${isPrimary ? 'btn-primary' : 'btn-small'}`} onClick={begin}>
+        <Button id={SETUP_BUTTON} className={`btn ${isPrimary ? 'btn-primary' : 'btn-small'}`} onClick={begin}>
           {label}
         </Button>
       )}
@@ -152,6 +157,7 @@ function SetupRunView({ project, setup, trouble, isPending, during }: {
 
   const rounds = (
     <>
+      <SetupNotes project={project} run={run} />
       {trouble}
       {run === null && <p className="muted">{isLoaded ? 'Starting setup…' : 'Reading the run…'}</p>}
       {run !== null && (

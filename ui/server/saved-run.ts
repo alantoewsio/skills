@@ -4,7 +4,7 @@
 
 import { IDEA_STATUSES } from './derive.ts'
 import { isHarness } from './harness-list.ts'
-import { PAGE_NAME } from './reply.ts'
+import { PAGE_NAME, TRACKERS } from './reply.ts'
 import type { RunAbout } from './run-files.ts'
 import { isProjectLevel, isRunnable } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
@@ -103,6 +103,7 @@ const isTurnOf = (idea: number | null): Check => {
           listOf(shaped({ key: isText, title: isText, body: isText, blockedBy: listOf(isText), wave: value => Number.isSafeInteger(value) && (value as number) > 0 }))(value),
         spec: value => value === undefined || value === null || shaped({ title: isText, body: isText })(value),
         questions: listOf(isQuestion),
+        tracker: value => value === undefined || value === null || TRACKERS.some(one => one === value),
       }),
     ),
     error: orNull(shaped({ source: isText, message: isText })),

@@ -285,17 +285,20 @@ export const ideaLabels = async (deps: Deps, entry: Entry): Promise<string[]> =>
   return json<{ name: string }[]>(out, []).map(label => label.name)
 }
 
+// What keeps the UI from the tracker, in words, or null. It names only the
+// problem: the Status page's setup button sits beside it, and the Ideas
+// pages link to that button.
 const trackerProblem = async (deps: Deps, path: string): Promise<string | null> => {
   let doc: string
 
   try {
     doc = await deps.files.read(join(path, TRACKER_DOC))
   } catch {
-    return `No ${TRACKER_DOC} here. Run /setup-dev-skills first.`
+    return `No ${TRACKER_DOC} here.`
   }
 
   return findRecordCommands(doc) === null || findCreateCommand(doc) === null
-    ? "This tracker's Read, Edit and Create lines aren't single commands the UI can run. Re-run /setup-dev-skills."
+    ? "This tracker's Read, Edit and Create lines aren't single commands the UI can run."
     : null
 }
 

@@ -36,7 +36,7 @@ The plain commands still work on a Cross-layer change; the visual ones are the s
 The shared understanding named two or more layers, which makes it a Cross-layer change. The note under the list says which layers.
 
 **What if the repo has no Architecture Model?**
-It judges the layers from the code. Grooming never maps the architecture itself: the visual skills say to run [map-architecture](https://aihero.dev/skills-map-architecture) when there is no model, and still run their plain skill without one.
+It judges the layers from the code. Grooming never maps the architecture itself. Without a model, a visual skill finishes the calling skill's work (its spec or its tickets) and skips only the visual, with a one-line tip to run [map-architecture](https://aihero.dev/skills-map-architecture) for visuals next time.
 
 ## It's working if
 

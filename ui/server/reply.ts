@@ -2,6 +2,7 @@
 // names its own in skills.ts; this file holds Check's and grooming's. The server adds the
 // format when it starts a turn; no skill knows about it.
 
+import { isObject, isText } from './json-shape.ts'
 import { SETUP_DRAFT_RULE, setupDraftProblem } from './setup-draft.ts'
 import type { Change, PrototypePage, ProposedTicket, Question, RunReply, SetupDraft, SpecDraft, Tracker } from './types.ts'
 
@@ -98,8 +99,6 @@ export const INSTRUCTIONS = [
   "- The project's issue tracker doc is docs/agents/issue-tracker.md.",
 ].join('\n')
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
-const isText = (value: unknown): value is string => typeof value === 'string'
 
 const parseQuestion = (raw: unknown, format: ChangeFormat): Question | string => {
   if (!isObject(raw) || !isText(raw.text) || raw.text.trim() === '' || !isText(raw.recommended) || !Array.isArray(raw.choices) || !raw.choices.every(isText)) {

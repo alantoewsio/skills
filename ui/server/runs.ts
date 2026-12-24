@@ -497,16 +497,23 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     }
 
     const { view, html, problems } = renderDiagram(template, text, fallback)
-    const place = await worktree(entry, run)
-    const error =
-      place === null || typeof place === 'string'
-        ? (place ?? 'this run has no worktree to write to')
-        : await deps.files.write(join(place.path, diagramPath(idea, view)), html).then(
-            () => null,
-            (failed: unknown) => `it couldn't be saved (${String(failed)})`,
-          )
 
-    return { view, problems, error }
+    return { view, problems, error: await writeToWorktree(entry, run, diagramPath(idea, view), html) }
+  }
+
+  // Writes `contents` to `path`, from the groom worktree's root, over any
+  // earlier file there. Why it couldn't be written, or null.
+  const writeToWorktree = async (entry: Entry, run: SkillRun, path: string, contents: string): Promise<string | null> => {
+    const place = await worktree(entry, run)
+
+    if (place === null || typeof place === 'string') {
+      return place ?? 'this run has no worktree to write to'
+    }
+
+    return deps.files.write(join(place.path, path), contents).then(
+      () => null,
+      (failed: unknown) => `it couldn't be saved (${String(failed)})`,
+    )
   }
 
   // What a run is told when the page finds problems in its diagram's data.
@@ -527,16 +534,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       return { path: MODEL_PATH, problems: checked.problems }
     }
 
-    const place = await worktree(entry, run)
-
-    if (place === null || typeof place === 'string') {
-      return { path: MODEL_PATH, problems: [place ?? 'this run has no worktree to write to'] }
-    }
-
-    const error = await deps.files.write(join(place.path, MODEL_PATH), `${JSON.stringify(checked.model, null, 2)}\n`).then(
-      () => null,
-      (failed: unknown) => `it couldn't be saved (${String(failed)})`,
-    )
+    const error = await writeToWorktree(entry, run, MODEL_PATH, `${JSON.stringify(checked.model, null, 2)}\n`)
 
     return { path: MODEL_PATH, problems: error === null ? [] : [error] }
   }

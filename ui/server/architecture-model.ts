@@ -5,6 +5,8 @@
 
 import { posix } from 'node:path'
 
+import { isFilled, isObject } from './json-shape.ts'
+
 // Where map-architecture keeps the model, from the project root.
 export const MODEL_PATH = 'docs/architecture/model.json'
 
@@ -14,12 +16,9 @@ const EDGE_KINDS = ['call', 'event', 'data']
 
 type Model = { mappedAt: string; components: { id: string; paths: string[] }[] }
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
-const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== ''
-
 // The model `text` holds, or every way it falls short of MODEL.md's shape:
-// layers, components with IDs, a layer and paths, edges whose ends exist,
-// and the commit it was mapped at.
+// layers, components with IDs, a layer and paths, edges whose ends are
+// components, externals or actors, and the commit it was mapped at.
 export const checkModel = (text: string): { model: Model } | { problems: string[] } => {
   let raw: unknown
 
@@ -56,23 +55,23 @@ export const checkModel = (text: string): { model: Model } | { problems: string[
         return []
       }
 
-      if (!isText(one.id) || !ID.test(one.id)) {
-        problems.push(`${what} ${isText(one.id) ? one.id : at + 1} has no kebab-case id`)
+      if (!isFilled(one.id) || !ID.test(one.id)) {
+        problems.push(`${what} ${isFilled(one.id) ? one.id : at + 1} has no kebab-case id`)
       } else if (ids.has(one.id)) {
         problems.push(`the id ${one.id} is used twice`)
       } else {
         ids.add(one.id)
       }
 
-      if (!isText(one.name)) {
-        problems.push(`${what} ${isText(one.id) ? one.id : at + 1} has no name`)
+      if (!isFilled(one.name)) {
+        problems.push(`${what} ${isFilled(one.id) ? one.id : at + 1} has no name`)
       }
 
       return [one]
     })
   }
 
-  if (!isText(raw.mappedAt)) {
+  if (!isFilled(raw.mappedAt)) {
     problems.push('it has no mappedAt commit')
   }
 
@@ -81,20 +80,21 @@ export const checkModel = (text: string): { model: Model } | { problems: string[
   const components = listed('components', 'component', true)
 
   for (const component of components) {
-    const name = isText(component.id) ? component.id : 'a component'
+    const name = isFilled(component.id) ? component.id : 'a component'
 
     if (!layerIds.has(component.layer)) {
       problems.push(`component ${name} is in layer ${String(component.layer)}, which the model doesn't have`)
     }
 
-    if (!Array.isArray(component.paths) || component.paths.length === 0 || !component.paths.every(isText)) {
+    if (!Array.isArray(component.paths) || component.paths.length === 0 || !component.paths.every(isFilled)) {
       problems.push(`component ${name} has no paths`)
     }
   }
 
-  listed('externals', 'external', false)
-  listed('actors', 'actor', false)
-  const ends = new Set(ids)
+  const externals = listed('externals', 'external', false)
+  const actors = listed('actors', 'actor', false)
+  // An edge runs between components, externals and actors, never a layer.
+  const ends = new Set([...components, ...externals, ...actors].flatMap(one => (isFilled(one.id) ? [one.id] : [])))
 
   if (raw.edges !== undefined && !Array.isArray(raw.edges)) {
     problems.push('its edges are not a list')
@@ -107,7 +107,7 @@ export const checkModel = (text: string): { model: Model } | { problems: string[
     }
 
     for (const end of [edge.from, edge.to]) {
-      if (!isText(end) || !ends.has(end)) {
+      if (!isFilled(end) || !ends.has(end)) {
         problems.push(`an edge from ${String(edge.from)} to ${String(edge.to)} ends at ${String(end)}, which the model doesn't have`)
       }
     }

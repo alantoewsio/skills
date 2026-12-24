@@ -8,6 +8,7 @@
 
 import { runInNewContext } from 'node:vm'
 
+import { isObject } from './json-shape.ts'
 import type { DiagramView } from './types.ts'
 
 // Where the template is, from the plugin's root.
@@ -18,7 +19,6 @@ export const DIAGRAM_VIEWS: readonly DiagramView[] = ['overlay', 'board']
 const DATA = /(<script type="application\/json" id="architecture-data">)[\s\S]*?(<\/script>)/
 const CORE = /<script id="arch-core">([\s\S]*?)<\/script>/
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const isView = (value: unknown): value is DiagramView => DIAGRAM_VIEWS.some(view => view === value)
 
 // The problems the template's checks find in `data`; none when the
@@ -43,7 +43,8 @@ const checked = (template: string, data: unknown): string[] => {
 }
 
 // The page for the JSON `text`, which view it is (`fallback` when the JSON
-// names none it can be), and every problem the page would report on it.
+// names none it can be), and every problem the page would report on it,
+// with one more when the template has no slot for the JSON.
 // JSON that doesn't parse goes in as it is, as the page reports that too.
 export const renderDiagram = (template: string, text: string, fallback: DiagramView): { view: DiagramView; html: string; problems: string[] } => {
   let data: unknown
@@ -60,6 +61,11 @@ export const renderDiagram = (template: string, text: string, fallback: DiagramV
 
   if (isObject(data) && !isView(named)) {
     problems = [`Its view is ${JSON.stringify(named ?? null)}, not overlay or board`, ...problems]
+  }
+
+  // A template with nowhere to put the JSON would show its own sample data.
+  if (!DATA.test(template)) {
+    problems = ['The architecture-visuals template has no architecture-data script to put the diagram in', ...problems]
   }
 
   const json = data === undefined ? text : JSON.stringify(data, null, 2)

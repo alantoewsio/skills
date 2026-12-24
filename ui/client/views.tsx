@@ -768,12 +768,13 @@ export function IdeaDetail({ project, idea, onOpenPr, onGroom, onNext, isGroomin
         </div>
       </header>
       <StatusTrack label={`Progress of Idea #${idea.id}`} track={idea.track} />
-      {!isMergedAway && <CheckRun key={`${project.slug}/${idea.id}`} project={project} idea={idea} />}
+      {/* Keyed by Idea so a new Idea starts fresh; the prefixes keep the two sibling keys apart, since a duplicate key leaves the old one mounted. */}
+      {!isMergedAway && <CheckRun key={`check:${project.slug}/${idea.id}`} project={project} idea={idea} />}
       <IdeaTicketTable project={project} idea={idea} onOpenPr={onOpenPr} />
       <IdeaPrList project={project} idea={idea} onOpenPr={onOpenPr} />
       {project.trackerProblem === null ? <VoteControl slug={project.slug} idea={idea} /> : <TrackerProblem project={project} />}
       <Markdown text={idea.description} />
-      {!isMergedAway && <IdeaNextSteps key={`${project.slug}/${idea.id}`} project={project} idea={idea} onNext={onNext} />}
+      {!isMergedAway && <IdeaNextSteps key={`next:${project.slug}/${idea.id}`} project={project} idea={idea} onNext={onNext} />}
       <IdeaDialog slug={project.slug} idea={idea} open={isEditing} onOpenChange={setEditing} />
     </article>
   )

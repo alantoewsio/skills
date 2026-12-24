@@ -205,11 +205,37 @@ export type HarnessId = 'claude' | 'codex'
 // What a run would be paid with. `other` is a token or a cloud provider.
 export type Billing = 'subscription' | 'api-key' | 'other'
 
+// The Permission modes each harness offers, by the ids its settings keep.
+// Claude's are the names `--permission-mode` takes.
+export type ClaudePermissionModeId = 'default' | 'acceptEdits' | 'auto' | 'bypassPermissions'
+export type CodexPermissionModeId = 'ask' | 'auto-review' | 'full-access'
+export type PermissionModeId = ClaudePermissionModeId | CodexPermissionModeId
+
+// One Permission mode a harness offers a Build run: how much it may do
+// without asking the user. `isDangerous`: it never asks, so the worktree
+// and the sandbox are the only guards (ADR 0011).
+// `unavailable`, in a harness's status: why the harness can't use it now
+// (an older version, or a plan, model or setup without it). It is shown
+// greyed out with that reason and can't be picked.
+export type PermissionModeChoice = { id: PermissionModeId; label: string; description: string; isDangerous: boolean; unavailable?: string }
+
+// A Build turn that couldn't run in the Permission mode asked of it, when it
+// started or when the user changed it mid-turn: `mode`, the one asked;
+// `used`, the one it ran in, by the harness's own name (one it reports may be
+// none of its choices); `reason`, why, in words. The saved choice is left as
+// it is.
+export type ModeFallback = { mode: PermissionModeId; used: string; reason: string }
+
+// A harness's Permission modes, in the order shown, and the one a project
+// that saved none uses.
+export type PermissionModes = { choices: readonly PermissionModeChoice[]; default: PermissionModeId }
+
 // Whether a harness can be used, as its own status command tells it.
 // `unknown`: it is installed, but its answer could not be read.
 export type HarnessStatus = {
   id: HarnessId
   name: string
+  permissionModes: PermissionModes
   // What the user types to sign in.
   loginCommand: string
   // What the user's paid plan with it is called, as in "Skill runs use your ...".
@@ -220,8 +246,14 @@ export type HarnessStatus = {
 
 // What one scope (the machine, or a project) chose. Null is unset; a model
 // of '' is the harness's own setting, chosen over the machine's model. An
-// unset harness is the one installed.
-export type SkillRunChoices = { enabled: boolean | null; harness: HarnessId | null; models: Record<HarnessId, string | null> }
+// unset harness is the one installed. A Permission mode is kept per project
+// only: the machine's are always null.
+export type SkillRunChoices = {
+  enabled: boolean | null
+  harness: HarnessId | null
+  models: Record<HarnessId, string | null>
+  permissionModes: Record<HarnessId, PermissionModeId | null>
+}
 
 // For every project on the machine. `idleHours`: how long the server waits,
 // with no requests and no Skill run working, before it stops by itself.
@@ -232,7 +264,8 @@ export type SkillRunSettings = {
   project: SkillRunChoices
   // What a run in this project uses. A null model is the harness's own; a
   // null harness is the one installed, which a run picks when it starts.
-  effective: { enabled: boolean; harness: HarnessId | null; models: Record<HarnessId, string | null> }
+  // A Permission mode the project saved none of is the harness's default.
+  effective: { enabled: boolean; harness: HarnessId | null; models: Record<HarnessId, string | null>; permissionModes: Record<HarnessId, PermissionModeId> }
 }
 
 // Where a Skill run stands. `finished`, `declined` and `stopped` are final:
@@ -319,7 +352,35 @@ export type RunReply = {
   // rejected in the Side chat. The server writes each page to the groom
   // worktree and keeps only `RunTurn.pages`: a saved reply holds no page.
   prototypes?: PrototypePage[] | null
+  // A Setup run's tracker: the one the user chose for this setup, as the
+  // skill names its choices, or null (or absent) before they have chosen.
+  tracker?: Tracker | null
+  // A Setup run's draft (#97), given in place of a Round: the files it would
+  // write and the commands it would run. A later reply's draft replaces it
+  // whole; null or absent keeps it.
+  setupDraft?: SetupDraft | null
 }
+
+// The issue trackers /setup-dev-skills offers (local is local markdown).
+export type Tracker = 'github' | 'gitlab' | 'local' | 'other'
+
+// One file a setup draft writes: its path from the project root, its full
+// new contents, and the file as it was when the draft came (null: there was
+// none), which the server read so the page can show the diff. Line endings
+// are `\n` in both.
+export type SetupFile = { path: string; contents: string; before: string | null }
+
+// A setup draft: its file writes, and its commands, each word for word.
+export type SetupDraft = { files: SetupFile[]; commands: string[][] }
+
+// What became of one write of an approved setup draft: a file the server
+// wrote (or why it couldn't), a drafted command (whether the turn ran it,
+// what it printed, and its error when it failed), or a command the turn
+// tried that the draft didn't hold, refused.
+export type SetupWrite =
+  | { kind: 'file'; path: string; error: string | null }
+  | { kind: 'command'; argv: string[]; isRun: boolean; output: string | null; error: string | null }
+  | { kind: 'refused'; text: string }
 
 // One self-contained prototype page as a reply gives it: its file name
 // (`name`.html), its title, and its HTML in full; empty HTML leaves the page
@@ -358,7 +419,8 @@ export type ProposedTicket = { key: string; title: string; body: string; blocked
 // `uat-plan` writes the UAT plan, `uat-failures` sends the steps that
 // failed back to be fixed, and `fix-checks` fixes its pull request's
 // failing checks (#86); in a groom run, `prototype` builds prototype pages.
-export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec' | 'uat-plan' | 'uat-failures' | 'fix-checks' | 'prototype'
+// In a Setup run, `setup-writes` makes the writes of the draft the user approved.
+export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec' | 'uat-plan' | 'uat-failures' | 'fix-checks' | 'prototype' | 'setup-writes'
 // The stages of an Idea's work, as the flyout's rail shows them.
 export type RunStage = 'rounds' | 'prototype' | 'spec' | 'tickets' | 'build' | 'uat'
 
@@ -369,7 +431,9 @@ export type Tokens = { input: number; output: number; cacheRead: number }
 export type StageTokens = Record<RunStage, Tokens>
 
 // One thing the agent did: a command, a file it read, or a line it wrote.
-export type RunStep = { id: string; kind: 'command' | 'tool' | 'note'; text: string; isRefused: boolean }
+// A command's `output` is what it printed, once it has ended, as far as the
+// harness tells it; not in a file saved before it was kept.
+export type RunStep = { id: string; kind: 'command' | 'tool' | 'note'; text: string; isRefused: boolean; output?: { text: string; isError: boolean } }
 
 // `harness`: the program failed, in its own words. `reply`: it answered, but
 // not in the reply format.
@@ -461,6 +525,12 @@ export type RunTurn = {
   tokens?: Tokens
   // The stage the turn's tokens count for, when it isn't its skill's own.
   stage?: RunStage
+  // A Build turn whose harness couldn't use the saved Permission mode, and
+  // ran in another. Absent when it ran in the saved one.
+  fallback?: ModeFallback
+  // On a `setup-writes` turn: what became of each write of the approved
+  // draft, files first, then its commands, then any refused.
+  setupWrites?: SetupWrite[]
 }
 
 // One write a permission prompt would allow: the text of `path` it would
@@ -496,7 +566,9 @@ export type BuildLines = { added: number; removed: number; changed: number; file
 export type SkillRun = {
   id: string
   skill: RunnableSkill
-  idea: number
+  // The Idea it is about; null for a run of a project-level entry, which is
+  // about the project and no Idea (`SkillEntry.about`).
+  idea: number | null
   harness: HarnessId
   // As the settings named it when the run started; null is the harness's own.
   model: string | null
@@ -526,7 +598,9 @@ export type SkillRun = {
 // Why a run didn't start. `off` leads to Settings; `billing` asks the user,
 // who may start it anyway.
 // `lookups`: Lookups of the open Round still run, so it may yet change.
-export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea' | 'lookups'; error: string }
+// `unfinished`: the project's run of that project-level entry hasn't ended,
+// and there is at most one at a time.
+export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea' | 'lookups' | 'unfinished' | 'changed'; error: string }
 
 // An Idea's latest run, if it has one, and the ended runs of its chain
 // before it, oldest first. `problem` says why a saved one can't be shown.
@@ -535,6 +609,11 @@ export type RunRead = { run: SkillRun; earlier: SkillRun[]; problem: null } | { 
 // What the page reads of an Idea's runs: the chain, and the tokens its turns
 // used per stage, for the flyout's footer. No run, no tokens.
 export type RunView = (RunRead & { run: SkillRun } & { tokens: StageTokens }) | (RunRead & { run: null })
+
+// What the page reads of a project-level run: the project's one saved run of
+// that entry (it has no chain, so `earlier` is always empty), and the tokens
+// all its turns used, counted on their own.
+export type ProjectRunView = (RunRead & { run: SkillRun } & { tokens: Tokens }) | (RunRead & { run: null })
 
 // A project's Skill runs at a glance: the ones that haven't ended, the Ideas
 // whose saved run can't be read, and when a turn that could write last ended,

@@ -176,6 +176,12 @@ test("Codex's run tool runs the listed commands in the project, without a shell,
     commands.map(step => step.isRefused),
     [...ALLOWED.map(() => false), ...REFUSED.map(() => true)],
   )
+  // Each one's result is kept with it, once it has ended.
+  assert.deepEqual(
+    commands.map(step => step.output?.isError),
+    [...ALLOWED.map(() => false), ...REFUSED.map(() => true)],
+  )
+  assert.ok(commands.slice(ALLOWED.length).every(step => step.output?.text.startsWith('Refused')))
   // What Codex said along the way is shown too.
   assert.ok(steps.some(step => step.kind === 'note' && step.text === 'I’ll read the Idea first.'))
 })

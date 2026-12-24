@@ -3,7 +3,10 @@
 import * as React from 'react'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible'
 
-import { act, relTime, useIdeaTickets, usePrDetail, useWaiting } from './api.ts'
+import { act, relTime, useHarnesses, useIdeaRun, useIdeaTickets, usePrDetail, useSettings, useWaiting } from './api.ts'
+import { BUILD, buildUnavailable, nextHarness } from './build.tsx'
+import { chainOf, nextStages, NextStepButtons } from './next-steps.tsx'
+import type { NextStage } from './next-steps.tsx'
 import {
   Button,
   CopyCommand,
@@ -27,6 +30,7 @@ import {
 } from './components.tsx'
 import { href } from './router.ts'
 import { CheckRun } from './runs.tsx'
+import { TrackerProblem } from './setup-notes.tsx'
 import type { Idea, IdeaStatus, IssueView, PR, Project, TicketStatus, UnfinishedRun } from '../server/types.ts'
 
 export const ACTIVE_IDEA = new Set(['new', 'grooming', 'has-spec', 'has-tickets', 'planning', 'development', 'uat'])
@@ -677,9 +681,58 @@ function IdeaTicketTable({ project, idea, onOpenPr }: { project: Project; idea: 
   )
 }
 
+// The next steps of an Idea: the stages the page can start, each opening
+// the grooming flyout on its screen (`onNext`), then the skill commands to
+// copy into a session, collapsed.
+function IdeaNextSteps({ project, idea, onNext }: { project: Project; idea: Idea; onNext?: (stage: NextStage) => void }) {
+  const { run: latest, earlier } = useIdeaRun(project.slug, idea.id, 'groom')
+  const { data: harnesses } = useHarnesses()
+  const { data: settings } = useSettings(project.slug)
+  const { run, build } = chainOf(latest, earlier, 'groom', BUILD)
+  const stages = onNext === undefined ? [] : nextStages(run, build, idea.status)
+  const cantBuild = buildUnavailable(nextHarness(settings, harnesses))
+  const next = Object.fromEntries(stages.map(stage => [stage, () => onNext?.(stage)]))
+
+  if (stages.length === 0 && idea.commands.length === 0) {
+    return null
+  }
+
+  return (
+    <section className="idea-next" aria-labelledby={`idea-${idea.id}-next`}>
+      <h3 className="idea-section-title" id={`idea-${idea.id}-next`}>
+        Next steps
+      </h3>
+      <NextStepButtons next={next} unavailable={cantBuild === null || !stages.includes('build') ? {} : { build: cantBuild }} />
+      {idea.commands.length > 0 && (
+        <Collapsible className="copy-commands">
+          <CollapsibleTrigger className="btn btn-ghost btn-small copy-commands-toggle">
+            <span aria-hidden="true" className="copy-commands-mark">
+              ▸
+            </span>{' '}
+            Copy commands
+          </CollapsibleTrigger>
+          <CollapsiblePanel className="next-commands">
+            <span className="muted">Copy into a session:</span>
+            {idea.commands.map(command => (
+              <CopyCommand key={command} command={command} />
+            ))}
+          </CollapsiblePanel>
+        </Collapsible>
+      )}
+    </section>
+  )
+}
+
 // `onGroom` opens the grooming flyout, starting a run unless one is going
-// (`isGrooming`).
-export function IdeaDetail({ project, idea, onOpenPr, onGroom, isGrooming = false }: { project: Project; idea: Idea; onOpenPr: (pr: PR) => void; onGroom?: () => void; isGrooming?: boolean }) {
+// (`isGrooming`). `onNext` opens it to start a next stage.
+export function IdeaDetail({ project, idea, onOpenPr, onGroom, onNext, isGrooming = false }: {
+  project: Project
+  idea: Idea
+  onOpenPr: (pr: PR) => void
+  onGroom?: () => void
+  onNext?: (stage: NextStage) => void
+  isGrooming?: boolean
+}) {
   const [isEditing, setEditing] = React.useState(false)
   // An open Idea without a status is not merged away: its status is missing.
   const isMergedAway = idea.status === 'merged' && project.issues.find(one => one.number === idea.id)?.state !== 'OPEN'
@@ -718,16 +771,9 @@ export function IdeaDetail({ project, idea, onOpenPr, onGroom, isGrooming = fals
       {!isMergedAway && <CheckRun key={`${project.slug}/${idea.id}`} project={project} idea={idea} />}
       <IdeaTicketTable project={project} idea={idea} onOpenPr={onOpenPr} />
       <IdeaPrList project={project} idea={idea} onOpenPr={onOpenPr} />
-      {project.trackerProblem === null ? <VoteControl slug={project.slug} idea={idea} /> : <p className="notice">{project.trackerProblem}</p>}
+      {project.trackerProblem === null ? <VoteControl slug={project.slug} idea={idea} /> : <TrackerProblem project={project} />}
       <Markdown text={idea.description} />
-      {idea.commands.length > 0 && (
-        <div className="next-commands">
-          <span className="muted">Next (copy into a session):</span>
-          {idea.commands.map(command => (
-            <CopyCommand key={command} command={command} />
-          ))}
-        </div>
-      )}
+      {!isMergedAway && <IdeaNextSteps key={`${project.slug}/${idea.id}`} project={project} idea={idea} onNext={onNext} />}
       <IdeaDialog slug={project.slug} idea={idea} open={isEditing} onOpenChange={setEditing} />
     </article>
   )

@@ -2,7 +2,8 @@
 // names its own in skills.ts; this file holds Check's and grooming's. The server adds the
 // format when it starts a turn; no skill knows about it.
 
-import type { Change, PrototypePage, ProposedTicket, Question, RunReply, SpecDraft } from './types.ts'
+import { SETUP_DRAFT_RULE, setupDraftProblem } from './setup-draft.ts'
+import type { Change, PrototypePage, ProposedTicket, Question, RunReply, SetupDraft, SpecDraft, Tracker } from './types.ts'
 
 // What a skill's proposals look like as data, and how to check one.
 export type ChangeFormat = {
@@ -535,6 +536,139 @@ const GROOM_LOOKUPS: LookupFormat = {
 
 // Grooming's reply format. Its changes are glossary and ADR edits, any number to a Round.
 export const GROOM_REPLY: ReplyFormat = { instructions: GROOM_INSTRUCTIONS, schema: groomSchema, parse: parseGroomReply, lookups: GROOM_LOOKUPS }
+
+// ---------------------------------------------------------------- setup
+
+// A Setup run's reply (/setup-dev-skills, for the project): the skill's
+// findings in info, for the Side chat, and each section it asks about as a
+// question of a Round, with the recommended answer first. Its questions are
+// grooming's, and propose no change. Until the user approves a draft, its
+// turns only read.
+//
+// The setup draft (#97) is the file writes and commands it shows in place of
+// a Round: what the user approves, or revises through the Side chat. Beside
+// it, the tracker the user chose (#98): the page notes that its Ideas, PRs
+// and Issues pages need GitHub. The skill's questions pass through as it
+// words them, so the model names the choice.
+
+// The issue trackers /setup-dev-skills offers, in its order.
+export const TRACKERS: readonly Tracker[] = ['github', 'gitlab', 'local', 'other']
+
+const setupSchema = (change: ChangeFormat): Record<string, unknown> => {
+  const { properties } = groomSchema(change) as unknown as Schema
+
+  return {
+    type: 'object',
+    properties: {
+      info: { ...text, description: 'Markdown: what you found in the project (its remote, existing docs, CLAUDE.md or AGENTS.md, glossary and ADR folders, release workflow) and everything else you say that is not a question. Empty when there is nothing.' },
+      isFinished: { type: 'boolean', description: 'True when the setup has nothing more to ask.' },
+      questions: { ...properties.questions, description: 'This Round: the questions the user must answer before you go on, one per section or question the skill asks. Empty when it is finished, and when you give a draft.' },
+      draft: {
+        anyOf: [
+          { type: 'null' },
+          {
+            type: 'object',
+            description: 'The draft the skill shows before it writes: every file it would write and every command it would run. Null when you ask questions or are finished.',
+            properties: {
+              files: {
+                type: 'array',
+                description: 'Each file to write: its path from the project root, with forward slashes, and its full new contents.',
+                items: { type: 'object', properties: { path: text, contents: text }, required: ['path', 'contents'], additionalProperties: false },
+              },
+              commands: {
+                type: 'array',
+                description: 'Each command to run, in order, one word per item, without quotes.',
+                items: { type: 'array', items: text },
+              },
+            },
+            required: ['files', 'commands'],
+            additionalProperties: false,
+          },
+        ],
+      },
+      tracker: { type: ['string', 'null'], enum: [...TRACKERS, null], description: 'The issue tracker the user chose for this setup: github, gitlab, local (local markdown) or other. null until they have answered the issue-tracker question.' },
+    },
+    required: ['info', 'isFinished', 'questions', 'tracker', 'draft'],
+    additionalProperties: false,
+  }
+}
+
+export const SETUP_INSTRUCTIONS = [
+  'You are running a skill for a page that shows the user your structured reply. They see nothing else you write, so put everything they need in it, and end every turn with it.',
+  '- Put what you found while exploring, and everything else you would say that is not a question, in info, as Markdown. Leave info empty when there is nothing to say.',
+  '- Each question the skill asks goes in questions, one item per question, never in info: each section it presents, and any other question it asks, such as which file to create or the URL of a missing remote. Give each an id (Q1, Q2 and so on, numbered on across Rounds), a short title, its full text in Markdown, the answer you recommend and every other choice the skill offers. Ask only what the skill asks: skip the sections it says to skip. The user answers each one in a later message, by its id.',
+  '- Never write, in info or anywhere else: tool narration, sub-agent hand-backs, harness notices, refused commands, and filler such as greetings or offers to help. Say what you found, not how you found it.',
+  '- When the setup is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one.',
+  '- Once the user has answered the issue-tracker question, set tracker in every reply to the tracker they chose: github, gitlab, local for local markdown, or other. Until then set it to null.',
+  '- Write nothing yourself: no file, no label, no git command that changes anything. Where the skill says to show a draft, give it in draft, in place of a Round: set isFinished to false, ask no questions, and say in info what it does. Give every file in full, as it will be, never a part or a diff, and every command word for word. Leave draft null otherwise.',
+  `- ${SETUP_DRAFT_RULE}`,
+  '- When the user asks for changes to the draft, give the whole draft again, revised. The user approves it on the page; then you are told what was written and which commands to run.',
+  "- Commands run only through the run tool, and only the ones it lists. When one is refused, don't look for another way: go on without it, or say what is missing.",
+].join('\n')
+
+const parseSetupReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolean): RunReply | string => {
+  if (!isObject(raw) || !isText(raw.info) || typeof raw.isFinished !== 'boolean' || !Array.isArray(raw.questions)) {
+    return 'it is not in the format the page can show'
+  }
+
+  const questions = raw.questions.map(one => parseGroomQuestion(one, format))
+  const problem = questions.find(isText)
+
+  if (problem !== undefined) {
+    return problem
+  }
+
+  const ids = (questions as Question[]).map(question => question.id)
+
+  if (new Set(ids).size !== ids.length) {
+    return 'it gives two questions the same id'
+  }
+
+  const draft = parseSetupDraft(raw.draft)
+
+  if (typeof draft === 'string') {
+    return draft
+  }
+
+  if (draft !== null && (questions.length > 0 || raw.isFinished)) {
+    return questions.length > 0 ? 'it gives a draft and questions together' : 'it gives a draft and says it is finished'
+  }
+
+  if (draft === null && raw.isFinished === questions.length > 0 && !(isRoundOpen && !raw.isFinished)) {
+    return raw.isFinished ? 'it says it is finished and still asks something' : 'it is neither finished nor asking anything'
+  }
+
+  // The schema asks for a tracker; a reply without one has none yet.
+  const tracker = raw.tracker ?? null
+
+  if (tracker !== null && !TRACKERS.some(one => one === tracker)) {
+    return `it names a tracker the skill doesn't offer: ${String(tracker)}`
+  }
+
+  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info, tracker: tracker as Tracker | null, ...(draft === null ? {} : { setupDraft: draft }) }
+}
+
+// A reply's setup draft, checked against what a draft may hold; its files'
+// `before` is read by the server afterwards. Null when it gives none.
+const parseSetupDraft = (raw: unknown): SetupDraft | null | string => {
+  if (raw === null || raw === undefined) {
+    return null
+  }
+
+  const isFile = (one: unknown): one is { path: string; contents: string } => isObject(one) && isText(one.path) && isText(one.contents)
+  const isCommand = (one: unknown): one is string[] => Array.isArray(one) && one.length > 0 && one.every(isText)
+
+  if (!isObject(raw) || !Array.isArray(raw.files) || !Array.isArray(raw.commands) || !raw.files.every(isFile) || !raw.commands.every(isCommand)) {
+    return 'its draft is not in the format the page can show'
+  }
+
+  const files = raw.files.map(({ path, contents }) => ({ path, contents: contents.replaceAll('\r\n', '\n'), before: null }))
+  const commands = raw.commands.map(command => [...command])
+
+  return setupDraftProblem({ files, commands }) ?? { files, commands }
+}
+
+export const SETUP_REPLY: ReplyFormat = { instructions: SETUP_INSTRUCTIONS, schema: setupSchema, parse: parseSetupReply }
 
 // ---------------------------------------------------------------- Build
 

@@ -61,8 +61,16 @@ One skill started from the dev-skills UI, with every turn of the exchange that f
 _Avoid_: action (a write the UI makes itself), run (on its own, which means a CI run), session
 
 **Build run**:
-The **Skill run** that implements a groomed **Idea**, started by the user's click. Unlike every other Skill run it works with the harness's own tools, in a copy of the project of its own, and each permission it needs is put to the user to allow or deny. It ends with a pull request open and the Idea in `uat`.
+The **Skill run** that implements a groomed **Idea**, started by the user's click. Unlike every other Skill run it works with the harness's own tools, in a copy of the project of its own, and its **Permission mode** decides which of its actions are put to the user to allow or deny. It ends with a pull request open and the Idea in `uat`.
 _Avoid_: build (on its own, which means compiling), implementation session
+
+**Permission mode**:
+How much a **Build run**'s harness may do without asking the user, chosen from the choices that harness offers and remembered per project. The other **Skill runs** have none, since they never ask.
+_Avoid_: approval mode, approval policy (Codex's own setting, which is only part of it)
+
+**Setup run**:
+The **Skill run** of `/setup-dev-skills`, started from a project's Status page. Unlike every other Skill run it is about the project, not an **Idea**, and it writes what the skill writes in the project's own folder, as it would from the terminal. A project has at most one at a time.
+_Avoid_: onboarding, setup wizard
 
 **Round**:
 The questions a **Skill run** asks together. Each question is answered on its own, by accepting its recommended answer or by giving another; the next Round comes only after this one is answered. While a Round is open, the skill may add questions to it or revise one; a revised question keeps its earlier wording, marked as replaced, so nothing changes unseen. A Skill run may take many Rounds, or none.
@@ -75,6 +83,10 @@ _Avoid_: sub-agent (a harness mechanism), research (a skill)
 **Side chat**:
 Messages between the user and a **Skill run** that are not answers to a **Round**: the skill's framing and findings, and anything the user asks or tells it along the way.
 _Avoid_: chat (on its own), comment
+
+**Grooming update**:
+An **Idea**'s grooming **Skill run** taken up again after the Idea's name or description changed, to review what it has asked and been told against the new wording. It revises the open **Round**, or asks a new Round of only the questions the change affects, keeping the answers that still stand. It never changes the Idea's **Idea status**.
+_Avoid_: re-groom, regrooming
 
 ### Architecture visuals
 

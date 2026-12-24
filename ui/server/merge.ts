@@ -131,10 +131,11 @@ export const mergeBuild = async (deps: Deps, entry: Entry, run: SkillRun & { pr:
     await git('push', 'origin', '--delete', run.worktree.branch)
   }
 
-  const found = await loadIdea(deps, entry, run.idea).catch(() => null)
+  const { idea } = run
+  const found = idea === null ? null : await loadIdea(deps, entry, idea).catch(() => null)
 
-  if (found !== null && !found.isMergedAway && !found.statuses.some(one => one === 'done' || one === 'shipped')) {
-    for (const command of statusCommands({ kind: 'idea-status', idea: run.idea, from: singleStatus(found), to: 'done' }, found, await ideaLabels(deps, entry))) {
+  if (idea !== null && found !== null && !found.isMergedAway && !found.statuses.some(one => one === 'done' || one === 'shipped')) {
+    for (const command of statusCommands({ kind: 'idea-status', idea, from: singleStatus(found), to: 'done' }, found, await ideaLabels(deps, entry))) {
       if ((await deps.run(command, { cwd: entry.path })).code !== 0) {
         break
       }

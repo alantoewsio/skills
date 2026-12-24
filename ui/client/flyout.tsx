@@ -19,12 +19,15 @@ import { OpenRound, PastRound } from './questions.tsx'
 import { href } from './router.ts'
 import { hasPrototypes, isPrototypeBusy, PrototypeHref, PrototypePanel } from './prototype.tsx'
 import { ChatField, SideChat } from './side-chat.tsx'
-import { hasSpec, isSpecBusy, isSpecPublished, SpecPanel } from './spec.tsx'
+import { hasSpec, isSpecBusy, SpecPanel } from './spec.tsx'
 import { SharedUnderstanding } from './summary.tsx'
+import { chainOf, isEndedRun, nextStages, NextStepButtons } from './next-steps.tsx'
+import type { NextStage } from './next-steps.tsx'
 import { hasTickets, isTicketsBusy, TicketsPanel } from './tickets.tsx'
+import { PermissionModeMenu } from './permission-mode.tsx'
 import { TokenFooter } from './token-footer.tsx'
 import { hasUat, isUatBusy, UatPanel } from './uat.tsx'
-import type { Attachment, Drafts, Project, SkillRun, StartProblem } from '../server/types.ts'
+import type { Answer, Attachment, Drafts, Project, SkillRun, StartProblem } from '../server/types.ts'
 
 export const GROOM = 'groom'
 
@@ -112,11 +115,12 @@ function Rail({ reached, current, busy, onPick }: { reached: readonly Stage[]; c
 }
 
 // `foot` stays below the scrolling content, as the header stays above it.
-type SectionContent = { title: string; extra?: React.ReactNode; body: React.ReactNode; foot?: React.ReactNode }
+export type SectionContent = { title: string; extra?: React.ReactNode; body: React.ReactNode; foot?: React.ReactNode }
 
 // Two sections, one over the other, split by a handle; each collapses to its
-// header, which stays pinned above its own scrolling content.
-function Sections({ slug, top, bottom }: { slug: string; top: SectionContent; bottom: SectionContent }) {
+// header, which stays pinned above its own scrolling content. The split is
+// saved under `saveKey`.
+export function Sections({ saveKey, top, bottom }: { saveKey: string; top: SectionContent; bottom: SectionContent }) {
   const [split] = React.useState(createResizableController)
   const [collapsed, setCollapsed] = React.useState<Record<string, boolean>>({})
   const read = () => setCollapsed({ top: split.isCollapsed('top'), bottom: split.isCollapsed('bottom') })
@@ -154,7 +158,7 @@ function Sections({ slug, top, bottom }: { slug: string; top: SectionContent; bo
   }
 
   return (
-    <Resizable orientation="vertical" className="fly-split" autoSaveId={`grooming-split:${slug}`} controller={split} onLayoutCommit={read}>
+    <Resizable orientation="vertical" className="fly-split" autoSaveId={saveKey} controller={split} onLayoutCommit={read}>
       <ResizablePanel id="top" defaultSize={75} minSize={20} collapsible collapsedSize="34px" className="section">
         {section('top', top)}
       </ResizablePanel>
@@ -166,8 +170,14 @@ function Sections({ slug, top, bottom }: { slug: string; top: SectionContent; bo
   )
 }
 
-// Stop asks first: a grooming, or a Build, is never ended by accident.
-function StopButton({ onStop, isBuild = false }: { onStop: () => void; isBuild?: boolean }) {
+// What Stop asks before it ends a run, and its confirming button.
+export type StopWording = { title: string; description: string; confirm: string }
+
+const GROOM_STOP: StopWording = { title: 'Stop grooming?', description: 'The run ends here. Its Rounds stay saved, and Groom starts a new one.', confirm: 'Stop grooming' }
+const BUILD_STOP: StopWording = { title: 'Stop the Build?', description: 'The Build ends here, with everything it started. Its worktree stays as it is.', confirm: 'Stop the Build' }
+
+// Stop asks first: a run is never ended by accident.
+export function StopButton({ onStop, wording = GROOM_STOP }: { onStop: () => void; wording?: StopWording }) {
   return (
     <AlertDialog
       onOpenChange={(open, details) => {
@@ -179,14 +189,12 @@ function StopButton({ onStop, isBuild = false }: { onStop: () => void; isBuild?:
       <AlertDialogTrigger className="btn btn-small btn-danger">Stop</AlertDialogTrigger>
       <AlertDialogBackdrop className="backdrop" />
       <AlertDialogContent className="dialog">
-        <AlertDialogTitle className="dialog-title">{isBuild ? 'Stop the Build?' : 'Stop grooming?'}</AlertDialogTitle>
-        <AlertDialogDescription>
-          {isBuild ? 'The Build ends here, with everything it started. Its worktree stays as it is.' : 'The run ends here. Its Rounds stay saved, and Groom starts a new one.'}
-        </AlertDialogDescription>
+        <AlertDialogTitle className="dialog-title">{wording.title}</AlertDialogTitle>
+        <AlertDialogDescription>{wording.description}</AlertDialogDescription>
         <div className="dialog-actions">
           <AlertDialogClose className="btn">Keep going</AlertDialogClose>
           <AlertDialogClose className="btn btn-danger" value="confirm">
-            {isBuild ? 'Stop the Build' : 'Stop grooming'}
+            {wording.confirm}
           </AlertDialogClose>
         </div>
       </AlertDialogContent>
@@ -194,7 +202,37 @@ function StopButton({ onStop, isBuild = false }: { onStop: () => void; isBuild?:
   )
 }
 
-const isEndedRun = (run: SkillRun): boolean => run.state === 'finished' || run.state === 'declined' || run.state === 'stopped'
+// A run's Rounds: those answered, then the open one, whose answers so far
+// go to `given` as the user gives them (for the Side chat to save).
+export function RunRounds({ run, isPending, given, onDraft, onSubmit }: {
+  run: SkillRun
+  isPending: boolean
+  given: React.RefObject<Drafts | null>
+  onDraft: (drafts: Drafts) => Promise<boolean>
+  onSubmit: (answers: Answer[], saved: Promise<unknown>) => void
+}) {
+  const open = openRound(run)
+
+  return (
+    <>
+      {roundsOf(run).filter(round => round.sent !== null).map(round => (
+        <PastRound key={round.n} round={round} />
+      ))}
+      {open !== undefined && (
+        <OpenRound
+          key={`${run.id}/${run.turns.length}`}
+          round={open}
+          isPending={isPending}
+          onGiven={drafts => {
+            given.current = drafts
+          }}
+          onDraft={onDraft}
+          onSubmit={onSubmit}
+        />
+      )}
+    </>
+  )
+}
 
 // What the Rounds section says when no Round is open.
 const stateLine = (run: SkillRun, who: string): string | null => {
@@ -217,36 +255,83 @@ const stateLine = (run: SkillRun, who: string): string | null => {
 
 // Why the last click started nothing. When the server first asks about
 // billing, `anyway` sends it again with the user's yes.
-type Problem = StartProblem | { reason?: undefined; error: string }
-type Trouble = Problem & { anyway?: () => void }
+export type Problem = StartProblem | { reason?: undefined; error: string }
+export type Trouble = Problem & { anyway?: () => void }
 
-export function GroomingFlyout({ project, idea, isStarting, onClose }: {
+// Runs `work` with the user's yes to billing, or without it first, and keeps
+// why it started nothing (`trouble`) and whether it is under way.
+export const useDuring = () => {
+  const [trouble, setTrouble] = React.useState<Trouble | null>(null)
+  const [isPending, setPending] = React.useState(false)
+
+  const during = async (work: (isBillingAccepted: boolean) => Promise<Problem | null | boolean>, isBillingAccepted = false): Promise<void> => {
+    setPending(true)
+    setTrouble(null)
+    const problem = await work(isBillingAccepted)
+
+    setTrouble(typeof problem === 'object' && problem !== null ? { ...problem, ...(problem.reason === 'billing' ? { anyway: () => void during(work, true) } : {}) } : null)
+    setPending(false)
+  }
+
+  return { trouble, isPending, during }
+}
+
+// Why the last click started nothing, with Settings when that is where to
+// fix it, and Go on anyway for the billing question.
+export function TroubleNotice({ trouble, slug, isPending }: { trouble: Trouble | null; slug: string; isPending: boolean }) {
+  return (
+    trouble !== null && (
+      <div className="notice" role="alert">
+        {trouble.error} {trouble.reason === 'off' || trouble.reason === 'not-ready' ? <a href={href(slug, 'settings')}>Settings</a> : null}
+        {trouble.anyway !== undefined && (
+          <div className="run-actions">
+            <Button className="btn btn-small" disabled={isPending} onClick={trouble.anyway}>
+              Go on anyway
+            </Button>
+          </div>
+        )}
+      </div>
+    )
+  )
+}
+
+// A next stage the flyout was opened to start, from the Idea page. `n`
+// tells one click from the next for the same stage.
+export type FlyoutIntent = { stage: NextStage; n: number }
+
+export function GroomingFlyout({ project, idea, isStarting, intent = null, onClose }: {
   project: Project
   idea: number
   // Opened from Groom: start a groom run unless one is going.
   isStarting: boolean
+  // Opened from a next step's button: start that stage, on its screen.
+  intent?: FlyoutIntent | null
   onClose: () => void
 }) {
   const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, mergeDocs, permit, merge, sendChecks, attach, attachmentHref, prototypeHref } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
-  const { data: settings } = useSettings(project.slug)
-  const [trouble, setTrouble] = React.useState<Trouble | null>(null)
-  const [isPending, setPending] = React.useState(false)
+  const { data: settings, change: changeSettings } = useSettings(project.slug)
+  const { trouble, isPending, during } = useDuring()
   const [stage, setStage] = React.useState<Stage>('rounds')
   const title = React.useRef<HTMLHeadingElement>(null)
   const hasStarted = React.useRef(false)
   // The open Round's drafts as they are now, for the Side chat to save.
   const given = React.useRef<Drafts | null>(null)
   const name = project.ideas.find(one => one.id === idea)?.name ?? ''
+  const status = project.ideas.find(one => one.id === idea)?.status ?? 'new'
   // The Build, when the chain has gone on from grooming to one; the groom
   // run is then the one before it. They show as consecutive stages.
-  const build = latest?.skill === BUILD ? latest : null
+  const { run, build } = chainOf(latest, earlier, GROOM, BUILD)
   // Another skill's unfinished run keeps the Idea: an Idea has one at a time.
   const isOther = latest !== null && latest.skill !== GROOM && build === null && !isEndedRun(latest)
-  const run = latest?.skill === GROOM ? latest : build !== null ? (earlier.findLast(one => one.skill === GROOM) ?? null) : null
   const who = harnesses?.find(one => one.id === run?.harness)?.name ?? 'The agent'
-  const builder = harnesses?.find(one => one.id === build?.harness)?.name ?? 'The agent'
-  const cantBuild = buildUnavailable(nextHarness(settings, harnesses))
+  const builder = harnesses?.find(one => one.id === build?.harness)
+  // The harness a new run would start with, as the server picks it.
+  const nextRunHarness = nextHarness(settings, harnesses)
+  const cantBuild = buildUnavailable(nextRunHarness)
+  // The Permission mode is that harness's. With none settled (both installed
+  // and none chosen, or none installed) no run can start, and there is none.
+  const modeHarness = harnesses?.find(one => one.id === nextRunHarness) ?? null
   // The Build's UAT plan, read again as its turns go by.
   const uat = useUatPlan(project.slug, idea, build !== null && hasUat(build) ? `${build.turns.length}:${build.state}` : null)
 
@@ -262,16 +347,6 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
     title.current?.focus()
   }, [idea])
 
-  // Runs `work` with the user's yes to billing, or without it first.
-  const during = async (work: (isBillingAccepted: boolean) => Promise<Problem | null | boolean>, isBillingAccepted = false): Promise<void> => {
-    setPending(true)
-    setTrouble(null)
-    const problem = await work(isBillingAccepted)
-
-    setTrouble(typeof problem === 'object' && problem !== null ? { ...problem, ...(problem.reason === 'billing' ? { anyway: () => void during(work, true) } : {}) } : null)
-    setPending(false)
-  }
-
   const begin = () => during(isBillingAccepted => start(isBillingAccepted))
 
   React.useEffect(() => {
@@ -283,15 +358,12 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
     }
   }, [isStarting, isLoaded, run?.id, run?.state, build?.id, isOther])
 
-  const rounds = run === null ? [] : roundsOf(run)
   const open = run === null ? undefined : openRound(run)
   const line = run === null ? null : stateLine(run, who)
   const canRetry = run?.state === 'interrupted' || run?.state === 'failed'
   const summary = run === null ? null : summaryOf(run)
   // Files pasted or dropped into an answer, or the Side chat, go with the run.
   const composerFiles = run === null || isEndedRun(run) ? null : { attach: (file: File) => attach(run, file), hrefOf: (file: Attachment) => attachmentHref(run, file) }
-  // At the shared understanding or a board, with no Round open: a next stage can start.
-  const isAtStage = run?.state === 'waiting' && open === undefined
   const reached: Stage[] =
     run === null ? ['rounds'] : ['rounds', ...(hasPrototypes(run) ? ['prototype' as const] : []), ...(hasSpec(run) ? ['spec' as const] : []), ...(hasTickets(run) ? ['tickets' as const] : [])]
   // Lookups still running keep the Rounds stage busy after the turn ends.
@@ -328,6 +400,35 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
     }
   }
 
+  const buildIt = () => {
+    setStage('build')
+    void during(isBillingAccepted => start(isBillingAccepted, BUILD))
+  }
+  const handlers: Record<NextStage, () => void> = { prototype: buildPrototypes, spec: writeSpec, tickets: breakIntoTickets, build: buildIt }
+  // The next stages that can start now, the same on every stage screen.
+  const next: Partial<Record<NextStage, () => void>> = Object.fromEntries(nextStages(run, build, status).map(key => [key, handlers[key]]))
+  const unavailable: Partial<Record<NextStage, string>> = cantBuild === null || next.build === undefined ? {} : { build: cantBuild }
+  const nextButtons = (except: NextStage) => <NextStepButtons next={next} unavailable={unavailable} except={except} isBusy={isPending} />
+
+  // Opened from a next step's button: start it once the run is read, if it
+  // still can. It can't when the run has moved on meanwhile, and then the
+  // flyout only opens.
+  const acted = React.useRef<number | null>(null)
+
+  React.useEffect(() => {
+    if (intent === null || !isLoaded || acted.current === intent.n) {
+      return
+    }
+
+    acted.current = intent.n
+
+    if (next[intent.stage] !== undefined && unavailable[intent.stage] === undefined) {
+      next[intent.stage]?.()
+    } else if (reached.includes(intent.stage)) {
+      setStage(intent.stage)
+    }
+  }, [intent?.n, isLoaded])
+
   // The run takes a message while a Round is open, and queues one while it works.
   const canSay = run?.state === 'waiting' || run?.state === 'working'
 
@@ -354,39 +455,22 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
   const roundsBody = (
     <>
       {isOther && <p className="notice">This Idea has a {latest.skill} run that hasn't ended. End it on the Idea's page before grooming.</p>}
-      {trouble !== null && (
-        <div className="notice" role="alert">
-          {trouble.error} {trouble.reason === 'off' || trouble.reason === 'not-ready' ? <a href={href(project.slug, 'settings')}>Settings</a> : null}
-          {trouble.anyway !== undefined && (
-            <div className="run-actions">
-              <Button className="btn btn-small" disabled={isPending} onClick={trouble.anyway}>
-                Go on anyway
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
+      <TroubleNotice trouble={trouble} slug={project.slug} isPending={isPending} />
       {summary !== null && (
         <SharedUnderstanding
           summary={summary}
           isBusy={run?.state === 'working' || isPending}
           // Once Build has started, the groom run is over: it goes on there.
-          next={isAtStage ? { ...(run !== null && isSpecPublished(run) ? {} : { prototype: buildPrototypes, spec: writeSpec }), tickets: breakIntoTickets, ...(build === null ? { build: () => void during(isBillingAccepted => start(isBillingAccepted, BUILD)) } : {}) } : {}}
-          unavailable={cantBuild === null || build !== null ? {} : { build: cantBuild }}
+          next={next}
+          unavailable={unavailable}
         />
       )}
       {run === null && !isOther && trouble === null && <p className="muted">{isLoaded ? 'Starting the grooming…' : 'Reading the run…'}</p>}
-      {rounds.filter(round => round.sent !== null).map(round => (
-        <PastRound key={round.n} round={round} />
-      ))}
-      {run !== null && open !== undefined && (
-        <OpenRound
-          key={`${run.id}/${run.turns.length}`}
-          round={open}
+      {run !== null && (
+        <RunRounds
+          run={run}
           isPending={isPending}
-          onGiven={drafts => {
-            given.current = drafts
-          }}
+          given={given}
           onDraft={drafts => draft(run, drafts)}
           onSubmit={(answers, saved) =>
             void during(async isBillingAccepted => {
@@ -440,6 +524,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           onRevise={text => void sayToRun(text)}
           onRetryMerge={() => void during(async () => (await mergeDocs(run), null))}
         />
+        {nextButtons('spec')}
         {retryButton}
       </>
     )
@@ -455,6 +540,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           onApprove={() => void during(isBillingAccepted => step(run, 'create-tickets', isBillingAccepted))}
           onRevise={text => void sayToRun(text)}
         />
+        {nextButtons('tickets')}
         {retryButton}
       </>
     )
@@ -463,6 +549,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
       <>
         {troubleNotice}
         <PrototypePanel run={run} who={who} />
+        {nextButtons('prototype')}
         {retryButton}
       </>
     )
@@ -478,7 +565,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
         </h2>
         <div className="fly-head-actions">
           {run !== null && !isEndedRun(run) && <StopButton onStop={() => void during(() => stop(run))} />}
-          {build !== null && !isEndedRun(build) && <StopButton isBuild onStop={() => void during(() => stop(build))} />}
+          {build !== null && !isEndedRun(build) && <StopButton wording={BUILD_STOP} onStop={() => void during(() => stop(build))} />}
           <Button className="btn btn-small" onClick={onClose} title="Close the flyout. The run keeps going.">
             Close
           </Button>
@@ -496,7 +583,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           <ComposerFilesContext value={composerFiles}>
             <PrototypeHref value={prototypeHref}>
               <Sections
-                slug={project.slug}
+                saveKey={`grooming-split:${project.slug}`}
                 top={
                   stage === 'uat' && build !== null && hasUat(build)
                     ? {
@@ -517,7 +604,7 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
                             )}
                             <UatPanel
                               run={build}
-                              who={builder}
+                              who={builder?.name ?? 'The agent'}
                               plan={uat.plan}
                               error={uat.error}
                               isPending={isPending}
@@ -551,7 +638,8 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
                             )}
                             <BuildPanel
                               run={build}
-                              who={builder}
+                              who={builder?.name ?? 'The agent'}
+                              modes={builder?.permissionModes ?? null}
                               isPending={isPending}
                               onPermit={(prompt, allow) => void during(() => permit(build, prompt, allow))}
                               onRetry={() => void during(isBillingAccepted => retry(build, isBillingAccepted))}
@@ -577,8 +665,20 @@ export function GroomingFlyout({ project, idea, isStarting, onClose }: {
           </ComposerFilesContext>
         </ProjectFiles>
       </div>
-      {build !== null && isBuildGoing(build) && stage !== 'build' && <BuildBand run={build} who={builder} onShow={() => setStage('build')} />}
-      <TokenFooter tokens={tokens} idea={idea} />
+      {build !== null && isBuildGoing(build) && stage !== 'build' && <BuildBand run={build} who={builder?.name ?? 'The agent'} onShow={() => setStage('build')} />}
+      <TokenFooter
+        tokens={tokens}
+        idea={idea}
+        end={
+          modeHarness !== null && settings !== null ? (
+            <PermissionModeMenu
+              harness={modeHarness}
+              settings={settings}
+              onPick={(id, mode) => void changeSettings({ scope: 'project', permissionModes: { [id]: mode } }, `Build runs here now start in ${modeHarness.permissionModes.choices.find(one => one.id === mode)?.label ?? mode}.`)}
+            />
+          ) : null
+        }
+      />
     </div>
   )
 }

@@ -10,14 +10,14 @@ A project page has six sections:
 
 | Section | What it shows |
 | --- | --- |
-| **Status** | Whether the default branch is in sync with GitHub (with an **Update** button when it can fast-forward), the latest CI run, how much work is waiting to be marked `done` or `shipped`, the tickets done since the last release, a summary of the latest test report, and recent commits. |
+| **Status** | Whether the default branch is in sync with GitHub (with an **Update** button when it can fast-forward), the latest CI run, how much work is waiting to be marked `done` or `shipped`, the tickets done since the last release, a summary of the latest test report, and recent commits. Its setup button runs `/setup-dev-skills` for the project (see **Setup** below). |
 | **Branches** | Local branches with their last commit and how far each is ahead of or behind its upstream. |
 | **Pull requests** | Open, closed or all pull requests. Pick one to read its conversation and its changed files as a file tree and a diff (unified or split), then **Approve** or **Request changes**. |
 | **Issues** | Issues filtered by state and by kind (tickets or other), each with a track of where it stands (filed, branch, pull request, review, merged, closed, shipped). **File Issue** files a new one. |
-| **Ideas** | The **Idea Backlog** by Score, filtered to the active Ideas, the ones in `uat` (built, the pull request open, waiting for you to try it), done, shipped, rejected or all. Pick an Idea to see its track through grooming, its tickets in the order they get built (each with its status and the pull requests that close it, which open on their diff), the pull requests that build it, vote it up or down, set its Score, edit it, and copy the next skill to run for it. **Check** has your own Claude or Codex judge whether its status is right, and **Groom** grooms it in a flyout beside the list. The **+** button adds one. |
-| **Settings** | Whether **Skill runs** are on, in Claude or Codex, and with which model, for the machine and for this project, and whether each is installed and signed in. |
+| **Ideas** | The **Idea Backlog** by Score, filtered to the active Ideas, the ones in `uat` (built, the pull request open, waiting for you to try it), done, shipped, rejected or all. Pick an Idea to see its track through grooming, its tickets in the order they get built (each with its status and the pull requests that close it, which open on their diff), the pull requests that build it, vote it up or down, set its Score, edit it, and copy the next skill to run for it. **Check** has your own Claude or Codex judge whether its status is right, and **Groom** grooms it in a flyout beside the list. The **+** button adds one. When the project's tracker doc is missing, or its commands aren't ones the UI can run, the list and each Idea say so, with a link to the setup button on the Status page. |
+| **Settings** | Whether **Skill runs** are on, in Claude or Codex, and with which model, for the machine and for this project, and whether each is installed and signed in. The **Permission mode** a Build runs in is set per project, from the grooming flyout's footer. |
 
-Reads come from `git` and `gh` in the project's folder, and from your tracker doc's own **Idea operations** commands. Writes go through a fixed set of actions: adding, editing and voting on Ideas (through the tracker doc's commands), filing an Issue and reviewing a pull request (through `gh`), and updating the default branch (through `git`). No skill knows the UI exists ([ADR 0006](../.agents/adr/0006-harness-specific-helpers-over-neutral-skills.md)); it writes to GitHub directly by design ([ADR 0008](../.agents/adr/0008-dev-skills-ui-may-write-github-directly.md)).
+Reads come from `git` and `gh` in the project's folder, and from your tracker doc's own **Idea operations** commands. Writes go through a fixed set of actions: adding, editing and voting on Ideas (through the tracker doc's commands), filing an Issue and reviewing a pull request (through `gh`), and updating the default branch (through `git`). A **Setup run** also writes the files of the draft you approve, in the project's own folder. No skill knows the UI exists ([ADR 0006](../.agents/adr/0006-harness-specific-helpers-over-neutral-skills.md)); it writes to GitHub directly by design ([ADR 0008](../.agents/adr/0008-dev-skills-ui-may-write-github-directly.md)).
 
 A **Skill run** is a skill the UI starts in your own installed Claude or Codex, on your own login ([ADR 0010](../.agents/adr/0010-the-dev-skills-ui-runs-skills-through-the-users-own-harness.md)). Skill runs are off until you turn them on in **Settings**.
 
@@ -48,7 +48,23 @@ When grilling ends, **Write the spec** on the Shared understanding card runs `/t
 
 **Build it**, on the Shared understanding card, starts a Build run: `/implement-spec-idea` when the Idea links a spec, `/implement-idea` otherwise, in a conversation of its own. It ends the groom run, and the flyout's rail moves on to the **Build** stage; **Rounds** still shows the grooming. Build works in a git worktree of its own on the branch `build/idea-<n>`, made from the default branch, so your working copy is never touched. Unlike every other Skill run, it keeps your harness's own tools, shell and sub-agents included, under its sandbox and your own permission rules, and each permission prompt shows in the Build stage to **Allow** or **Deny**, the command itself first (the agent's description of it apart, marked as its words) and a file write as the diff it would make; the Idea's row says how many are waiting. When Build has opened its pull request, the Idea moves to `uat`. On Codex, Build it is disabled and says why: Codex's shell can't yet run under the same guard.
 
+How many of those prompts reach you is the Build's **Permission mode**, picked from the menu at the bottom right of the flyout, beside the token count, at every stage. It lists the choices of the harness a new run would start with (none when Settings hasn't settled which one that is), each with a line saying what it lets the agent do. The choices that never ask show in warning colour:
+
+| Harness | Choices | Default |
+| --- | --- | --- |
+| Claude | Ask permissions, Accept edits, **Auto**, Bypass permissions (warning) | Auto: only actions Claude flags as risky come to the page |
+| Codex | Ask for approval, **Approve for me**, Full access (warning) | Approve for me (saved only, until Build runs on Codex) |
+
+The choice is saved for the project, one per harness. It applies to every turn of the Build conversation: the first, **Send failing checks to Build**, and the revise turn after UAT failures. A change made while a turn runs takes effect from its next tool call. A Build also applies the `allow`, `deny` and `ask` permission rules from your checkout's own `.claude/settings.json` and `.claude/settings.local.json`, committed or not, and nothing else from them, so it asks no more than a native session in the project would. When Claude can't use Auto, the turn still runs, in Ask permissions, and the Build stage says why; Auto then shows greyed out with that reason, and your saved choice stays Auto.
+
 Once the pull request is open, the rail's **UAT** stage is there to try it. **Build and launch** shows the words it runs, then runs them from the Build's worktree: the project's own `.claude/launch.json` (your checkout's, which the Build never writes), or else a launch command you save for the project when it asks. When the Build's worktree declares other words, they are shown and not run. A launch config only the Build's worktree declares runs only after you confirm its words, since the Build may have written it. What the program prints shows below it, and **Stop** ends it. **Merge PR** asks first, then merges only when the pull request's checks pass and only at the commit they ran on, by the first merge method the repo allows (merge commit, squash, then rebase); it deletes the branch and the worktree and moves the Idea to `done`. When a check fails, the checks are listed, and **Send failing checks to Build** has Build go on in its own conversation to fix them.
+
+**Setup** is the button on the Status page, under the sync status. It reads **Set up dev skills** while the project's tracker doc is missing or its commands aren't ones the UI can run, **Re-run setup** once it is set up, and **Setup in progress: resume** while a Setup run is unfinished. It starts a **Setup run**: `/setup-dev-skills` for the project, not for an Idea, in the project's own folder ([ADR 0013](../.agents/adr/0013-setup-runs-write-in-the-projects-own-folder.md)). A project has one at a time. The run opens in the Setup modal, with the same two sections as the grooming flyout:
+
+- **Rounds** holds each section the skill presents as a question, with its recommendation and the other choices it offers. Above them, a note counts the project's uncommitted files, since setup writes its files beside them. Once you pick a tracker other than GitHub, another note says that the UI's Ideas, PRs and Issues pages won't work with it.
+- **Side chat** shows what the skill found (the remote, existing docs, the agent file, glossary and ADR folders) and takes your messages.
+
+Where the skill shows its draft, the modal shows each file it would write as a diff against the file as it is now (a new file against nothing) and each command word for word. A draft may hold only the files and commands `/setup-dev-skills` writes; anything else fails the turn. **Revise** sends what to change through the Side chat, and the agent gives the whole draft again. **Approve and write** has the server write exactly those files, then one more turn runs exactly those commands. Setup ends on a list of what each write came to: the files written, the labels created, the other commands run, and any command the draft didn't hold, refused, each with its error when it failed. Nothing is committed: no branch, no pull request. The project's page then reads the project again, so the button and any tracker note follow, and its GitHub repo is worked out again from its remote, so a remote setup has just added works at once. Closing the modal leaves the run going; the button reopens it, and so does a reload. **Stop** asks before it ends the run.
 
 ## When to reach for it
 
@@ -57,6 +73,7 @@ Once the pull request is open, the rail's **UAT** stage is there to try it. **Bu
 - You keep several projects on one machine and want them in one place.
 - You doubt that an Idea's status is right and want the evidence, without starting a session.
 - You want to vote on or tidy Ideas while a long session is busy.
+- A project has no tracker doc yet, or you want to redo its setup, without starting a session.
 
 For grooming, building or shipping, run the skills in Claude Code as usual: the Ideas section copies the right command for you.
 
@@ -81,6 +98,12 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 **Why did it restart?** The server restarts when you ask for a different address or port, or when the plugin has been updated since it started. Otherwise `/dev-skills-ui` reuses the running server and only opens the page.
 
 **How do the machine and project settings fit together?** **This machine** sets the defaults, and **This project** overrides them one by one. Pick **Machine default** to drop an override. With no model named, the harness uses its own setting; a project can also pick, say, **Claude's own setting** while the machine names a model. They are saved in the plugin's data folder, apart from the server's address and token, so changing one never touches the other.
+
+**Why does a Build ask me about so much?** Its Permission mode decides. Pick **Auto** (the default on Claude) to have Claude approve safe actions itself, or **Accept edits** to stop the prompts for file edits only. Rules you have built up in native sessions apply too: a Build reads the permission rules from your checkout's `.claude` settings, even when the folder is gitignored, so a command your own sessions allow is allowed here, and one they deny stays denied.
+
+**Auto is greyed out in the Permission mode menu.** Claude couldn't use it on a Build turn: the `claude` program is too old, or your plan, model or setup doesn't include it, and the menu says which. That turn ran in Ask permissions, with a note in the Build stage. Updating `claude` makes Auto pickable again on its own; for a plan or setup change, restart the server with `/dev-skills-ui stop` and `/dev-skills-ui`. Your saved choice stays Auto meanwhile, so a project that never left it goes back to Auto by itself.
+
+**I changed the Permission mode mid-turn and the Build stage shows a note.** Claude refused the change, for example Bypass permissions on a session it wasn't started in. The note says why and which mode the turn runs in instead. The next turn starts in your new choice.
 
 **Which harness does a check use, Claude or Codex?** The one **Settings** names. With none named, the one installed; with both installed, the page asks you to pick one first. A check keeps the harness it started with, even if you change the setting meanwhile.
 
@@ -130,6 +153,12 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 
 **My releases are published to a separate repo.** Name it on a **Releases repo** line in `docs/agents/issue-tracker.md`; `/setup-dev-skills` writes it for you. An older `.dev-skills-ui.json` at the project's root (`{"releases": "<owner>/<repo>"}`) still works here when the tracker doc names none, but `/sync-shipped` and the waiting count read only the tracker doc. The last release is then that repo's newest published release, pre-releases included, read with `gh release list`. Without either, or when that repo can't be read, it is the newest tag on the default branch.
 
+**Does setup commit anything?** No. It writes its files in the project's own folder, uncommitted, as `/setup-dev-skills` does from the terminal, and creates any labels it drafted. Review the changes and commit them yourself. When the folder already has uncommitted files, the modal says how many before you approve.
+
+**Approve says a file has changed since the draft was shown.** You, or something else, edited a file the draft writes after the draft appeared. Nothing was written. Ask in the Side chat for a revised draft, which is shown against the file as it is now.
+
+**I picked GitLab, local markdown or another tracker.** Setup still writes its docs for that tracker, but the UI's Ideas, PRs and Issues pages read GitHub, so they won't work for that project. The modal says so once you pick it.
+
 **Someone else edited the Idea while I had the form open.** Saving refuses and keeps your text, so you can compare and save again.
 
 **Does it work offline?** It shows what `git` already has locally, but GitHub reads and every write need `gh` to reach GitHub.
@@ -145,5 +174,7 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 - After `/dev-skills-ui stop` and `/dev-skills-ui` again, a check that was waiting for your answer is still there, at the same question.
 - **Groom** on an Idea opens the flyout with the first Round, and after you close it, the Idea's row says which Round is waiting and how many questions are unanswered.
 - **Build it** moves the flyout to the Build stage, each command Build's harness would ask you about waits there for **Allow** or **Deny**, and once its pull request is open the Idea reads `uat`.
+- A Build in **Auto** asks you about far fewer commands than one in **Ask permissions**, and the menu at the flyout's bottom right still shows your choice after a reload.
 - **Merge PR** on the UAT stage merges nothing while a check fails, and lists the failing checks instead.
+- On a project with no tracker doc, the Status page's button reads **Set up dev skills**, and its run ends on a list of what it wrote, with nothing committed.
 - Opening the address from another browser, without the token, is refused.

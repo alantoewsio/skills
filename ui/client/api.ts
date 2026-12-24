@@ -5,7 +5,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, LaunchConfig, LaunchView, MergeProblem, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, ServerSettings, SkillRun, SkillRunSettings, StageTokens, StartProblem, TurnStep, UatRead, UatResult, UnfinishedRun, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, LaunchConfig, LaunchView, MergeProblem, PermissionModeId, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, ServerSettings, SkillRun, SkillRunSettings, StageTokens, StartProblem, Tokens, TurnStep, UatRead, UatResult, UnfinishedRun, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -98,6 +98,7 @@ export type SettingsChange = {
   enabled?: boolean | null
   harness?: HarnessId | null
   models?: Partial<Record<HarnessId, string | null>>
+  permissionModes?: Partial<Record<HarnessId, PermissionModeId | null>>
 }
 
 // The Skill run settings, and a way to change them. A change shows at once
@@ -158,8 +159,17 @@ export const useSettings = (slug: string) => {
         : {
             ...before,
             [next.scope]: {
+              ...before[next.scope],
               enabled: next.enabled === undefined ? before[next.scope].enabled : next.enabled,
               models: { ...before[next.scope].models, ...next.models },
+              permissionModes: { ...before[next.scope].permissionModes, ...next.permissionModes },
+            },
+            // A Permission mode shows at once; the rest waits for the save.
+            effective: {
+              ...before.effective,
+              permissionModes: Object.fromEntries(
+                Object.entries(before.effective.permissionModes).map(([id, mode]) => [id, next.permissionModes?.[id as HarnessId] ?? mode]),
+              ) as Record<HarnessId, PermissionModeId>,
             },
           }
     })
@@ -318,15 +328,27 @@ export const useUatPlan = (slug: string, idea: number, at: string | null) => {
 
 // An Idea's latest Skill run, whatever its skill, read every second while it
 // is working, and the ways to start one of `skill`, answer it and end it.
-export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'check') => {
+export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'check') =>
+  useSkillRun<StageTokens>(slug, `/_/api/projects/${encodeURIComponent(slug)}/ideas/${idea}/run`, other => ({ skill: other, idea }), skill)
+
+// The project's saved run of a project-level entry (`setup`), the same way:
+// started with no Idea, and its tokens one total.
+export const useProjectRun = (slug: string, entry: RunnableSkill) =>
+  useSkillRun<Tokens>(slug, `/_/api/projects/${encodeURIComponent(slug)}/project/${encodeURIComponent(entry)}/run`, other => ({ skill: other }), entry)
+
+// A Skill run read at `path`, whose verbs are under it; `startBody` names
+// what a start of `skill` (or another) is for. `T` is what its read says it used.
+const useSkillRun = <T>(slug: string, path: string, startBody: (skill: RunnableSkill) => Record<string, unknown>, skill: RunnableSkill) => {
   const base = `/_/api/projects/${encodeURIComponent(slug)}`
-  const path = `${base}/ideas/${idea}/run`
-  const { data, error } = useResource<{ run: SkillRun | null; earlier?: SkillRun[]; problem: string | null; tokens?: StageTokens }>(path)
+  const { data, error } = useResource<{ run: SkillRun | null; earlier?: SkillRun[]; problem: string | null; tokens?: T }>(path)
   const [shown, setShown] = React.useState<SkillRun | null>(null)
-  // What the Idea's runs used per stage, as last read.
-  const [tokens, setTokens] = React.useState<StageTokens | null>(null)
+  // What the runs used, as last read: per stage for an Idea's.
+  const [tokens, setTokens] = React.useState<T | null>(null)
   // The ended runs of its chain before it, oldest first, as last read.
   const [earlier, setEarlier] = React.useState<SkillRun[]>([])
+  // Whether the first read is shown: set with it, so a caller never sees it
+  // read before the run it read is there.
+  const [isRead, setRead] = React.useState(false)
   // Counts what was shown, so an answer that took longer than the next one
   // is dropped.
   const version = React.useRef(0)
@@ -341,6 +363,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
       show(data.run)
       setEarlier(data.earlier ?? [])
       setTokens(data.tokens ?? null)
+      setRead(true)
     }
   }, [data])
 
@@ -362,7 +385,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     const timer = setInterval(() => {
       const asked = version.current
 
-      read<{ run: SkillRun | null; earlier?: SkillRun[]; tokens?: StageTokens }>(path).then(
+      read<{ run: SkillRun | null; earlier?: SkillRun[]; tokens?: T }>(path).then(
         ({ run, earlier: before, tokens: used }) => {
           setTokens(used ?? null)
 
@@ -428,7 +451,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
   return {
     run: shown,
     tokens,
-    isLoaded: data !== null,
+    isLoaded: isRead,
     error,
     // Why the Idea's saved run can't be shown.
     problem: shown === null ? (data?.problem ?? null) : null,
@@ -437,7 +460,7 @@ export const useIdeaRun = (slug: string, idea: number, skill: RunnableSkill = 'c
     // as Build it does from a groom run; the run it ended joins `earlier`.
     start: async (isBillingAccepted: boolean, other: RunnableSkill = skill) => {
       const before = shown
-      const { problem } = await send(`${base}/runs`, { skill: other, idea, isBillingAccepted })
+      const { problem } = await send(`${base}/runs`, { ...startBody(other), isBillingAccepted })
 
       if (problem === undefined && before !== null && before.skill !== other) {
         invalidate()

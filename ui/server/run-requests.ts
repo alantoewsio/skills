@@ -3,19 +3,21 @@
 // in a request reaches the agent unchecked.
 
 import { ANSWER_LENGTH, ATTACHMENT_MOST, attachmentType } from './shared.ts'
-import { isRunnable, SKILLS } from './skills.ts'
+import { isProjectLevel, isRunnable, SKILLS } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
 import type { Answer, Attachment, Draft, Drafts, RunnableSkill } from './types.ts'
 
 export type StartRequest = {
   skill: RunnableSkill
-  idea: number
+  // Null for a project-level entry, whose run is about no Idea.
+  idea: number | null
   // The user has agreed to a run that is not billed to their subscription.
   isBillingAccepted: boolean
 }
 
 // Exactly these fields: a request that carries anything else, such as a
-// prompt or a command, is refused rather than partly read.
+// prompt or a command, is refused rather than partly read. A project-level
+// entry is started with no Idea, and every other with one.
 export const parseStart = (raw: unknown, skills: SkillRegistry = SKILLS): StartRequest | null => {
   if (typeof raw !== 'object' || raw === null) {
     return null
@@ -23,9 +25,15 @@ export const parseStart = (raw: unknown, skills: SkillRegistry = SKILLS): StartR
 
   const { skill, idea, isBillingAccepted = false, ...rest } = raw as Record<string, unknown>
 
-  return Object.keys(rest).length === 0 && isRunnable(skill, skills) && Number.isSafeInteger(idea) && (idea as number) > 0 && typeof isBillingAccepted === 'boolean'
-    ? { skill, idea: idea as number, isBillingAccepted }
-    : null
+  if (Object.keys(rest).length !== 0 || !isRunnable(skill, skills) || typeof isBillingAccepted !== 'boolean') {
+    return null
+  }
+
+  if (isProjectLevel(skills[skill])) {
+    return idea === undefined ? { skill, idea: null, isBillingAccepted } : null
+  }
+
+  return Number.isSafeInteger(idea) && (idea as number) > 0 ? { skill, idea: idea as number, isBillingAccepted } : null
 }
 
 // What every request about an open run names: the run, and the Round the

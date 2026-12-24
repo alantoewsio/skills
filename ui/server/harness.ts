@@ -4,7 +4,7 @@
 
 import type { Command } from './commands.ts'
 import type { Deps } from './deps.ts'
-import type { HarnessId, HarnessStatus, PermissionModes, PromptEdit, RunStep, Tokens } from './types.ts'
+import type { HarnessId, HarnessStatus, ModeFallback, PermissionModes, PromptEdit, RunStep, Tokens } from './types.ts'
 
 export type TurnRequest = {
   // The project's folder, or a Build's worktree.
@@ -58,6 +58,9 @@ export type TurnEvents = {
   onTokens?: (tokens: Tokens) => void
   // A sub-agent the turn's agent starts (`isRunning`), or one that ended.
   onAgent?: (agent: { id: string; label: string; isRunning: boolean }) => void
+  // The turn runs in another Permission mode than it was asked to start in,
+  // and why; again when the harness later tells the reason more exactly.
+  onFallback?: (fallback: ModeFallback) => void
 }
 
 export type TurnEnd = { reply: unknown } | { error: string }

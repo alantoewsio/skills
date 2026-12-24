@@ -503,6 +503,10 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
           turn.tokens = tokens
           void save(path, run).catch(() => undefined)
         },
+        onFallback: fallback => {
+          turn.fallback = fallback
+          void save(path, run).catch(() => undefined)
+        },
         onAgent: ({ id, label, isRunning }) => {
           const known = turn.agents?.find(one => one.id === id)
 

@@ -103,7 +103,8 @@ const NONE = { input: 0, output: 0, cacheRead: 0 }
 export const NO_TOKENS: StageTokens = { rounds: NONE, prototype: NONE, spec: NONE, tickets: NONE, build: NONE, uat: NONE }
 
 // `harness` is the one Skill runs use in Settings, if one is chosen there.
-export const fakeApi = (initial: SkillRun | null = null, { harness = null as HarnessId | null } = {}) => {
+// `autoUnavailable`: why Claude can't use Auto, as its status says then.
+export const fakeApi = (initial: SkillRun | null = null, { harness = null as HarnessId | null, autoUnavailable = null as string | null } = {}) => {
   let run = initial === null ? null : structuredClone(initial)
   // The ended runs of the chain before `run`, oldest first.
   const earlier: SkillRun[] = []
@@ -127,7 +128,11 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
 
   const handle = (method: string, path: string, body: unknown): Response => {
     if (path === '/_/api/harnesses') {
-      return json(HARNESSES)
+      return json(
+        autoUnavailable === null
+          ? HARNESSES
+          : HARNESSES.map(one => ({ ...one, permissionModes: { ...one.permissionModes, choices: one.permissionModes.choices.map(choice => (choice.id === 'auto' ? { ...choice, unavailable: autoUnavailable } : choice)) } })),
+      )
     }
 
     if (method === 'GET' && path === `${base}/ideas/${IDEA}/run`) {

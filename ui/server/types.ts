@@ -208,7 +208,15 @@ export type Billing = 'subscription' | 'api-key' | 'other'
 // One Permission mode a harness offers a Build run: how much it may do
 // without asking the user. `isDangerous`: it never asks, so the worktree
 // and the sandbox are the only guards (ADR 0011).
-export type PermissionModeChoice = { id: string; label: string; description: string; isDangerous: boolean }
+// `unavailable`, in a harness's status: why the harness can't use it now
+// (an older version, or a plan, model or setup without it). It is shown
+// greyed out with that reason and can't be picked.
+export type PermissionModeChoice = { id: string; label: string; description: string; isDangerous: boolean; unavailable?: string }
+
+// A Build turn that couldn't start in the Permission mode saved for it:
+// `mode`, the one saved; `used`, the one it ran in; `reason`, why, in words.
+// The saved choice is left as it is.
+export type ModeFallback = { mode: string; used: string; reason: string }
 
 // A harness's Permission modes, in the order shown, and the one a project
 // that saved none uses.
@@ -478,6 +486,9 @@ export type RunTurn = {
   tokens?: Tokens
   // The stage the turn's tokens count for, when it isn't its skill's own.
   stage?: RunStage
+  // A Build turn whose harness couldn't use the saved Permission mode, and
+  // ran in another. Absent when it ran in the saved one.
+  fallback?: ModeFallback
 }
 
 // One write a permission prompt would allow: the text of `path` it would

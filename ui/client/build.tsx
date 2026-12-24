@@ -258,6 +258,11 @@ export function BuildPanel({ run, who, isPending, onPermit, onRetry }: {
           Worktree on <code>{run.worktree.branch}</code>
         </p>
       )}
+      {turn?.fallback !== undefined && (
+        <p className="notice" role="note">
+          Auto approval is off for this turn: {turn.fallback.reason} It asks as Claude does by default.
+        </p>
+      )}
       {prompts.length > 0 && (
         <>
           <h3>

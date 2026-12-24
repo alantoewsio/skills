@@ -103,3 +103,43 @@ test('the menu works by keyboard: open, move, pick, and Escape closes it with fo
   await waitFor(() => expect(saves()).toEqual([{ scope: 'project', permissionModes: { claude: 'bypassPermissions' } }]))
   expect(button).toHaveFocus()
 })
+
+// Auto unavailable (ticket #107): greyed out with its reason, never picked.
+const NO_AUTO = "Your Claude plan doesn't include Auto."
+
+test('when Auto is unavailable, it shows greyed out with its reason and clicking it saves nothing', async () => {
+  api = fakeApi(null, { autoUnavailable: NO_AUTO })
+  vi.stubGlobal('fetch', api.fetch)
+  render(<GroomingFlyout project={PROJECT} idea={IDEA} isStarting={false} onClose={() => undefined} />)
+  await waitFor(async () => expect(await trigger()).toHaveTextContent('Auto'))
+  await userEvent.click(await trigger())
+
+  const menu = await screen.findByRole('listbox')
+  const autoOption = within(menu).getByRole('option', { name: /^Auto/ })
+
+  expect(autoOption).toHaveAttribute('aria-disabled', 'true')
+  expect(autoOption).toHaveTextContent(NO_AUTO)
+  expect(within(menu).getByRole('option', { name: /Accept edits/ })).not.toHaveAttribute('aria-disabled', 'true')
+
+  await userEvent.click(autoOption)
+  await userEvent.click(within(menu).getByRole('option', { name: /Ask permissions/ }))
+  await waitFor(() => expect(saves()).toEqual([{ scope: 'project', permissionModes: { claude: 'default' } }]))
+})
+
+test('a Build turn that fell back from Auto shows the note on the run, with the reason', async () => {
+  const turn = { ...turnOf(null, null), fallback: { mode: 'auto', used: 'default', reason: NO_AUTO } }
+
+  mount({ ...BUILDING, turns: [turn] })
+  const panel = await screen.findByRole('region', { name: 'Build' })
+
+  await waitFor(() => expect(within(panel).getByRole('note')).toHaveTextContent(/Auto approval is off/))
+  expect(within(panel).getByRole('note')).toHaveTextContent(NO_AUTO)
+})
+
+test('a Build turn that ran in its saved mode shows no note', async () => {
+  mount(BUILDING)
+  const panel = await screen.findByRole('region', { name: 'Build' })
+
+  await waitFor(() => expect(panel).toHaveTextContent('build/idea-42'))
+  expect(within(panel).queryByRole('note')).not.toBeInTheDocument()
+})

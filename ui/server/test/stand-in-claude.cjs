@@ -53,8 +53,8 @@ const useTool = async calls => {
 
 // A Build turn: stream-json both ways. It takes one user message, asks for
 // each of `plan.permissions` with a control request and waits for each
-// answer, replies, and ends once its input does. `.seen` holds the message
-// and the answers.
+// answer, replies, and ends once its input does. `.seen` holds the message,
+// the answers and what deny rules refused.
 const streamed = async () => {
   const lines = createInterface({ input: process.stdin })
   const next = () => new Promise(resolve => lines.once('line', line => resolve(JSON.parse(line))))
@@ -64,12 +64,29 @@ const streamed = async () => {
 
   print({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id, tools: ['Bash', 'Edit', 'Read', 'Task'], mcp_servers: [], model: 'claude-haiku-5-5', permissionMode: 'default' })
 
+  // A call the `--settings` deny rules match is refused unasked, as Claude
+  // does: `Tool(command)`, or `Tool(start:*)` for any command it starts.
+  const settings = args.includes('--settings') ? JSON.parse(args[args.indexOf('--settings') + 1]) : {}
+  const deny = settings.permissions?.deny ?? []
+  const isDenied = ask =>
+    deny.some(rule => {
+      const said = `${ask.tool}(${ask.input.command ?? ''})`
+
+      return rule.endsWith(':*)') ? said.startsWith(rule.slice(0, -3)) : said === rule
+    })
+  const denied = []
+
   for (const [index, ask] of (plan.permissions ?? []).entries()) {
+    if (isDenied(ask)) {
+      denied.push(ask.input.command)
+      continue
+    }
+
     print({ type: 'control_request', request_id: `perm-${index}`, request: { subtype: 'can_use_tool', tool_name: ask.tool, input: ask.input, tool_use_id: `toolu_${index}` } })
     answers.push(await next())
   }
 
-  writeFileSync(`${process.env.STAND_IN}.seen`, JSON.stringify({ args, message, answers, cwd: process.cwd() }))
+  writeFileSync(`${process.env.STAND_IN}.seen`, JSON.stringify({ args, message, answers, denied, cwd: process.cwd() }))
   print({ type: 'result', subtype: 'success', is_error: false, num_turns: 2, result: '', session_id, permission_denials: [], structured_output: plan.reply })
   await ended
 }

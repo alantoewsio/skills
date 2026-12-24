@@ -30,6 +30,9 @@ export type TurnRequest = {
   // In a turn with its own tools: the Permission mode it starts in, one of
   // the harness's `permissionModes`.
   permissionMode?: string
+  // With 'own': the project's own folder (the main checkout a Build's
+  // worktree was made from), whose permission rules the turn also keeps.
+  checkout?: string
   // Folders the agent may read besides the project and the plugin: the
   // run's own folder of attachments, once it has any.
   readDirs: readonly string[]

@@ -481,7 +481,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       deps,
       {
         cwd: branch === null ? entry.path : worktreeOf(deps.dataDir, entry, branch),
-        ...(skill.tools === 'own' ? { tools: 'own' as const, permissionMode } : {}),
+        ...(skill.tools === 'own' ? { tools: 'own' as const, permissionMode, checkout: entry.path } : {}),
         model: run.model,
         conversation: run.conversation,
         input: changes === null || !('text' in given) ? given : { text: `${changes}\n${given.text}` },

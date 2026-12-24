@@ -20,6 +20,7 @@ import { href } from './router.ts'
 import { hasPrototypes, isPrototypeBusy, PrototypeHref, PrototypePanel } from './prototype.tsx'
 import { ChatField, SideChat } from './side-chat.tsx'
 import { hasSpec, isSpecBusy, SpecPanel } from './spec.tsx'
+import { MAPPING_LABEL, mappingFor } from './mapping.tsx'
 import { SharedUnderstanding } from './summary.tsx'
 import { chainOf, isEndedRun, nextStages, NextStepButtons } from './next-steps.tsx'
 import type { NextStage, VisualChoice } from './next-steps.tsx'
@@ -92,7 +93,15 @@ const STAGES: { key: Stage; icon: string; label: string }[] = [
   { key: 'uat', icon: '✔', label: 'UAT' },
 ]
 
-function Rail({ reached, current, busy, onPick }: { reached: readonly Stage[]; current: Stage; busy: readonly Stage[]; onPick: (stage: Stage) => void }) {
+// `doing` says what a busy stage is doing, when that is more than its
+// own work, such as mapping the architecture before it.
+function Rail({ reached, current, busy, doing = {}, onPick }: {
+  reached: readonly Stage[]
+  current: Stage
+  busy: readonly Stage[]
+  doing?: Partial<Record<Stage, string>>
+  onPick: (stage: Stage) => void
+}) {
   return (
     <nav className="rail" aria-label="Stages">
       {STAGES.map(stage => (
@@ -101,7 +110,7 @@ function Rail({ reached, current, busy, onPick }: { reached: readonly Stage[]; c
           type="button"
           className={`rail-btn ${current === stage.key ? 'is-current' : ''}`}
           aria-label={stage.label}
-          title={stage.label}
+          title={doing[stage.key] ?? stage.label}
           aria-current={current === stage.key ? 'step' : undefined}
           disabled={!reached.includes(stage.key)}
           onClick={() => onPick(stage.key)}
@@ -394,6 +403,8 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
         : runningLookups(run.turns.at(-1)).length > 0
           ? ['rounds']
           : []
+  // The visual step the architecture is being mapped for, if any.
+  const mapping = run === null ? null : mappingFor(run)
   // A spec that ran decides the tickets: visual after a visual spec. With
   // none, the switch does, as it does for the spec.
   const specTurn = run?.turns.findLast(turn => turn.step === 'spec')
@@ -597,6 +608,7 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
           reached={build === null ? reached : [...reached, 'build', ...(hasUat(build) ? ['uat' as const] : [])]}
           current={stage}
           busy={build?.state === 'working' ? [...busy, isUatBusy(build) ? 'uat' : 'build'] : busy}
+          doing={mapping === null ? {} : { [mapping]: MAPPING_LABEL }}
           onPick={setStage}
         />
         {/* Images in replies may show the project's own files. */}

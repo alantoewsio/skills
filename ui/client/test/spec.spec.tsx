@@ -250,3 +250,52 @@ test('a draft arriving moves no focus', async () => {
 
   expect(document.activeElement).toBe(focused)
 })
+
+// A map-architecture step, mapping before the visual spec or tickets.
+const mapping = (mapsFor: 'spec' | 'tickets'): RunTurn => ({ ...turnOf(null, null), step: 'map-architecture', mapsFor, stage: mapsFor })
+const mapped = (mapsFor: 'spec' | 'tickets', problems: string[]): RunTurn => ({
+  ...turnOf(null, asReply({ info: 'Mapped.', isFinished: false, questions: [], summary: null, tickets: null })),
+  step: 'map-architecture',
+  mapsFor,
+  stage: mapsFor,
+  mapped: { path: 'docs/architecture/model.json', problems },
+})
+const rail = () => screen.getByRole('navigation', { name: 'Stages' })
+
+test('while the architecture is mapped before a visual spec, the rail shows Mapping architecture as busy', async () => {
+  mount(...summedWith(['Client', 'Server']), mapping('spec'))
+  const shown = await toSpec()
+  const button = within(rail()).getByRole('button', { name: 'Spec', description: 'Mapping architecture' })
+
+  expect(button.querySelector('.pulse')).not.toBeNull()
+  expect(within(shown).getByRole('status')).toHaveTextContent(/mapping the architecture/)
+})
+
+test('mapping before visual tickets keeps the Tickets stage busy the same way', async () => {
+  mount(...summedWith(['Client', 'Server']), mapping('tickets'))
+  await openStage('Tickets', user())
+  const shown = await screen.findByRole('region', { name: 'Tickets' })
+
+  expect(within(rail()).getByRole('button', { name: 'Tickets', description: 'Mapping architecture' }).querySelector('.pulse')).not.toBeNull()
+  expect(within(shown).getByRole('status')).toHaveTextContent(/mapping the architecture/)
+})
+
+test('once the visual spec runs, the rail no longer says Mapping architecture', async () => {
+  mount(...summedWith(['Client', 'Server']), mapped('spec', []), { ...turnOf(null, null), step: 'spec', isVisual: true })
+  const shown = await toSpec()
+
+  expect(within(rail()).getByRole('button', { name: 'Spec' })).not.toHaveAccessibleDescription('Mapping architecture')
+  expect(within(shown).getByRole('status')).toHaveTextContent(/writing the spec/)
+  expect(within(shown).queryByRole('alert')).toBeNull()
+})
+
+test('a model the mapping gave that was dropped shows a notice naming its problems, and the spec goes on', async () => {
+  mount(...summedWith(['Client', 'Server']), mapped('spec', ['it has no mappedAt commit', 'an edge from api to nowhere ends at nowhere, which the model doesn\'t have']), { ...DRAFT, isVisual: true })
+  const shown = await toSpec()
+  const notice = within(shown).getByRole('alert')
+
+  expect(notice).toHaveTextContent(/without diagrams/)
+  expect(notice).toHaveTextContent(/no mappedAt commit/)
+  expect(notice).toHaveTextContent(/ends at nowhere/)
+  expect(within(shown).getByRole('article', { name: 'Spec draft' })).toBeInTheDocument()
+})

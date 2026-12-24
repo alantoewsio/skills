@@ -122,9 +122,11 @@ const isTurnOf = (idea: number | null): Check => {
     ),
     error: orNull(shaped({ source: isText, message: isText })),
     prompts: optional(listOf(shaped({ id: isText, tool: isText, text: isText, said: optional(isText), edits: optional(listOf(shaped({ path: isText, before: isText, after: isText }))), askedAt: isDate, answer: value => value === null || value === 'allowed' || value === 'denied', answeredAt: orNull(isDate) }))),
-    step: value => value === undefined || value === 'tickets' || value === 'create-tickets' || value === 'spec' || value === 'create-spec' || value === 'uat-plan' || value === 'uat-failures' || value === 'fix-checks' || value === 'prototype' || value === SETUP_WRITES,
+    step: value => value === undefined || value === 'tickets' || value === 'create-tickets' || value === 'spec' || value === 'create-spec' || value === 'uat-plan' || value === 'uat-failures' || value === 'fix-checks' || value === 'prototype' || value === SETUP_WRITES || value === 'map-architecture',
     revise: optional(isText),
     isVisual: optional(isFlag),
+    mapsFor: value => value === undefined || value === 'spec' || value === 'tickets',
+    mapped: optional(shaped({ path: isText, problems: listOf(isText) })),
     // A page's path is read from the worktree, so it is never anything but a page there.
     pages: optional(
       listOf(

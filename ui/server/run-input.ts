@@ -15,11 +15,12 @@ import type { SkillEntry, SkillTarget } from './skills.ts'
 import type { Answer, Attachment, Drafts, EditWritten, IdeaState, PrototypesKept, RunStage, RunTurn, Question, SkillRun, TurnStep } from './types.ts'
 
 // What the next turn answers and may do.
-export type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step' | 'revise' | 'kept' | 'setupWrites' | 'isVisual'> & { writeCommands: Command[] }
+export type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step' | 'revise' | 'kept' | 'setupWrites' | 'isVisual' | 'mapsFor'> & { writeCommands: Command[] }
 
 // The flyout stage a stage step's tokens count for.
-const STEP_STAGE: Record<TurnStep, RunStage> = { tickets: 'tickets', 'create-tickets': 'tickets', spec: 'spec', 'create-spec': 'spec', 'uat-plan': 'uat', 'uat-failures': 'build', 'fix-checks': 'build', prototype: 'prototype', [SETUP_WRITES]: 'rounds' }
-export const stageOfStep = (step: TurnStep): RunStage => STEP_STAGE[step]
+const STEP_STAGE: Record<TurnStep, RunStage> = { tickets: 'tickets', 'create-tickets': 'tickets', spec: 'spec', 'create-spec': 'spec', 'uat-plan': 'uat', 'uat-failures': 'build', 'fix-checks': 'build', prototype: 'prototype', [SETUP_WRITES]: 'rounds', 'map-architecture': 'spec' }
+// A mapping turn counts for the stage of the visual step it maps for.
+export const stageOfStep = (step: TurnStep, mapsFor?: RunStage): RunStage => (step === 'map-architecture' && mapsFor !== undefined ? mapsFor : STEP_STAGE[step])
 
 // What the spec turn is told of the prototypes kept for it: each one's
 // link, to give in the spec. Nothing when none was kept.
@@ -106,6 +107,10 @@ export const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Questi
 
   if (step === 'tickets') {
     return { skill: stepSkill('tickets', turn.isVisual), args: String(target.idea) }
+  }
+
+  if (step === 'map-architecture') {
+    return { skill: STEP_SKILLS['map-architecture'], args: '' }
   }
 
   if (step === 'uat-plan') {

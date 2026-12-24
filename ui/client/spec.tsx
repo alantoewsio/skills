@@ -6,12 +6,14 @@
 import * as React from 'react'
 
 import { ActionBar, Button, Markdown } from './components.tsx'
+import { DroppedModel, hasMappedFor, mappingFor } from './mapping.tsx'
 import { Revise } from './tickets.tsx'
 import { specOf } from '../server/shared.ts'
 import type { DocsLanding, SkillRun, SpecDraft, Written } from '../server/types.ts'
 
 // Where the Spec stage stands, worked out from the run.
 export type SpecState =
+  | { kind: 'mapping' }
   | { kind: 'writing' }
   | { kind: 'draft'; spec: SpecDraft; isRevising: boolean }
   | { kind: 'publishing'; spec: SpecDraft }
@@ -21,6 +23,11 @@ export const specState = (run: SkillRun): SpecState | null => {
   const draft = specOf(run)
   const last = run.turns.at(-1)
   const isWorking = run.state === 'working'
+
+  // Mapping the architecture before the visual spec.
+  if (mappingFor(run) === 'spec') {
+    return { kind: 'mapping' }
+  }
 
   if (draft === null) {
     return isWorking && last?.step === 'spec' ? { kind: 'writing' } : null
@@ -42,7 +49,7 @@ export const specState = (run: SkillRun): SpecState | null => {
 }
 
 // Whether the run has reached the Spec stage.
-export const hasSpec = (run: SkillRun): boolean => specState(run) !== null || run.turns.some(turn => turn.step === 'spec' || turn.step === 'create-spec')
+export const hasSpec = (run: SkillRun): boolean => specState(run) !== null || run.turns.some(turn => turn.step === 'spec' || turn.step === 'create-spec') || hasMappedFor(run, 'spec')
 
 // Whether a spec is published, so Write the spec has nothing left to do.
 export const isSpecPublished = (run: SkillRun): boolean => specState(run)?.kind === 'published'
@@ -51,7 +58,7 @@ export const isSpecPublished = (run: SkillRun): boolean => specState(run)?.kind 
 export const isSpecBusy = (run: SkillRun): boolean => {
   const state = specState(run)
 
-  return state?.kind === 'writing' || state?.kind === 'publishing' || (state?.kind === 'draft' && state.isRevising)
+  return state?.kind === 'mapping' || state?.kind === 'writing' || state?.kind === 'publishing' || (state?.kind === 'draft' && state.isRevising)
 }
 
 // What GitHub showed once the turn that published it ended.
@@ -113,7 +120,9 @@ export function SpecPanel({ run, who, isPending, onApprove, onRevise, onRetryMer
   }
 
   const line =
-    state.kind === 'writing'
+    state.kind === 'mapping'
+      ? `${who} is mapping the architecture for the visual spec.`
+      : state.kind === 'writing'
       ? `${who} is writing the spec.`
       : state.kind === 'publishing'
         ? `${who} is publishing the spec.`
@@ -130,13 +139,14 @@ export function SpecPanel({ run, who, isPending, onApprove, onRevise, onRetryMer
           {line}
         </p>
       )}
+      <DroppedModel run={run} step="spec" />
       {state.kind === 'published' && (
         <>
           <p className="small">{writtenLine(run.idea, state.written)}</p>
           <Docs docs={state.docs} isAsAccepted={state.written?.isAsAccepted === true} isPending={isPending} onRetryMerge={onRetryMerge} />
         </>
       )}
-      {state.kind !== 'writing' && (
+      {state.kind !== 'writing' && state.kind !== 'mapping' && (
         <article className="doc" aria-label="Spec draft">
           <h4>{state.spec.title}</h4>
           <Markdown text={state.spec.body} />

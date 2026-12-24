@@ -9,11 +9,13 @@ import { Field, FieldLabel } from '@ui-sdk/react/field'
 import { Textarea } from '@ui-sdk/react/textarea'
 
 import { ActionBar, Button, Markdown } from './components.tsx'
+import { DroppedModel, hasMappedFor, mappingFor } from './mapping.tsx'
 import { ANSWER_LENGTH, boardOf } from '../server/shared.ts'
 import type { ProposedTicket, SkillRun, Written } from '../server/types.ts'
 
 // Where the Tickets stage stands, worked out from the run.
 export type TicketsState =
+  | { kind: 'mapping' }
   | { kind: 'proposing' }
   | { kind: 'board'; tickets: ProposedTicket[]; isRevising: boolean }
   | { kind: 'creating'; tickets: ProposedTicket[] }
@@ -23,6 +25,11 @@ export const ticketsState = (run: SkillRun): TicketsState | null => {
   const board = boardOf(run)
   const last = run.turns.at(-1)
   const isWorking = run.state === 'working'
+
+  // Mapping the architecture before the visual tickets.
+  if (mappingFor(run) === 'tickets') {
+    return { kind: 'mapping' }
+  }
 
   if (board === null) {
     return isWorking && last?.step === 'tickets' ? { kind: 'proposing' } : null
@@ -44,13 +51,13 @@ export const ticketsState = (run: SkillRun): TicketsState | null => {
 }
 
 // Whether the run has reached the Tickets stage.
-export const hasTickets = (run: SkillRun): boolean => ticketsState(run) !== null || run.turns.some(turn => turn.step !== undefined && turn.step.endsWith('tickets'))
+export const hasTickets = (run: SkillRun): boolean => ticketsState(run) !== null || (run.turns.some(turn => turn.step !== undefined && turn.step.endsWith('tickets')) || hasMappedFor(run, 'tickets'))
 
 // Whether a turn of the Tickets stage is working.
 export const isTicketsBusy = (run: SkillRun): boolean => {
   const state = ticketsState(run)
 
-  return state?.kind === 'proposing' || state?.kind === 'creating' || (state?.kind === 'board' && state.isRevising)
+  return state?.kind === 'mapping' || state?.kind === 'proposing' || state?.kind === 'creating' || (state?.kind === 'board' && state.isRevising)
 }
 
 function TicketCard({ ticket }: { ticket: ProposedTicket }) {
@@ -141,7 +148,9 @@ export function TicketsPanel({ run, who, isPending, onApprove, onRevise }: { run
   }
 
   const line =
-    state.kind === 'proposing'
+    state.kind === 'mapping'
+      ? `${who} is mapping the architecture for the visual tickets.`
+      : state.kind === 'proposing'
       ? `${who} is breaking the work into tickets.`
       : state.kind === 'creating'
         ? `${who} is creating the tickets.`
@@ -158,7 +167,8 @@ export function TicketsPanel({ run, who, isPending, onApprove, onRevise }: { run
           {line}
         </p>
       )}
-      {state.kind !== 'proposing' && <Board tickets={state.tickets} />}
+      <DroppedModel run={run} step="tickets" />
+      {state.kind !== 'proposing' && state.kind !== 'mapping' && <Board tickets={state.tickets} />}
       {state.kind === 'created' && <p className="small">{writtenLine(run.idea, state.written)}</p>}
       {canAct && (
         <ActionBar>

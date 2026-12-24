@@ -247,8 +247,14 @@ const groomSchema = (change: ChangeFormat): Record<string, unknown> => ({
         additionalProperties: false,
       },
     },
+    // JSON text, not an object: the model's shape has optional parts a
+    // strict schema can't leave out, and the server checks it itself.
+    model: {
+      type: ['string', 'null'],
+      description: "When you map the architecture (map-architecture): the whole Architecture Model as one JSON document, in the shape of the architecture-visuals skill's MODEL.md. Null in every other reply.",
+    },
   },
-  required: ['info', 'isFinished', 'summary', 'layers', 'questions', 'tickets', 'spec', 'prototypes'],
+  required: ['info', 'isFinished', 'summary', 'layers', 'questions', 'tickets', 'spec', 'prototypes', 'model'],
   additionalProperties: false,
 })
 
@@ -262,6 +268,7 @@ export const GROOM_INSTRUCTIONS = [
   '- When you break the work into tickets (to-tickets), put the proposed tickets in tickets, in place of quizzing the user in a Round: each with a key (T1, T2 and so on), its title, its whole body as it will be published, and the keys of the tickets that block it. Ask no questions with it, and set isFinished false. The page shows them as a board; the user revises it through the Side chat, and then you reply with the whole revised list. Publish nothing until a message says the user approved them. In every other reply, tickets is null.',
   '- When you write the spec (to-spec), put the draft in spec, in place of quizzing the user in a Round: the title of its Issue and its whole body as it will be published. Ask no questions with it, and set isFinished false. The page shows it rendered; the user revises it through the Side chat, and then you reply with the whole revised draft. Publish nothing until a message says the user approved it. In every other reply, spec is null.',
   '- When you build prototypes (prototype), put the pages in prototypes, in place of quizzing the user in a Round: each one self-contained HTML document, its CSS and JavaScript inline, that loads nothing from anywhere else and needs no server, no build and no shell. Each has a name (lowercase words joined by hyphens, which names its file) and a title. Ask no questions with them, and set isFinished false. The page shows each one as a live thumbnail and a link; the server writes the files, so write none yourself. The user asks for changes in the Side chat: reply with the whole revised page under the same name. When they reject one, give it again with isRejected true and empty html. Starting the spec keeps every page not rejected. In every other reply, prototypes is null.',
+  "- When you map the architecture (map-architecture), the page has no one to confirm the layers with: settle them yourself, from the glossary, the ADRs and the code. Put the whole Architecture Model in model, as JSON text, with mappedAt the current commit, in place of a Round: ask no questions, and set isFinished false. Render no page and write no file: the server checks the model, writes it and commits it with the grooming. In every other reply, model is null.",
   '- When the grooming is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one, or give a summary.',
   "- Write only what a message or the run tool's commands allow in that turn. When the run's first turn lists commands that change the Idea's status, the user's click on Groom allowed that one move: make it with set-idea-status, as the skill says.",
   '- To change a glossary (GLOSSARY.md) or an ADR, propose the edit as the change of a question: the path of the file from the project root, the exact text it replaces, which must be in the file once (empty for a new file), and the text that replaces it. The user sees it as a diff; accepting it writes it, and the next message says so. Read the file again before proposing another edit of it. Write no file yourself; where the skill says to write anything else, go on without it.',
@@ -399,6 +406,10 @@ const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolea
     return 'it is not in the format the page can show'
   }
 
+  // The model as JSON text, or an object given in its place; the server
+  // checks it, and drops it from any reply but a mapping turn's.
+  const model = isText(raw.model) ? raw.model : isObject(raw.model) ? JSON.stringify(raw.model) : null
+
   if (raw.summary !== undefined && raw.summary !== null && !isText(raw.summary)) {
     return 'its summary is not text'
   }
@@ -472,6 +483,7 @@ const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolea
     tickets,
     ...(spec === null ? {} : { spec }),
     ...(prototypes === null ? {} : { prototypes }),
+    ...(model === null ? {} : { model }),
   }
 }
 

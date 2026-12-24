@@ -35,6 +35,7 @@ export const PLUGIN_SKILLS = [
   'to-tickets-idea',
   'to-spec-idea-visual',
   'to-tickets-idea-visual',
+  'map-architecture',
   'prototype',
   'to-uat-plan-idea',
   'grilling',
@@ -52,6 +53,8 @@ export const STEP_SKILLS = {
   prototype: 'prototype',
   // A Build's Generate test plan.
   'uat-plan': 'to-uat-plan-idea',
+  // Before a visual spec or tickets step, with no current Architecture Model.
+  'map-architecture': 'map-architecture',
 } as const satisfies Partial<Record<TurnStep, PluginSkill>>
 
 // The visual variant a spec or tickets step runs instead, when the user

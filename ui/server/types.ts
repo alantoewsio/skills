@@ -346,6 +346,10 @@ export type RunReply = {
   // reply without a summary, and on one saved before they were kept.
   layers?: string[]
   isCrossLayer?: boolean
+  // A map-architecture turn's Architecture Model, as JSON text, for the
+  // server to check and write; never saved with the reply. Absent in every
+  // other reply.
+  model?: string
   // Grooming's proposed tickets, given in place of a Round when the run
   // breaks the work into tickets: the board the user approves or revises.
   // A later reply's board replaces it; null or absent keeps it.
@@ -426,7 +430,15 @@ export type ProposedTicket = { key: string; title: string; body: string; blocked
 // failed back to be fixed, and `fix-checks` fixes its pull request's
 // failing checks (#86); in a groom run, `prototype` builds prototype pages.
 // In a Setup run, `setup-writes` makes the writes of the draft the user approved.
-export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec' | 'uat-plan' | 'uat-failures' | 'fix-checks' | 'prototype' | 'setup-writes'
+// `map-architecture` maps the Architecture Model before a visual spec or
+// tickets step, which starts by itself when it ends.
+export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec' | 'uat-plan' | 'uat-failures' | 'fix-checks' | 'prototype' | 'setup-writes' | 'map-architecture'
+// The visual step a `map-architecture` turn maps for.
+export type MappedStep = 'spec' | 'tickets'
+// What became of the model a `map-architecture` turn gave: written to the
+// groom worktree at `path` when `problems` is empty; else dropped, each
+// problem said, the shape's or the write's.
+export type ModelWritten = { path: string; problems: string[] }
 // The stages of an Idea's work, as the flyout's rail shows them.
 export type RunStage = 'rounds' | 'prototype' | 'spec' | 'tickets' | 'build' | 'uat'
 
@@ -519,6 +531,10 @@ export type RunTurn = {
   // On a `spec` or `tickets` turn: true when it ran the skill's visual
   // variant (Include architecture visuals). Absent when it ran the plain one.
   isVisual?: boolean
+  // On a `map-architecture` turn: the visual step that starts when it ends,
+  // and what became of the model it gave (absent until it ends).
+  mapsFor?: MappedStep
+  mapped?: ModelWritten
   // What a `uat-failures` turn sent: the failed steps, in words.
   revise?: string
   // After a `create-spec` turn that published the spec: the pull request of

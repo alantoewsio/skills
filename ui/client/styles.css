@@ -368,6 +368,7 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .qcard-text { cursor: pointer; } .qcard-text a { cursor: pointer; }
 .qcard-rec { font-size: 12.5px; } .md-inline, .md-inline p { display: inline; margin: 0; }
 .qcard-chips { display: flex; flex-wrap: wrap; gap: 6px; } .chip { border-radius: 999px; }
+.qcard-answer-at { display: contents; }
 .qcard-foot { display: flex; justify-content: flex-end; }
 /* The Markdown composer: a contenteditable that keeps white space as typed;
    its height (one line to ten, then it scrolls) is set inline. */

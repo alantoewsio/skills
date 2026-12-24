@@ -7,7 +7,7 @@ import { test } from 'node:test'
 
 import { when } from './harness.ts'
 import type { Answer, Fake } from './harness.ts'
-import { idea, result, runOf, server, settled, start } from './run-driver.ts'
+import { idea, read, result, runOf, server, settled, start } from './run-driver.ts'
 import type { HarnessStatus, SkillRun, SkillRunSettings } from '../types.ts'
 
 const PR_URL = 'https://github.com/acme/app/pull/90'
@@ -215,4 +215,60 @@ test('saving only a model during a Build turn sends no Permission mode', async (
   await runOf(await start(on, { skill: 'build', idea: 42 }))
   assert.equal((await save(on, { scope: 'project', models: { claude: 'opus' } })).status, 200)
   assert.deepEqual(controlRequests(on), [])
+})
+
+test('a save that leaves the mode as it was sends the turn nothing', async () => {
+  const on = await server()
+
+  await runOf(await start(on, { skill: 'build', idea: 42 }))
+  on.programs.at(-1)?.print({ type: 'system', subtype: 'init', session_id: 'talk-1', permissionMode: 'auto' })
+
+  // Auto is the default: saving it, or clearing back to it, changes nothing.
+  for (const body of [{ claude: 'auto' }, { claude: null }, { codex: 'full-access' }]) {
+    assert.equal((await save(on, { scope: 'project', permissionModes: body })).status, 200)
+  }
+
+  assert.deepEqual(controlRequests(on), [])
+})
+
+test('a turn whose Auto start was refused is never sent Auto', async () => {
+  const on = await server()
+
+  await runOf(await start(on, { skill: 'build', idea: 42 }))
+  on.programs.at(-1)?.print({ type: 'system', subtype: 'init', session_id: 'talk-1', permissionMode: 'default' })
+  await save(on, { scope: 'project', permissionModes: { claude: 'acceptEdits' } })
+  await save(on, { scope: 'project', permissionModes: { claude: 'auto' } })
+
+  assert.deepEqual(
+    controlRequests(on).map(one => one.request.mode),
+    ['acceptEdits'],
+  )
+})
+
+test('a mode change Claude refuses mid-turn puts a note on the turn, naming what it runs in', async () => {
+  const on = await server()
+
+  await runOf(await start(on, { skill: 'build', idea: 42 }))
+  on.programs.at(-1)?.print({ type: 'system', subtype: 'init', session_id: 'talk-1', permissionMode: 'auto' })
+  await save(on, { scope: 'project', permissionModes: { claude: 'bypassPermissions' } })
+  const [sent] = controlRequests(on)
+
+  on.programs.at(-1)?.print({ type: 'control_response', response: { subtype: 'error', request_id: sent?.request_id, error: 'Cannot set permission mode to bypassPermissions: this session was not launched with --allow-dangerously-skip-permissions' } })
+
+  let run = await read(on)
+
+  for (let tries = 0; tries < 200 && run?.turns.at(-1)?.fallback === undefined; tries += 1) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+    run = await read(on)
+  }
+
+  assert.deepEqual(run?.turns.at(-1)?.fallback, {
+    mode: 'bypassPermissions',
+    used: 'auto',
+    reason: 'Cannot set permission mode to bypassPermissions: this session was not launched with --allow-dangerously-skip-permissions.',
+  })
+  // Only a refused Auto greys Auto out.
+  const all = (await (await on.get('/_/api/harnesses')).json()) as HarnessStatus[]
+
+  assert.equal(all.find(one => one.id === 'claude')?.permissionModes.choices.find(one => one.id === 'auto')?.unavailable, undefined)
 })

@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { runAction } from './actions.ts'
 import type { Deps } from './deps.ts'
-import { harnessStatuses } from './harness-list.ts'
+import { HARNESS_IDS, harnessStatuses } from './harness-list.ts'
 import { createLaunches, launchConfig, launchRefusal, parseCommand, saveCommand } from './launch.ts'
 import { projectFile, TEXT_TYPE } from './project-file.ts'
 import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
@@ -20,7 +20,7 @@ import { createRuns } from './runs.ts'
 import { parseServerChange, readServerSettings, writeServerSettings } from './server-settings.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
 import { parseUatStep, readPlan, writeStep } from './uat.ts'
-import type { HarnessId, SkillRun, UatRead } from './types.ts'
+import type { SkillRun, UatRead } from './types.ts'
 
 export const COOKIE = 'dev_skills_ui'
 
@@ -285,16 +285,19 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         const change = parseChange(await readBody(request))
 
         if (change === null) {
-          return reply(400, { error: 'Not a setting that can be saved. A model name has no spaces and can\'t start with a dash, and a Permission mode is one its harness lists, for a project only.' })
+          return reply(400, {
+            error: "Not a setting that can be saved. A model name has no spaces and can't start with a dash. A Permission mode must be one its harness lists, and is saved for a project, not the machine.",
+          })
         }
 
-        const saved = await saveSettings(entry.path, change)
-        // A Build turn at work takes a changed mode from its next tool call.
-        const changed = Object.keys(change.permissionModes) as HarnessId[]
+        const { before, after } = await saveSettings(entry.path, change)
+        // A Build turn at work takes a changed mode from its next tool call;
+        // a save that leaves a harness's mode as it was tells its turns nothing.
+        const changed = HARNESS_IDS.filter(id => after.effective.permissionModes[id] !== before.effective.permissionModes[id])
 
-        runs.setPermissionModes(entry, Object.fromEntries(changed.map(id => [id, saved.effective.permissionModes[id]])))
+        runs.setPermissionModes(entry, Object.fromEntries(changed.map(id => [id, after.effective.permissionModes[id]])))
 
-        return reply(200, saved)
+        return reply(200, after)
       }
     }
 

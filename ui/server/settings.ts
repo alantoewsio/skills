@@ -1,7 +1,8 @@
 // The Skill run settings: whether the UI may start skills, in which harness,
-// with which model, and (per project) in which Permission mode a Build runs. The machine has defaults and each project may
-// override them. They have a file of their own, because /dev-skills-ui
-// rewrites ui-settings.json (the server's address and token).
+// with which model, and (per project) in which Permission mode a Build runs.
+// The machine has defaults and each project may override them. They have a
+// file of their own, because /dev-skills-ui rewrites ui-settings.json (the
+// server's address and token).
 
 import { join } from 'node:path'
 
@@ -9,7 +10,7 @@ import type { Deps } from './deps.ts'
 import { isModel, isPermissionMode } from './harness.ts'
 import { HARNESS_IDS, harnessOf, isHarness } from './harness-list.ts'
 import { samePath } from './registry.ts'
-import type { HarnessId, SkillRunChoices, SkillRunSettings } from './types.ts'
+import type { HarnessId, PermissionModeId, SkillRunChoices, SkillRunSettings } from './types.ts'
 
 type Saved = { machine: SkillRunChoices; projects: ({ path: string } & SkillRunChoices)[] }
 type Change = {
@@ -17,7 +18,7 @@ type Change = {
   enabled?: boolean | null
   harness?: HarnessId | null
   models: Partial<Record<HarnessId, string | null>>
-  permissionModes: Partial<Record<HarnessId, string | null>>
+  permissionModes: Partial<Record<HarnessId, PermissionModeId | null>>
 }
 
 const settingsPath = (dataDir: string): string => join(dataDir, 'skill-run-settings.json')
@@ -122,7 +123,7 @@ const applied = (before: SkillRunChoices, change: Change): SkillRunChoices => ({
 export const createSettingsWriter = (deps: Deps) => {
   let last: Promise<unknown> = Promise.resolve()
 
-  const save = async (path: string, change: Change): Promise<SkillRunSettings> => {
+  const save = async (path: string, change: Change) => {
     const saved = await readSaved(deps)
     const next: Saved =
       change.scope === 'machine'
@@ -137,10 +138,11 @@ export const createSettingsWriter = (deps: Deps) => {
 
     await deps.files.write(settingsPath(deps.dataDir), `${JSON.stringify(next, null, 2)}\n`)
 
-    return viewOf(next, path)
+    return { before: viewOf(saved, path), after: viewOf(next, path) }
   }
 
-  return (path: string, change: Change): Promise<SkillRunSettings> => {
+  // The project's settings as they were just before this change, and after.
+  return (path: string, change: Change): Promise<{ before: SkillRunSettings; after: SkillRunSettings }> => {
     const mine = last.then(() => save(path, change))
 
     last = mine.catch(() => undefined)

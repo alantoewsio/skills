@@ -24,7 +24,7 @@ import { isModel } from './harness.ts'
 import type { Harness, PermissionAsk, TurnEnd, TurnEvents, TurnRequest } from './harness.ts'
 import { harnessEnv } from './programs.ts'
 import { addTokens, claudeModelUsage, claudeUsage, NO_TOKENS } from './tokens.ts'
-import type { Billing, ModeFallback, PermissionModes, RunStep, Tokens } from './types.ts'
+import type { Billing, ClaudePermissionModeId, ModeFallback, PermissionModeId, PermissionModes, RunStep, Tokens } from './types.ts'
 
 const COMMAND_TOOL = fileURLToPath(new URL('./command-tool.ts', import.meta.url))
 const SERVER = 'dev-skills'
@@ -44,17 +44,24 @@ const PERMISSION_MODES: PermissionModes = {
 }
 
 // When Claude can't use Auto (an older `claude`, or a plan, model or setup
-// without it), a Build turn runs in `default` and says why. What it said
-// last is kept, per server, for the harness's status to grey Auto out with;
-// a turn that starts in Auto again clears it. The saved choice is left alone.
-const AUTO = 'auto'
-const FALLBACK = 'default'
-const unavailable = new WeakMap<Deps, string>()
+// without it), a Build turn runs in `default` and says why. The saved choice
+// is left alone.
+const AUTO: ClaudePermissionModeId = 'auto'
+const FALLBACK: ClaudePermissionModeId = 'default'
 
 const SOME_REASON = "Claude can't use Auto with this plan, model or setup."
 
-// Whether what Claude said is about Auto, or the option that names it.
-const isAboutAuto = (said: string): boolean => /\bauto\b|--permission-mode/i.test(said)
+// Whether what Claude said is an error naming Auto as a Permission mode: the
+// option refusing `auto` (`option '--permission-mode <mode>' argument 'auto'
+// is invalid`), or Auto mode by name. Not just any line with "auto" in it.
+const isAboutAuto = (said: string): boolean => /(--permission-mode|permission mode)\b[^\n]*\bauto\b|\bauto mode\b/i.test(said)
+
+// What Claude said, as a sentence the page can show.
+const sentence = (said: string): string => {
+  const text = said.trim().replace(/\s+/g, ' ')
+
+  return text === '' ? "Claude didn't say why." : /[.!?]$/.test(text) ? text : `${text}.`
+}
 
 // Why, in words, from what Claude said. An older version refuses the option's
 // value, and lists the ones it knows (with `plan` among them), so it comes first.
@@ -69,10 +76,19 @@ const reasonOf = (said: string): string =>
           ? 'Auto has to be turned on in Claude first.'
           : SOME_REASON
 
-const modesFor = (deps: Deps): PermissionModes => {
-  const reason = unavailable.get(deps)
+// The choices, with Auto greyed out for `reason` when there is one.
+const modesFor = (reason: string | undefined): PermissionModes =>
+  reason === undefined ? PERMISSION_MODES : { ...PERMISSION_MODES, choices: PERMISSION_MODES.choices.map(one => (one.id === AUTO ? { ...one, unavailable: reason } : one)) }
 
-  return reason === undefined ? PERMISSION_MODES : { ...PERMISSION_MODES, choices: PERMISSION_MODES.choices.map(one => (one.id === AUTO ? { ...one, unavailable: reason } : one)) }
+// What `claude --version` prints, or '' when it can't be told.
+const versionOf = async (deps: Deps): Promise<string> => {
+  try {
+    const result = await deps.run(['claude', '--version'], { cwd: deps.dataDir, env: harnessEnv(deps.env) })
+
+    return result.code === 0 ? result.stdout.trim() : ''
+  } catch {
+    return ''
+  }
 }
 
 const billingOf = (status: Record<string, unknown>): Billing => {
@@ -271,6 +287,8 @@ const agentLabel = (input: Record<string, unknown>): string =>
 type Line = {
   type?: string
   request_id?: string
+  // On a control response: whether it worked, and Claude's error if not.
+  response?: { subtype?: string; request_id?: string; error?: unknown }
   request?: { subtype?: string; tool_name?: string; input?: Record<string, unknown> }
   subtype?: string
   session_id?: string
@@ -317,7 +335,11 @@ const errorOf = (last: Line | null, stderr: string, code: number): string => {
 
 // Reads the lines Claude prints, one JSON object each. A permission prompt's
 // input is kept until the user answers it.
-const createReader = (commands: readonly Command[], events: TurnEvents, onMode: (mode: string) => void = () => undefined) => {
+// `onMode`: the Permission mode the init line names. `onRefused`: Claude
+// answered one of the server's own control requests with an error.
+type ReaderHooks = { onMode?: (mode: string) => void; onRefused?: (requestId: string, error: string) => void }
+
+const createReader = (commands: readonly Command[], events: TurnEvents, { onMode = () => undefined, onRefused = () => undefined }: ReaderHooks = {}) => {
   const steps = new Map<string, RunStep>()
   const asked = new Map<string, Record<string, unknown>>()
   // The sub-agents started and not yet ended, by their tool call's id.
@@ -405,6 +427,10 @@ const createReader = (commands: readonly Command[], events: TurnEvents, onMode: 
         events.onPermission?.({ id: line.request_id, tool: line.request.tool_name ?? 'a tool', ...promptOf(input) })
       }
 
+      if (line.type === 'control_response' && line.response?.subtype === 'error' && typeof line.response.request_id === 'string') {
+        onRefused(line.response.request_id, typeof line.response.error === 'string' ? line.response.error : '')
+      }
+
       if (line.type === 'result') {
         last = line
         line.permission_denials?.forEach(denied => refuse(denied.tool_use_id))
@@ -442,154 +468,230 @@ const createReader = (commands: readonly Command[], events: TurnEvents, onMode: 
   }
 }
 
-export const claude: Harness = {
-  id: 'claude',
-  canBranch: true,
-  permissionModes: PERMISSION_MODES,
-  status: async deps => {
-    const about = {
-      id: 'claude',
-      name: 'Claude',
-      loginCommand: 'claude auth login',
-      planName: 'Claude subscription',
-      apiKeyHelp: 'If a variable such as ANTHROPIC_API_KEY holds the key, unset it and restart the UI from a new session.',
-      permissionModes: modesFor(deps),
-    } as const
-    // Without the user's setting files, as a Skill run starts it: an API key
-    // set in one of them is not what a run would be billed to.
-    const result = await deps.run(['claude', '--setting-sources', '', 'auth', 'status'], { cwd: deps.dataDir, env: harnessEnv(deps.env) })
+// Why Auto can't be used, as the last turn to try it found, with the
+// `claude --version` that found it: the status greys Auto out with it until
+// the version changes (an update may bring Auto) or a turn starts in Auto.
+type AutoMark = { reason: string; version: Promise<string> }
 
-    if (result.isNotFound) {
-      return { ...about, state: 'not-installed', billing: null }
+// The Claude harness. What it learns about Auto is its own, kept for each
+// server it serves (by that server's Deps), and gone with the server.
+export const createClaude = (): Harness => {
+  const autoMarks = new WeakMap<Deps, AutoMark>()
+
+  const markAutoUnavailable = (deps: Deps, reason: string) => {
+    autoMarks.set(deps, { reason, version: versionOf(deps) })
+  }
+
+  // The reason Auto is unavailable, once a newer claude has dropped a mark
+  // left by an older one.
+  const autoReason = async (deps: Deps): Promise<string | undefined> => {
+    const mark = autoMarks.get(deps)
+
+    if (mark === undefined) {
+      return undefined
     }
 
-    // Signed out, it exits with 1 and still prints its status. The account
-    // details in it (email, organization) go no further.
-    let status: Record<string, unknown> | null = null
+    const [then, now] = await Promise.all([mark.version, versionOf(deps)])
 
-    try {
-      status = JSON.parse(result.stdout) as Record<string, unknown> | null
-    } catch {
-      // Not a status: a version without the command, or a failure.
+    if (then !== now && autoMarks.get(deps) === mark) {
+      autoMarks.delete(deps)
     }
 
-    return status?.loggedIn === true
-      ? { ...about, state: 'signed-in', billing: billingOf(status) }
-      : { ...about, state: status?.loggedIn === false ? 'signed-out' : 'unknown', billing: null }
-  },
-  turn: (deps, request, events) => {
-    const { input } = request
-    const isOwn = request.tools === 'own'
-    // Whether the turn's program was started in Auto, once it is.
-    let isAuto = false
-    let fallback: ModeFallback | null = null
-    const fellBack = (): ModeFallback | null => fallback
+    return autoMarks.get(deps)?.reason
+  }
 
-    const fallBack = (used: string, reason: string) => {
-      if (fallback?.reason === reason) {
-        return
+  return {
+    id: 'claude',
+    canBranch: true,
+    permissionModes: PERMISSION_MODES,
+    status: async deps => {
+      // Without the user's setting files, as a Skill run starts it: an API key
+      // set in one of them is not what a run would be billed to.
+      const [result, reason] = await Promise.all([deps.run(['claude', '--setting-sources', '', 'auth', 'status'], { cwd: deps.dataDir, env: harnessEnv(deps.env) }), autoReason(deps)])
+      const about = {
+        id: 'claude',
+        name: 'Claude',
+        loginCommand: 'claude auth login',
+        planName: 'Claude subscription',
+        apiKeyHelp: 'If a variable such as ANTHROPIC_API_KEY holds the key, unset it and restart the UI from a new session.',
+        permissionModes: modesFor(reason),
+      } as const
+
+      if (result.isNotFound) {
+        return { ...about, state: 'not-installed', billing: null }
       }
 
-      fallback = { mode: AUTO, used, reason }
-      unavailable.set(deps, reason)
-      events.onFallback?.(fallback)
-    }
+      // Signed out, it exits with 1 and still prints its status. The account
+      // details in it (email, organization) go no further.
+      let status: Record<string, unknown> | null = null
 
-    const reader = createReader(request.commands, events, mode => {
-      if (!isAuto) {
-        return
+      try {
+        status = JSON.parse(result.stdout) as Record<string, unknown> | null
+      } catch {
+        // Not a status: a version without the command, or a failure.
       }
 
-      if (mode === AUTO) {
-        unavailable.delete(deps)
-      } else if (fallback === null) {
-        // Claude started in another mode by itself, and ran on in it.
-        fallBack(mode, SOME_REASON)
-      }
-    })
-    const said = 'skill' in input ? `/dev-skills:${input.skill} ${input.args}` : input.text
-    let isStopped = false
-    let program: ReturnType<Deps['stream']> | null = null
-    // The Permission mode as last set: a change before the program starts
-    // goes on its command line.
-    let permissionMode = request.permissionMode
-    let modeChanges = 0
+      return status?.loggedIn === true
+        ? { ...about, state: 'signed-in', billing: billingOf(status) }
+        : { ...about, state: status?.loggedIn === false ? 'signed-out' : 'unknown', billing: null }
+    },
+    turn: (deps, request, events) => {
+      const { input } = request
+      const isOwn = request.tools === 'own'
+      // Whether the turn's program was started in Auto, once it is.
+      let isAuto = false
+      let modeFallback: ModeFallback | null = null
+      // The Permission mode a program of the turn starts in: a change before
+      // it starts goes on its command line.
+      let startMode = request.permissionMode
+      // The one the program at work runs in, as far as the server knows.
+      let runsIn: string | undefined = startMode
+      // Each mode change sent, by its control request's id, with the mode it
+      // left, so a refused one is put back.
+      const sent = new Map<string, { mode: PermissionModeId; left: string | undefined }>()
+      let modeChanges = 0
 
-    const run = async (): Promise<TurnEnd> => {
-      const model = request.model ?? (await ownModel(deps))
-      const rules = isOwn ? await checkoutRules(deps, request.checkout) : null
-
-      if (isStopped) {
-        return { error: 'Stopped.' }
-      }
-
-      // One program of the turn, starting in `permissionMode`.
-      const once = (permissionMode: string | undefined) => {
-        const asked = permissionMode === undefined ? request : { ...request, permissionMode }
-        const started = deps.stream(isOwn ? ownArgvOf(deps, asked, model, rules) : argvOf(deps, request, model), {
-          cwd: request.cwd,
-          env: harnessEnv(deps.env),
-          // On stdin, so what the user or an Issue wrote is never on a command line.
-          input: isOwn ? `${JSON.stringify({ type: 'user', message: { role: 'user', content: said }, parent_tool_use_id: null, session_id: '' })}\n` : said,
-          onLine: line => {
-            reader.onLine(line)
-
-            // In stream-json, Claude waits for more input once it has replied.
-            if (isOwn && reader.hasReplied()) {
-              started.endInput?.()
-            }
-          },
-          keepStdinOpen: isOwn,
-        })
-
-        program = started
-
-        return started.done
-      }
-
-      isAuto = isOwn && permissionMode === AUTO
-      let { code, stderr } = await once(permissionMode)
-      const before = fellBack()
-
-      if (isAuto && !reader.hasStarted() && code !== 0 && isAboutAuto(stderr) && !isStopped) {
-        // Refused before it started, naming Auto: the turn again, in default.
-        fallBack(FALLBACK, reasonOf(stderr))
-        permissionMode = FALLBACK
-        ;({ code, stderr } = await once(FALLBACK))
-      } else if (before !== null && isAboutAuto(stderr)) {
-        // It ran on in another mode, and said why as it ended.
-        fallBack(before.used, reasonOf(stderr))
-      }
-
-      return reader.end(code, stderr)
-    }
-
-    const done = run()
-
-    return {
-      done,
-      stop: async () => {
-        isStopped = true
-        await program?.stop()
-        await done
-      },
-      permit: (id, isAllowed) => {
-        const response = reader.answer(id, isAllowed)
-
-        if (response !== null) {
-          program?.write(response)
+      const noteFallback = (next: ModeFallback) => {
+        if (modeFallback?.mode === next.mode && modeFallback.used === next.used && modeFallback.reason === next.reason) {
+          return
         }
-      },
-      ...(isOwn
-        ? {
-            // Claude Code's control request, as the Agent SDK sends it.
-            setPermissionMode: (mode: string) => {
-              permissionMode = mode
-              modeChanges += 1
-              program?.write(`${JSON.stringify({ type: 'control_request', request_id: `permission-mode-${modeChanges}`, request: { subtype: 'set_permission_mode', mode } })}\n`)
-            },
+
+        modeFallback = next
+
+        if (next.mode === AUTO) {
+          markAutoUnavailable(deps, next.reason)
+        }
+
+        events.onFallback?.(next)
+      }
+
+      const reader = createReader(request.commands, events, {
+        onMode: mode => {
+          runsIn = mode
+
+          if (!isAuto) {
+            return
           }
-        : {}),
-    }
-  },
+
+          if (mode === AUTO) {
+            autoMarks.delete(deps)
+          } else if (modeFallback === null) {
+            // Claude started in another mode by itself, and ran on in it.
+            noteFallback({ mode: AUTO, used: mode, reason: SOME_REASON })
+          }
+        },
+        onRefused: (requestId, error) => {
+          const change = sent.get(requestId)
+
+          if (change === undefined) {
+            return
+          }
+
+          sent.delete(requestId)
+          runsIn = change.left
+          noteFallback({ mode: change.mode, used: change.left ?? FALLBACK, reason: change.mode === AUTO && isAboutAuto(error) ? reasonOf(error) : sentence(error) })
+        },
+      })
+      const said = 'skill' in input ? `/dev-skills:${input.skill} ${input.args}` : input.text
+      let isStopped = false
+      let program: ReturnType<Deps['stream']> | null = null
+
+      const run = async (): Promise<TurnEnd> => {
+        const model = request.model ?? (await ownModel(deps))
+        const rules = isOwn ? await checkoutRules(deps, request.checkout) : null
+
+        if (isStopped) {
+          return { error: 'Stopped.' }
+        }
+
+        // One program of the turn, starting in `mode`.
+        const once = (mode: PermissionModeId | undefined) => {
+          const asked = mode === undefined ? request : { ...request, permissionMode: mode }
+
+          runsIn = mode
+
+          const started = deps.stream(isOwn ? ownArgvOf(deps, asked, model, rules) : argvOf(deps, request, model), {
+            cwd: request.cwd,
+            env: harnessEnv(deps.env),
+            // On stdin, so what the user or an Issue wrote is never on a command line.
+            input: isOwn ? `${JSON.stringify({ type: 'user', message: { role: 'user', content: said }, parent_tool_use_id: null, session_id: '' })}\n` : said,
+            onLine: line => {
+              reader.onLine(line)
+
+              // In stream-json, Claude waits for more input once it has replied.
+              if (isOwn && reader.hasReplied()) {
+                started.endInput?.()
+              }
+            },
+            keepStdinOpen: isOwn,
+          })
+
+          program = started
+
+          return started.done
+        }
+
+        isAuto = isOwn && startMode === AUTO
+        let { code, stderr } = await once(startMode)
+
+        if (isAuto && !reader.hasStarted() && code !== 0 && isAboutAuto(stderr) && !isStopped) {
+          // Refused before it started, naming Auto: the turn again, in default.
+          noteFallback({ mode: AUTO, used: FALLBACK, reason: reasonOf(stderr) })
+          startMode = FALLBACK
+          ;({ code, stderr } = await once(FALLBACK))
+        } else if (modeFallback !== null && modeFallback.mode === AUTO && modeFallback.reason === SOME_REASON && isAboutAuto(stderr)) {
+          // It ran on in another mode, and said why only as it ended. A
+          // reason already found is kept.
+          noteFallback({ ...modeFallback, reason: reasonOf(stderr) })
+        }
+
+        return reader.end(code, stderr)
+      }
+
+      const done = run()
+
+      return {
+        done,
+        stop: async () => {
+          isStopped = true
+          await program?.stop()
+          await done
+        },
+        permit: (id, isAllowed) => {
+          const response = reader.answer(id, isAllowed)
+
+          if (response !== null) {
+            program?.write(response)
+          }
+        },
+        ...(isOwn
+          ? {
+              // Claude Code's control request, as the Agent SDK sends it: only
+              // for a mode the program isn't in, and never Auto to one that
+              // has refused it.
+              setPermissionMode: (mode: PermissionModeId) => {
+                if (mode === AUTO && modeFallback?.mode === AUTO) {
+                  return
+                }
+
+                startMode = mode
+
+                if (program === null || mode === runsIn) {
+                  return
+                }
+
+                modeChanges += 1
+                const id = `permission-mode-${modeChanges}`
+
+                sent.set(id, { mode, left: runsIn })
+                runsIn = mode
+                program.write(`${JSON.stringify({ type: 'control_request', request_id: id, request: { subtype: 'set_permission_mode', mode } })}\n`)
+              },
+            }
+          : {}),
+      }
+    },
+  }
 }
+
+export const claude: Harness = createClaude()

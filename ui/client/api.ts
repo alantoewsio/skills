@@ -5,7 +5,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, LaunchConfig, LaunchView, MergeProblem, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, ServerSettings, SkillRun, SkillRunSettings, StageTokens, StartProblem, TurnStep, UatRead, UatResult, UnfinishedRun, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, LaunchConfig, LaunchView, MergeProblem, PermissionModeId, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, ServerSettings, SkillRun, SkillRunSettings, StageTokens, StartProblem, TurnStep, UatRead, UatResult, UnfinishedRun, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -98,7 +98,7 @@ export type SettingsChange = {
   enabled?: boolean | null
   harness?: HarnessId | null
   models?: Partial<Record<HarnessId, string | null>>
-  permissionModes?: Partial<Record<HarnessId, string | null>>
+  permissionModes?: Partial<Record<HarnessId, PermissionModeId | null>>
 }
 
 // The Skill run settings, and a way to change them. A change shows at once
@@ -169,7 +169,7 @@ export const useSettings = (slug: string) => {
               ...before.effective,
               permissionModes: Object.fromEntries(
                 Object.entries(before.effective.permissionModes).map(([id, mode]) => [id, next.permissionModes?.[id as HarnessId] ?? mode]),
-              ) as Record<HarnessId, string>,
+              ) as Record<HarnessId, PermissionModeId>,
             },
           }
     })

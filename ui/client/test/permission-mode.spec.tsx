@@ -127,13 +127,41 @@ test('when Auto is unavailable, it shows greyed out with its reason and clicking
 })
 
 test('a Build turn that fell back from Auto shows the note on the run, with the reason', async () => {
-  const turn = { ...turnOf(null, null), fallback: { mode: 'auto', used: 'default', reason: NO_AUTO } }
+  const turn = { ...turnOf(null, null), fallback: { mode: 'auto' as const, used: 'default', reason: NO_AUTO } }
 
   mount({ ...BUILDING, turns: [turn] })
   const panel = await screen.findByRole('region', { name: 'Build' })
 
-  await waitFor(() => expect(within(panel).getByRole('note')).toHaveTextContent(/Auto approval is off/))
-  expect(within(panel).getByRole('note')).toHaveTextContent(NO_AUTO)
+  await waitFor(() => expect(within(panel).getByRole('note')).toHaveTextContent(`Auto is off for this turn: ${NO_AUTO} It runs in Ask permissions instead.`))
+})
+
+test("a refused mid-turn change names the modes by the harness's labels", async () => {
+  const turn = { ...turnOf(null, null), fallback: { mode: 'bypassPermissions' as const, used: 'acceptEdits', reason: 'Claude refused it.' } }
+
+  mount({ ...BUILDING, turns: [turn] })
+  const panel = await screen.findByRole('region', { name: 'Build' })
+
+  await waitFor(() => expect(within(panel).getByRole('note')).toHaveTextContent('Bypass permissions is off for this turn: Claude refused it. It runs in Accept edits instead.'))
+})
+
+test('with both harnesses installed and none chosen, no run can start, and no Permission mode is offered', async () => {
+  api = fakeApi(null, { isCodexInstalled: true })
+  vi.stubGlobal('fetch', api.fetch)
+  render(<GroomingFlyout project={PROJECT} idea={IDEA} isStarting={false} onClose={() => undefined} />)
+  const foot = await footer()
+
+  await waitFor(() => expect(foot).toHaveTextContent('tokens'))
+  await waitFor(() => expect(api.sent.some(one => one.path === '/_/api/harnesses')).toBe(true))
+  await vi.advanceTimersByTimeAsync(50)
+  expect(within(foot).queryByRole('combobox', { name: /Permission mode/ })).not.toBeInTheDocument()
+})
+
+test("with both installed and Codex chosen, it offers Codex's choices, not the first harness listed", async () => {
+  api = fakeApi(null, { harness: 'codex', isCodexInstalled: true })
+  vi.stubGlobal('fetch', api.fetch)
+  render(<GroomingFlyout project={PROJECT} idea={IDEA} isStarting={false} onClose={() => undefined} />)
+
+  await waitFor(async () => expect(await trigger()).toHaveTextContent('Approve for me'))
 })
 
 test('a Build turn that ran in its saved mode shows no note', async () => {

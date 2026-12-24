@@ -205,22 +205,30 @@ export type HarnessId = 'claude' | 'codex'
 // What a run would be paid with. `other` is a token or a cloud provider.
 export type Billing = 'subscription' | 'api-key' | 'other'
 
+// The Permission modes each harness offers, by the ids its settings keep.
+// Claude's are the names `--permission-mode` takes.
+export type ClaudePermissionModeId = 'default' | 'acceptEdits' | 'auto' | 'bypassPermissions'
+export type CodexPermissionModeId = 'ask' | 'auto-review' | 'full-access'
+export type PermissionModeId = ClaudePermissionModeId | CodexPermissionModeId
+
 // One Permission mode a harness offers a Build run: how much it may do
 // without asking the user. `isDangerous`: it never asks, so the worktree
 // and the sandbox are the only guards (ADR 0011).
 // `unavailable`, in a harness's status: why the harness can't use it now
 // (an older version, or a plan, model or setup without it). It is shown
 // greyed out with that reason and can't be picked.
-export type PermissionModeChoice = { id: string; label: string; description: string; isDangerous: boolean; unavailable?: string }
+export type PermissionModeChoice = { id: PermissionModeId; label: string; description: string; isDangerous: boolean; unavailable?: string }
 
-// A Build turn that couldn't start in the Permission mode saved for it:
-// `mode`, the one saved; `used`, the one it ran in; `reason`, why, in words.
-// The saved choice is left as it is.
-export type ModeFallback = { mode: string; used: string; reason: string }
+// A Build turn that couldn't run in the Permission mode asked of it, when it
+// started or when the user changed it mid-turn: `mode`, the one asked;
+// `used`, the one it ran in, by the harness's own name (one it reports may be
+// none of its choices); `reason`, why, in words. The saved choice is left as
+// it is.
+export type ModeFallback = { mode: PermissionModeId; used: string; reason: string }
 
 // A harness's Permission modes, in the order shown, and the one a project
 // that saved none uses.
-export type PermissionModes = { choices: readonly PermissionModeChoice[]; default: string }
+export type PermissionModes = { choices: readonly PermissionModeChoice[]; default: PermissionModeId }
 
 // Whether a harness can be used, as its own status command tells it.
 // `unknown`: it is installed, but its answer could not be read.
@@ -244,7 +252,7 @@ export type SkillRunChoices = {
   enabled: boolean | null
   harness: HarnessId | null
   models: Record<HarnessId, string | null>
-  permissionModes: Record<HarnessId, string | null>
+  permissionModes: Record<HarnessId, PermissionModeId | null>
 }
 
 // For every project on the machine. `idleHours`: how long the server waits,
@@ -257,7 +265,7 @@ export type SkillRunSettings = {
   // What a run in this project uses. A null model is the harness's own; a
   // null harness is the one installed, which a run picks when it starts.
   // A Permission mode the project saved none of is the harness's default.
-  effective: { enabled: boolean; harness: HarnessId | null; models: Record<HarnessId, string | null>; permissionModes: Record<HarnessId, string> }
+  effective: { enabled: boolean; harness: HarnessId | null; models: Record<HarnessId, string | null>; permissionModes: Record<HarnessId, PermissionModeId> }
 }
 
 // Where a Skill run stands. `finished`, `declined` and `stopped` are final:

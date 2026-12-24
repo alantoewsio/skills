@@ -104,7 +104,11 @@ export const NO_TOKENS: StageTokens = { rounds: NONE, prototype: NONE, spec: NON
 
 // `harness` is the one Skill runs use in Settings, if one is chosen there.
 // `autoUnavailable`: why Claude can't use Auto, as its status says then.
-export const fakeApi = (initial: SkillRun | null = null, { harness = null as HarnessId | null, autoUnavailable = null as string | null } = {}) => {
+// `isCodexInstalled`: Codex is on the machine too, signed in.
+export const fakeApi = (
+  initial: SkillRun | null = null,
+  { harness = null as HarnessId | null, autoUnavailable = null as string | null, isCodexInstalled = false } = {},
+) => {
   let run = initial === null ? null : structuredClone(initial)
   // The ended runs of the chain before `run`, oldest first.
   const earlier: SkillRun[] = []
@@ -128,10 +132,12 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
 
   const handle = (method: string, path: string, body: unknown): Response => {
     if (path === '/_/api/harnesses') {
+      const listed = HARNESSES.map(one => (isCodexInstalled && one.id === 'codex' ? { ...one, state: 'signed-in' as const, billing: 'subscription' as const } : one))
+
       return json(
         autoUnavailable === null
-          ? HARNESSES
-          : HARNESSES.map(one => ({ ...one, permissionModes: { ...one.permissionModes, choices: one.permissionModes.choices.map(choice => (choice.id === 'auto' ? { ...choice, unavailable: autoUnavailable } : choice)) } })),
+          ? listed
+          : listed.map(one => ({ ...one, permissionModes: { ...one.permissionModes, choices: one.permissionModes.choices.map(choice => (choice.id === 'auto' ? { ...choice, unavailable: autoUnavailable } : choice)) } })),
       )
     }
 

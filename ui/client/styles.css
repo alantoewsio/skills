@@ -462,3 +462,16 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .uat-checks { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
 .uat-check.is-fail .badge, .uat-check.is-cancel .badge { color: var(--bad); border-color: var(--bad); }
 .uat-check.is-pass .badge { color: var(--ok); border-color: var(--ok); }
+
+/* Setup button and the Setup run's modal (#96) */
+.setup { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 10px 0; }
+.setup .notice { margin: 0; }
+.setup-run { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.stage-setup-draft .diff { margin: 8px 0; }
+.stage-setup-draft h4 { margin: 10px 0 4px; font-size: 14px; }
+.setup-commands { margin: 4px 0; padding-left: 18px; }
+.setup-commands code { white-space: pre-wrap; word-break: break-all; }
+.stage-setup-end h4 { margin: 10px 0 4px; font-size: 14px; }
+.setup-outcomes .badge { margin-left: 4px; }
+.badge-failed { color: var(--bad); border-color: var(--bad); }
+.setup-error { margin: 4px 0 6px; padding: 6px 8px; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; color: var(--bad); border-left: 2px solid var(--bad); background: none; }

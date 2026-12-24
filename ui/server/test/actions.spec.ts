@@ -231,7 +231,18 @@ test('a project without a runnable tracker doc refuses Idea writes with the reas
 
   assert.deepEqual(await act(server, 'idea.vote', { id: 9, delta: 1 }), {
     ok: false,
-    error: "The tracker doc's Read, Edit and Create lines aren't single commands. Re-run /setup-dev-skills.",
+    error: "The tracker doc's Read, Edit and Create lines aren't single commands. Re-run setup on the project's Status page.",
+  })
+  assert.deepEqual(server.ran, [])
+})
+
+test('a project without a tracker doc refuses Idea writes and points at the Status page setup', async () => {
+  const files = Object.fromEntries(Object.entries(projectFiles()).filter(([path]) => !path.endsWith('docs/agents/issue-tracker.md')))
+  const server = await fake({ files, answers: [] })
+
+  assert.deepEqual(await act(server, 'idea.vote', { id: 9, delta: 1 }), {
+    ok: false,
+    error: 'No docs/agents/issue-tracker.md in this project. Set up dev skills on the project\'s Status page.',
   })
   assert.deepEqual(server.ran, [])
 })

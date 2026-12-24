@@ -101,7 +101,7 @@ export function PrototypePanel({ run, who }: { run: SkillRun; who: string }) {
               <Page key={page.name} page={page} kept={kept} />
             ))}
           </ul>
-          <p className="muted small">Ask for changes, or reject a page, in the Side chat. Write the spec keeps every prototype you have not rejected on {prototypeBranch(run.idea)}, and the spec links them; they never merge.</p>
+          <p className="muted small">Ask for changes, or reject a page, in the Side chat. Write the spec keeps every prototype you have not rejected on {run.idea === null ? 'its branch' : prototypeBranch(run.idea)}, and the spec links them; they never merge.</p>
         </>
       )}
     </div>

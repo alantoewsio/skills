@@ -4,8 +4,12 @@
 
 import { IDEA_STATUSES } from './derive.ts'
 import { isHarness } from './harness-list.ts'
-import { PAGE_NAME } from './reply.ts'
-import { isRunnable } from './skills.ts'
+import { PAGE_NAME, TRACKERS } from './reply.ts'
+import { SETUP_WRITES } from './shared.ts'
+import { setupDraftProblem } from './setup-draft.ts'
+import { ideaOf, projectOf } from './run-files.ts'
+import type { RunAbout } from './run-files.ts'
+import { isProjectLevel, isRunnable } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
 import { isTokens, STAGES } from './tokens.ts'
 import type { RunState, SkillRun } from './types.ts'
@@ -56,9 +60,18 @@ const isAbsentOr =
     value === undefined || check(value)
 
 const isWording = shaped({ title: isAbsentOr(isText), text: isText, recommended: isText, choices: listOf(isText) })
+// A setup draft holds only what one may (setup-draft.ts), and each write of an approved one is told.
+const isSetupDraft: Check = value =>
+  shaped({ files: listOf(shaped({ path: isText, contents: isText, before: orNull(isText) })), commands: listOf(value => Array.isArray(value) && value.length > 0 && value.every(isText)) })(value) &&
+  setupDraftProblem(value as Parameters<typeof setupDraftProblem>[0]) === null
+const isSetupWrite: Check = value =>
+  shaped({ kind: one => one === 'file', path: isText, error: orNull(isText) })(value) ||
+  shaped({ kind: one => one === 'command', argv: listOf(isText), isRun: isFlag, output: orNull(isText), error: orNull(isText) })(value) ||
+  shaped({ kind: one => one === 'refused', text: isText })(value)
 const isLookup = shaped({ id: isText, label: isText, task: isAbsentOr(isText), startedAt: isDate, endedAt: orNull(isDate), error: orNull(isText), changes: isAbsentOr(isText) })
 
-const isTurnOf = (idea: number): Check => {
+// `idea` is null for a project-level run: no status change is about it.
+const isTurnOf = (idea: number | null): Check => {
   const isStatusChange = shaped({ kind: value => value === 'idea-status', idea: value => value === idea, from: orNull(isStatus), to: isStatus })
   const isDocEdit = shaped({ kind: value => value === 'doc-edit', path: isText, before: isText, after: isText })
   const isQuestion = shaped({
@@ -87,7 +100,7 @@ const isTurnOf = (idea: number): Check => {
     // Not in a file saved before edits were kept.
     edits: value => value === undefined || listOf(shaped({ at: Number.isSafeInteger, path: isText, error: orNull(isText) }))(value),
     written: orNull(value => isObject(value) && isFlag(value.isAsAccepted) && (value.idea === null ? isText(value.error) : isIdeaState(value.idea) && value.error === null)),
-    steps: listOf(shaped({ id: isText, kind: isText, text: isText, isRefused: isFlag })),
+    steps: listOf(shaped({ id: isText, kind: isText, text: isText, isRefused: isFlag, output: optional(shaped({ text: isText, isError: isFlag })) })),
     reply: orNull(
       shaped({
         message: isText,
@@ -100,12 +113,14 @@ const isTurnOf = (idea: number): Check => {
           value === null ||
           listOf(shaped({ key: isText, title: isText, body: isText, blockedBy: listOf(isText), wave: value => Number.isSafeInteger(value) && (value as number) > 0 }))(value),
         spec: value => value === undefined || value === null || shaped({ title: isText, body: isText })(value),
+        setupDraft: value => value === undefined || value === null || isSetupDraft(value),
         questions: listOf(isQuestion),
+        tracker: value => value === undefined || value === null || TRACKERS.some(one => one === value),
       }),
     ),
     error: orNull(shaped({ source: isText, message: isText })),
     prompts: optional(listOf(shaped({ id: isText, tool: isText, text: isText, said: optional(isText), edits: optional(listOf(shaped({ path: isText, before: isText, after: isText }))), askedAt: isDate, answer: value => value === null || value === 'allowed' || value === 'denied', answeredAt: orNull(isDate) }))),
-    step: value => value === undefined || value === 'tickets' || value === 'create-tickets' || value === 'spec' || value === 'create-spec' || value === 'uat-plan' || value === 'uat-failures' || value === 'fix-checks' || value === 'prototype',
+    step: value => value === undefined || value === 'tickets' || value === 'create-tickets' || value === 'spec' || value === 'create-spec' || value === 'uat-plan' || value === 'uat-failures' || value === 'fix-checks' || value === 'prototype' || value === SETUP_WRITES,
     revise: optional(isText),
     // A page's path is read from the worktree, so it is never anything but a page there.
     pages: optional(
@@ -131,15 +146,20 @@ const isTurnOf = (idea: number): Check => {
     // Neither is in a file saved before they were kept.
     tokens: value => value === undefined || isTokens(value),
     stage: value => value === undefined || STAGES.some(one => one === value),
+    setupWrites: optional(listOf(isSetupWrite)),
   })
 }
 
 const isCount = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= 0
 
-const parseRun = (run: unknown, idea: number, skills: SkillRegistry): SkillRun | null => {
+const parseRun = (run: unknown, about: RunAbout, skills: SkillRegistry): SkillRun | null => {
+  const idea = ideaOf(about)
+  const project = projectOf(about)
+  // An Idea's file holds runs of Idea entries; a project-level one's, runs of that entry alone.
+  const isSkill: Check = name => isRunnable(name, skills) && (project === null ? !isProjectLevel(skills[name]) : name === project && isProjectLevel(skills[name]))
   const isRun = shaped({
     id: isText,
-    skill: name => isRunnable(name, skills),
+    skill: isSkill,
     idea: value => value === idea,
     harness: isHarness,
     model: orNull(isText),
@@ -162,17 +182,18 @@ const parseRun = (run: unknown, idea: number, skills: SkillRegistry): SkillRun |
 const FINAL: readonly RunState[] = ['finished', 'declined', 'stopped']
 
 // An Idea's chain in a saved file's content: its latest run, and the ended
-// runs before it, oldest first. Null when it isn't a chain of `idea` with at
-// most one unfinished run, its latest. A file saved before chains were kept
-// holds the latest run alone.
-export const parseChain = (saved: unknown, idea: number, skills: SkillRegistry): { run: SkillRun; earlier: SkillRun[] } | null => {
+// runs before it, oldest first. Null when it isn't a chain of what `about`
+// names with at most one unfinished run, its latest. A file saved before
+// chains were kept holds the latest run alone, and so does a project-level
+// run's, which has no chain.
+export const parseChain = (saved: unknown, about: RunAbout, skills: SkillRegistry): { run: SkillRun; earlier: SkillRun[] } | null => {
   if (!isObject(saved) || saved.version !== 1 || !isObject(saved.run)) {
     return null
   }
 
   const given = saved.earlier ?? []
-  const run = parseRun(saved.run, idea, skills)
-  const earlier = Array.isArray(given) ? given.map(one => parseRun(one, idea, skills)) : [null]
+  const run = parseRun(saved.run, about, skills)
+  const earlier = Array.isArray(given) && (ideaOf(about) !== null || given.length === 0) ? given.map(one => parseRun(one, about, skills)) : [null]
   const isEarlierEnded = earlier.every(one => one !== null && FINAL.includes(one.state))
 
   return run === null || !isEarlierEnded ? null : { run, earlier: earlier as SkillRun[] }

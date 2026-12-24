@@ -223,7 +223,7 @@ export const when =
     prefix.every((word, index) => argv[index] === word) ? (typeof output === 'function' ? output(argv) : output) : undefined
 
 // A registered project at /repo/<name>, as the registry file holds it.
-export const registryWith = (...entries: { slug: string; path: string; owner?: string; repo?: string; lastUsedAt?: string; defaultBranch?: string }[]) =>
+export const registryWith = (...entries: { slug: string; path: string; owner?: string; repo?: string; url?: string; lastUsedAt?: string; defaultBranch?: string }[]) =>
   JSON.stringify({
     projects: entries.map(entry => ({
       owner: 'acme',

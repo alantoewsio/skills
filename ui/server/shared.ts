@@ -1,7 +1,10 @@
 // What the server and the browser client both go by. The client bundles this
-// file, so it imports types only.
+// file, so it imports types only, the command wording, which imports
+// nothing, and what a setup draft may hold, which imports only that.
 
-import type { IdeaStatus, ProposedTicket, SkillRun, SpecDraft } from './types.ts'
+import { shown } from './commands.ts'
+import { labelOf } from './setup-draft.ts'
+import type { IdeaStatus, ProposedTicket, SetupDraft, SkillRun, SpecDraft, TurnStep } from './types.ts'
 
 // The longest answer, or reply, the user may type in a Skill run.
 export const ANSWER_LENGTH = 10_000
@@ -74,6 +77,77 @@ export const specOf = (run: SkillRun): { spec: SpecDraft; at: number } | null =>
   return null
 }
 
+// The turn step that makes a Setup run's approved writes: the server writes
+// the drafted files, and the turn runs the drafted commands. Also the verb
+// Approve posts.
+export const SETUP_WRITES = 'setup-writes' satisfies TurnStep
+
+// A Setup run's draft as last revised, the turn that gave it, and whether
+// it was approved: a SETUP_WRITES turn came after it. A later Round of
+// questions sets it aside. Null when there is none.
+export const setupDraftOf = (run: SkillRun): { draft: SetupDraft; at: number; isApproved: boolean } | null => {
+  for (let at = run.turns.length - 1; at >= 0; at -= 1) {
+    const reply = run.turns[at]?.reply
+
+    if (reply?.setupDraft != null) {
+      return { draft: reply.setupDraft, at, isApproved: run.turns.slice(at + 1).some(turn => turn.step === SETUP_WRITES) }
+    }
+
+    if ((reply?.questions.length ?? 0) > 0) {
+      return null
+    }
+  }
+
+  return null
+}
+
+// What a Setup run's approved writes came to, for the list the modal ends
+// on: each file written (or why not), each label created (by `gh label
+// create` or `glab label create --name`), each other drafted command, and
+// each command the turn tried that the draft didn't hold, refused. A drafted
+// command the turn never ran is a failure too. Null until the writes turn
+// has ended.
+export type SetupEnd = {
+  files: { path: string; error: string | null }[]
+  labels: { name: string; text: string; isRun: boolean; error: string | null }[]
+  commands: { text: string; isRun: boolean; error: string | null }[]
+  refused: string[]
+  failures: number
+}
+
+export const setupEndOf = (run: SkillRun): SetupEnd | null => {
+  const turn = run.turns.findLast(one => one.step === SETUP_WRITES)
+
+  if (turn?.setupWrites === undefined || turn.endedAt === null) {
+    return null
+  }
+
+  const end: SetupEnd = { files: [], labels: [], commands: [], refused: [], failures: 0 }
+
+  for (const write of turn.setupWrites) {
+    if (write.kind === 'file') {
+      end.files.push({ path: write.path, error: write.error })
+      end.failures += write.error === null ? 0 : 1
+    } else if (write.kind === 'refused') {
+      end.refused.push(write.text)
+      end.failures += 1
+    } else {
+      const name = labelOf(write.argv)
+      const outcome = { text: shown(write.argv), isRun: write.isRun, error: write.error }
+
+      if (name === null) {
+        end.commands.push(outcome)
+      } else {
+        end.labels.push({ name, ...outcome })
+      }
+
+      end.failures += write.isRun && write.error === null ? 0 : 1
+    }
+  }
+
+  return end
+}
+
 // Where a groom run writes its prototype pages, from the worktree's root,
 // and the branch the kept ones are committed to. That branch never merges.
 export const prototypeFolder = (idea: number): string => `.scratch/prototypes/idea-${idea}`
@@ -90,14 +164,14 @@ export const prototypesOf = (run: SkillRun): Prototype[] => {
 
   run.turns.forEach((turn, at) => {
     for (const page of turn.pages ?? []) {
-      const was = pages.get(page.name)
+      const earlier = pages.get(page.name)
 
       pages.set(page.name, {
         name: page.name,
         title: page.title,
         path: page.path,
         isRejected: page.isRejected,
-        at: page.isWritten && page.error === null ? at : (was?.at ?? null),
+        at: page.isWritten && page.error === null ? at : (earlier?.at ?? null),
         error: page.error,
       })
     }

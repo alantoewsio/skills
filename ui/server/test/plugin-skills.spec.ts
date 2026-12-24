@@ -30,3 +30,9 @@ test('the registry and the stage steps name only those skills', () => {
     assert.ok((PLUGIN_SKILLS as readonly string[]).includes(name), name)
   }
 })
+
+test('Setup runs the shipped setup-dev-skills, one of those skills', () => {
+  assert.equal((SKILLS as Record<string, { skill: unknown }>).setup?.skill, 'setup-dev-skills')
+  assert.ok((PLUGIN_SKILLS as readonly string[]).includes('setup-dev-skills'))
+  assert.ok(shipped('setup-dev-skills'))
+})

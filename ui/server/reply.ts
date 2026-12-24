@@ -536,6 +536,68 @@ const GROOM_LOOKUPS: LookupFormat = {
 // Grooming's reply format. Its changes are glossary and ADR edits, any number to a Round.
 export const GROOM_REPLY: ReplyFormat = { instructions: GROOM_INSTRUCTIONS, schema: groomSchema, parse: parseGroomReply, lookups: GROOM_LOOKUPS }
 
+// ---------------------------------------------------------------- setup
+
+// A Setup run's reply (/setup-dev-skills, for the project): the skill's
+// findings in info, for the Side chat, and each section it asks about as a
+// question of a Round, with the recommended answer first. Its questions are
+// grooming's, and propose no change. Until the user approves a draft, its
+// turns only read.
+//
+// The setup draft (#97) is the next field: the file writes and commands it
+// shows in place of a Round. A note on the chosen tracker (#98) goes beside it.
+const setupSchema = (change: ChangeFormat): Record<string, unknown> => {
+  const { properties } = groomSchema(change) as unknown as Schema
+
+  return {
+    type: 'object',
+    properties: {
+      info: { ...text, description: 'Markdown: what you found in the project (its remote, existing docs, CLAUDE.md or AGENTS.md, glossary and ADR folders, release workflow) and everything else you say that is not a question. Empty when there is nothing.' },
+      isFinished: { type: 'boolean', description: 'True when the setup has nothing more to ask.' },
+      questions: { ...properties.questions, description: 'This Round: the questions the user must answer before you go on, one per section or question the skill asks. Empty when it is finished.' },
+    },
+    required: ['info', 'isFinished', 'questions'],
+    additionalProperties: false,
+  }
+}
+
+export const SETUP_INSTRUCTIONS = [
+  'You are running a skill for a page that shows the user your structured reply. They see nothing else you write, so put everything they need in it, and end every turn with it.',
+  '- Put what you found while exploring, and everything else you would say that is not a question, in info, as Markdown. Leave info empty when there is nothing to say.',
+  '- Each question the skill asks goes in questions, one item per question, never in info: each section it presents, and any other question it asks, such as which file to create or the URL of a missing remote. Give each an id (Q1, Q2 and so on, numbered on across Rounds), a short title, its full text in Markdown, the answer you recommend and every other choice the skill offers. Ask only what the skill asks: skip the sections it says to skip. The user answers each one in a later message, by its id.',
+  '- Never write, in info or anywhere else: tool narration, sub-agent hand-backs, harness notices, refused commands, and filler such as greetings or offers to help. Say what you found, not how you found it.',
+  '- When the setup is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one.',
+  '- Write nothing in this run: no file, no label, no git command that changes anything. Where the skill says to show a draft or to write, stop before it and say in info what you would write; the page does not take a draft yet.',
+  "- Commands run only through the run tool, and only the ones it lists. When one is refused, don't look for another way: go on without it, or say what is missing.",
+].join('\n')
+
+const parseSetupReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolean): RunReply | string => {
+  if (!isObject(raw) || !isText(raw.info) || typeof raw.isFinished !== 'boolean' || !Array.isArray(raw.questions)) {
+    return 'it is not in the format the page can show'
+  }
+
+  const questions = raw.questions.map(one => parseGroomQuestion(one, format))
+  const problem = questions.find(isText)
+
+  if (problem !== undefined) {
+    return problem
+  }
+
+  const ids = (questions as Question[]).map(question => question.id)
+
+  if (new Set(ids).size !== ids.length) {
+    return 'it gives two questions the same id'
+  }
+
+  if (raw.isFinished === questions.length > 0 && !(isRoundOpen && !raw.isFinished)) {
+    return raw.isFinished ? 'it says it is finished and still asks something' : 'it is neither finished nor asking anything'
+  }
+
+  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info }
+}
+
+export const SETUP_REPLY: ReplyFormat = { instructions: SETUP_INSTRUCTIONS, schema: setupSchema, parse: parseSetupReply }
+
 // ---------------------------------------------------------------- Build
 
 // Build's turns (ADR 0011) keep the harness's own tools, in a worktree of

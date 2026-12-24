@@ -16,6 +16,7 @@ const isInFlyout = (skill: string | undefined): boolean => skill === GROOM || sk
 import { go, href, useRoute } from './router.ts'
 import type { Section } from './router.ts'
 import { SettingsBlock } from './settings.tsx'
+import { SetupSection } from './setup.tsx'
 import {
   ACTIVE_IDEA,
   BranchTable,
@@ -241,6 +242,7 @@ function ProjectView({ project, section, id }: { project: Project; section: Sect
       {section === 'status' && (
         <div className="a-pad">
           <StatusBlock project={project} />
+          <SetupSection project={project} />
           <WaitingNote project={project} />
           <TestSummary project={project} />
           <ReleaseTickets project={project} onOpenPr={setOpenPr} />

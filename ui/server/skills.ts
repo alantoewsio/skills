@@ -7,7 +7,7 @@ import { join } from 'node:path'
 
 import { literal } from './commands.ts'
 import type { Command } from './commands.ts'
-import { BUILD_REPLY, CHECK_REPLY, GROOM_REPLY } from './reply.ts'
+import { BUILD_REPLY, CHECK_REPLY, GROOM_REPLY, SETUP_REPLY } from './reply.ts'
 import type { ChangeFormat, ReplyFormat } from './reply.ts'
 import { IDEA_STATUSES, implementSkill } from './derive.ts'
 import { isClosingStatus } from './shared.ts'
@@ -38,6 +38,7 @@ export const PLUGIN_SKILLS = [
   'grilling',
   'domain-modeling',
   'set-idea-status',
+  'setup-dev-skills',
 ] as const
 export type PluginSkill = (typeof PLUGIN_SKILLS)[number]
 
@@ -299,6 +300,27 @@ const toGrooming = ({ idea }: SkillTarget, state: IdeaState): StatusChange | nul
   return idea !== null && (from === 'new' || from === 'planning') ? { kind: 'idea-status', idea, from, to: 'grooming' } : null
 }
 
+// What /setup-dev-skills runs while it explores the project: its remote and
+// repo, its labels, and whether the folder is clean. Nothing here writes
+// (no `gh api`, which can): the label creates, `git init` and `git remote
+// add` it may need wait for an approved draft (#97). Files it reads with the
+// harness's own read tools.
+const setupReadCommands = (): Command[] => [
+  ['git', 'remote', '-v'],
+  ['git', 'remote', 'get-url', 'origin'],
+  ['git', 'rev-parse', '--is-inside-work-tree'],
+  ['git', 'status', '--porcelain'],
+  ['gh', 'repo', 'view'],
+  ['gh', 'repo', 'view', '--json', '<fields>'],
+  ['gh', 'label', 'list'],
+  ['gh', 'label', 'list', '--limit', '200', '--json', '<fields>'],
+  ['gh', 'label', 'list', '--search', 'idea'],
+  ['gh', 'label', 'list', '--search', 'idea', '--json', '<fields>'],
+  ['gh', 'release', 'list', '--limit', '100', '--json', '<fields>'],
+  ['glab', 'repo', 'view'],
+  ['glab', 'label', 'list'],
+]
+
 export const SKILLS = {
   check: {
     skill: 'check-idea',
@@ -351,6 +373,24 @@ export const SKILLS = {
     tools: 'own',
     // On Codex its shell can't yet run under the same guard through app-server.
     harnesses: ['claude'],
+  },
+  // /setup-dev-skills, for the project, from its Status page: the skill's
+  // questions as Rounds, its findings in the Side chat. It is the user's own
+  // slash command on Claude, so its disable-model-invocation flag doesn't
+  // stop it; Codex reads its SKILL.md.
+  setup: {
+    about: 'project',
+    skill: 'setup-dev-skills',
+    args: () => '',
+    reply: SETUP_REPLY,
+    readCommands: setupReadCommands,
+    readSkills: [],
+    change: () => NO_CHANGE,
+    writeCommands: () => [],
+    writeSkills: [],
+    startChange: () => null,
+    branch: null,
+    follows: [],
   },
 } satisfies SkillRegistry
 

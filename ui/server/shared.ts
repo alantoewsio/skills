@@ -157,11 +157,20 @@ export const prototypeBranch = (idea: number): string => `prototype/idea-${idea}
 // worktree's root. They are never committed.
 export const diagramPath = (idea: number, view: DiagramView): string => `.scratch/diagrams/idea-${idea}/${view}.html`
 
-// A groom run's diagram of `view` as last written: `at` the turn that wrote
-// its page, and the problems the page reports on its data. Null when no
-// page of that view was written.
+// A groom run's diagram of `view` as last written for the current draft
+// (the spec draft for the overlay, the board for the Issue board): `at` the
+// turn that wrote its page, the draft's own turn or a later one that fixed
+// it, and the problems the page reports on its data. Null when the draft
+// came from a turn that wrote no page of that view, as a plain re-run after
+// a visual one does: the page left from before is not the draft's.
 export const diagramOf = (run: SkillRun, view: DiagramView): (DiagramWritten & { at: number }) | null => {
-  const at = run.turns.findLastIndex(turn => turn.diagram?.view === view && turn.diagram.error === null)
+  const from = (view === 'board' ? boardOf(run) : specOf(run))?.at
+
+  if (from === undefined) {
+    return null
+  }
+
+  const at = run.turns.findLastIndex((turn, index) => index >= from && turn.diagram?.view === view && turn.diagram.error === null)
   const diagram = run.turns[at]?.diagram
 
   return diagram === undefined ? null : { ...diagram, at }

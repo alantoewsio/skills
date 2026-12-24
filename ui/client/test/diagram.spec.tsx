@@ -100,3 +100,10 @@ test('stages with no diagram show none', async () => {
   expect(within(await stage('Tickets')).queryByRole('figure')).toBeNull()
   expect(document.querySelector('iframe')).toBeNull()
 })
+
+test('a plain re-run after a visual one shows no diagram: only that of the current draft', async () => {
+  mount(...SUMMED, { ...DRAFT, diagram: written('overlay') }, { ...BOARD, diagram: written('board') }, { ...BOARD, isVisual: false }, { ...DRAFT, isVisual: false })
+
+  expect(within(await stage('Spec')).queryByRole('figure')).toBeNull()
+  expect(within(await stage('Tickets')).queryByRole('figure')).toBeNull()
+})

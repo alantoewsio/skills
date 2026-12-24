@@ -158,6 +158,31 @@ test('visual tickets write the board, beside the overlay', async () => {
   assert.equal((await page(on, 'board')).status, 200)
 })
 
+test('a plain re-run of the spec or tickets leaves the diagram of the earlier visual turn unshown', async () => {
+  const { on } = await visualSpec()
+  const draft = await endTurn(on, DRAFT)
+
+  await runOf(await verb(on, 'tickets', { id: draft.id, round: draft.turns.length, isVisual: true }))
+  const board = await endTurn(on, TICKETS)
+
+  assert.equal((await page(on, 'overlay')).status, 200)
+  assert.equal((await page(on, 'board')).status, 200)
+  await runOf(await verb(on, 'spec', { id: board.id, round: board.turns.length, isVisual: false }))
+  assert.equal(on.programs.at(-1)?.input, '/dev-skills:to-spec-idea 42')
+  const plainSpec = await endTurn(on, { ...DRAFT, diagram: null })
+
+  assert.equal((await page(on, 'overlay')).status, 404)
+  // The board is still the visual one: it still shows.
+  assert.equal((await page(on, 'board')).status, 200)
+
+  // After a plain spec, tickets run plain too.
+  await runOf(await verb(on, 'tickets', { id: plainSpec.id, round: plainSpec.turns.length, isVisual: true }))
+  assert.equal(on.programs.at(-1)?.input, '/dev-skills:to-tickets-idea 42')
+  await endTurn(on, { ...TICKETS, diagram: null })
+
+  assert.equal((await page(on, 'board')).status, 404)
+})
+
 test('data the red banner would report sends the run back to fix the JSON, once', async () => {
   const { on, worktree } = await visualSpec()
   const broken = { ...OVERLAY, delta: { components: [{ id: 'ghost', state: 'modified', note: 'Not there' }] } }

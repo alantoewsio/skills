@@ -13,6 +13,9 @@ const files = (extra: Record<string, string> = {}) => ({
 })
 
 const SAVED = `${DATA}/skill-run-settings.json`
+// The Permission modes, none saved, and what that means for a run.
+const NO_MODES = { claude: null, codex: null }
+const DEFAULT_MODES = { claude: 'auto', codex: 'auto-review' }
 
 const read = async (server: Fake, slug = 'app') => (await (await server.get(`/_/api/projects/${slug}/settings`)).json()) as SkillRunSettings
 
@@ -28,9 +31,9 @@ test('Skill runs are off, with no model chosen, until someone changes that', asy
   const server = await fake({ files: files() })
 
   assert.deepEqual(await read(server), {
-    machine: { enabled: null, harness: null, models: { claude: null, codex: null } },
-    project: { enabled: null, harness: null, models: { claude: null, codex: null } },
-    effective: { enabled: false, harness: null, models: { claude: null, codex: null } },
+    machine: { enabled: null, harness: null, models: { claude: null, codex: null }, permissionModes: NO_MODES },
+    project: { enabled: null, harness: null, models: { claude: null, codex: null }, permissionModes: NO_MODES },
+    effective: { enabled: false, harness: null, models: { claude: null, codex: null }, permissionModes: DEFAULT_MODES },
   })
   assert.equal(server.files.has(SAVED), false)
 })
@@ -40,8 +43,8 @@ test('a machine default applies to every project', async () => {
 
   await save(server, { scope: 'machine', enabled: true, models: { claude: 'opus' } })
 
-  assert.deepEqual((await read(server, 'app')).effective, { enabled: true, harness: null, models: { claude: 'opus', codex: null } })
-  assert.deepEqual((await read(server, 'notes')).effective, { enabled: true, harness: null, models: { claude: 'opus', codex: null } })
+  assert.deepEqual((await read(server, 'app')).effective, { enabled: true, harness: null, models: { claude: 'opus', codex: null }, permissionModes: DEFAULT_MODES })
+  assert.deepEqual((await read(server, 'notes')).effective, { enabled: true, harness: null, models: { claude: 'opus', codex: null }, permissionModes: DEFAULT_MODES })
 })
 
 test('a project overrides the machine, setting by setting, and only for itself', async () => {
@@ -49,11 +52,11 @@ test('a project overrides the machine, setting by setting, and only for itself',
 
   await save(server, { scope: 'machine', enabled: true, models: { claude: 'opus' } })
   await save(server, { scope: 'project', enabled: false })
-  assert.deepEqual((await read(server, 'app')).effective, { enabled: false, harness: null, models: { claude: 'opus', codex: null } })
+  assert.deepEqual((await read(server, 'app')).effective, { enabled: false, harness: null, models: { claude: 'opus', codex: null }, permissionModes: DEFAULT_MODES })
 
   await save(server, { scope: 'project', models: { claude: 'claude-sonnet-5-5' } })
-  assert.deepEqual((await read(server, 'app')).effective, { enabled: false, harness: null, models: { claude: 'claude-sonnet-5-5', codex: null } })
-  assert.deepEqual((await read(server, 'notes')).effective, { enabled: true, harness: null, models: { claude: 'opus', codex: null } })
+  assert.deepEqual((await read(server, 'app')).effective, { enabled: false, harness: null, models: { claude: 'claude-sonnet-5-5', codex: null }, permissionModes: DEFAULT_MODES })
+  assert.deepEqual((await read(server, 'notes')).effective, { enabled: true, harness: null, models: { claude: 'opus', codex: null }, permissionModes: DEFAULT_MODES })
 })
 
 test('clearing an override brings the machine default back', async () => {
@@ -64,8 +67,8 @@ test('clearing an override brings the machine default back', async () => {
 
   const cleared = await save(server, { scope: 'project', enabled: null, models: { claude: null } })
 
-  assert.deepEqual(cleared.project, { enabled: null, harness: null, models: { claude: null, codex: null } })
-  assert.deepEqual(cleared.effective, { enabled: true, harness: null, models: { claude: 'opus', codex: null } })
+  assert.deepEqual(cleared.project, { enabled: null, harness: null, models: { claude: null, codex: null }, permissionModes: NO_MODES })
+  assert.deepEqual(cleared.effective, { enabled: true, harness: null, models: { claude: 'opus', codex: null }, permissionModes: DEFAULT_MODES })
 })
 
 test("a project can go back to the harness's own model when the machine names one", async () => {
@@ -89,7 +92,7 @@ test('changes saved at the same moment all land', async () => {
     save(server, { scope: 'project', enabled: false }, 'notes'),
   ])
 
-  assert.deepEqual((await read(server)).machine, { enabled: true, harness: null, models: { claude: 'opus', codex: null } })
+  assert.deepEqual((await read(server)).machine, { enabled: true, harness: null, models: { claude: 'opus', codex: null }, permissionModes: NO_MODES })
   assert.equal((await read(server)).effective.enabled, false)
   assert.equal((await read(server, 'notes')).effective.enabled, false)
 })
@@ -121,7 +124,7 @@ test('an unreadable settings file means off', async () => {
   for (const text of ['{ not json', 'null', '{"machine":{"enabled":"yes","models":{"claude":"--flag"}},"projects":7}']) {
     const server = await fake({ files: files({ [SAVED]: text }) })
 
-    assert.deepEqual((await read(server)).effective, { enabled: false, harness: null, models: { claude: null, codex: null } })
+    assert.deepEqual((await read(server)).effective, { enabled: false, harness: null, models: { claude: null, codex: null }, permissionModes: DEFAULT_MODES })
   }
 })
 
@@ -179,7 +182,12 @@ const harnesses = async (server: Fake) => {
   return (await answer.json()) as HarnessStatus[]
 }
 
-const statusOf = async (server: Fake, id: string) => (await harnesses(server)).find(one => one.id === id)
+// Without its Permission modes, which permission-mode.spec.ts reads.
+const statusOf = async (server: Fake, id: string) => {
+  const { permissionModes: _, ...rest } = (await harnesses(server)).find(one => one.id === id) ?? {}
+
+  return rest
+}
 
 const CLAUDE = {
   id: 'claude',

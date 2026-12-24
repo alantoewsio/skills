@@ -4,7 +4,7 @@
 
 import type { Command } from './commands.ts'
 import type { Deps } from './deps.ts'
-import type { HarnessId, HarnessStatus, PromptEdit, RunStep, Tokens } from './types.ts'
+import type { HarnessId, HarnessStatus, PermissionModes, PromptEdit, RunStep, Tokens } from './types.ts'
 
 export type TurnRequest = {
   // The project's folder, or a Build's worktree.
@@ -27,6 +27,9 @@ export type TurnRequest = {
   // permission rules, and asks through `onPermission` (ADR 0011). `commands`
   // and `skills` then hold nothing back. Left out, it has only ours.
   tools?: 'own'
+  // In a turn with its own tools: the Permission mode it starts in, one of
+  // the harness's `permissionModes`.
+  permissionMode?: string
   // With 'own': the project's own folder (the main checkout a Build's
   // worktree was made from), whose permission rules the turn also keeps.
   checkout?: string
@@ -71,6 +74,8 @@ export type Harness = {
   id: HarnessId
   // Whether a turn can run on a branched copy of a conversation.
   canBranch: boolean
+  // What a Build run may be let do without asking, as the user picks it.
+  permissionModes: PermissionModes
   status: (deps: Deps) => Promise<HarnessStatus>
   turn: (deps: Deps, request: TurnRequest, events: TurnEvents) => RunningTurn
 }
@@ -79,3 +84,7 @@ export type Harness = {
 // an option. The empty string is a choice too: the harness's own setting.
 export const isModel = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= 200 && /^([a-z0-9][\w.:/@[\]-]*)?$/i.test(value)
+
+// Whether `value` is one of the Permission modes `harness` offers.
+export const isPermissionMode = (harness: Pick<Harness, 'permissionModes'>, value: unknown): value is string =>
+  harness.permissionModes.choices.some(one => one.id === value)

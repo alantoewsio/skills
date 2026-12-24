@@ -98,6 +98,7 @@ export type SettingsChange = {
   enabled?: boolean | null
   harness?: HarnessId | null
   models?: Partial<Record<HarnessId, string | null>>
+  permissionModes?: Partial<Record<HarnessId, string | null>>
 }
 
 // The Skill run settings, and a way to change them. A change shows at once
@@ -158,8 +159,17 @@ export const useSettings = (slug: string) => {
         : {
             ...before,
             [next.scope]: {
+              ...before[next.scope],
               enabled: next.enabled === undefined ? before[next.scope].enabled : next.enabled,
               models: { ...before[next.scope].models, ...next.models },
+              permissionModes: { ...before[next.scope].permissionModes, ...next.permissionModes },
+            },
+            // A Permission mode shows at once; the rest waits for the save.
+            effective: {
+              ...before.effective,
+              permissionModes: Object.fromEntries(
+                Object.entries(before.effective.permissionModes).map(([id, mode]) => [id, next.permissionModes?.[id as HarnessId] ?? mode]),
+              ) as Record<HarnessId, string>,
             },
           }
     })

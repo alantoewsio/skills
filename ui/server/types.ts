@@ -350,6 +350,10 @@ export type RunReply = {
   // server to check and write; never saved with the reply. Absent in every
   // other reply.
   model?: string
+  // A visual spec or tickets turn's diagram: the view's JSON, as text, for
+  // the server to render into a page; never saved with the reply. Absent
+  // in every other reply.
+  diagram?: string
   // Grooming's proposed tickets, given in place of a Round when the run
   // breaks the work into tickets: the board the user approves or revises.
   // A later reply's board replaces it; null or absent keeps it.
@@ -432,13 +436,22 @@ export type ProposedTicket = { key: string; title: string; body: string; blocked
 // In a Setup run, `setup-writes` makes the writes of the draft the user approved.
 // `map-architecture` maps the Architecture Model before a visual spec or
 // tickets step, which starts by itself when it ends.
-export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec' | 'uat-plan' | 'uat-failures' | 'fix-checks' | 'prototype' | 'setup-writes' | 'map-architecture'
+// `fix-diagram` sends a visual step's diagram back to be fixed, by itself,
+// when the page's checks find problems in its JSON.
+export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec' | 'uat-plan' | 'uat-failures' | 'fix-checks' | 'prototype' | 'setup-writes' | 'map-architecture' | 'fix-diagram'
 // The visual step a `map-architecture` turn maps for.
 export type MappedStep = 'spec' | 'tickets'
 // What became of the model a `map-architecture` turn gave: written to the
 // groom worktree at `path` when `problems` is empty; else dropped, each
 // problem said, the shape's or the write's.
 export type ModelWritten = { path: string; problems: string[] }
+// A diagram page's view: the change overlay, which the Spec stage shows, or
+// the Issue board, which the Tickets stage shows.
+export type DiagramView = 'overlay' | 'board'
+// What became of the diagram a turn gave: its page for `view`, rewritten in
+// the groom worktree unless `error` says why it couldn't be, and each
+// problem the page's red banner reports on its data (none when it has none).
+export type DiagramWritten = { view: DiagramView; problems: string[]; error: string | null }
 // The stages of an Idea's work, as the flyout's rail shows them.
 export type RunStage = 'rounds' | 'prototype' | 'spec' | 'tickets' | 'build' | 'uat'
 
@@ -535,7 +548,13 @@ export type RunTurn = {
   // and what became of the model it gave (absent until it ends).
   mapsFor?: MappedStep
   mapped?: ModelWritten
-  // What a `uat-failures` turn sent: the failed steps, in words.
+  // On a turn whose reply gave a diagram: what became of it.
+  diagram?: DiagramWritten
+  // On a `fix-diagram` turn: the visual step whose diagram it fixes. What
+  // it was told is in `revise`.
+  fixes?: MappedStep
+  // What a `uat-failures` turn sent: the failed steps, in words; or what a
+  // `fix-diagram` turn sent: the diagram's problems.
   revise?: string
   // After a `create-spec` turn that published the spec: the pull request of
   // the grooming's glossary and ADR edits; null when there were none.

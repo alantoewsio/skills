@@ -4,7 +4,7 @@
 
 import { shown } from './commands.ts'
 import { labelOf } from './setup-draft.ts'
-import type { IdeaStatus, ProposedTicket, SetupDraft, SkillRun, SpecDraft, TurnStep } from './types.ts'
+import type { DiagramView, DiagramWritten, IdeaStatus, ProposedTicket, SetupDraft, SkillRun, SpecDraft, TurnStep } from './types.ts'
 
 // The longest answer, or reply, the user may type in a Skill run.
 export const ANSWER_LENGTH = 10_000
@@ -152,6 +152,20 @@ export const setupEndOf = (run: SkillRun): SetupEnd | null => {
 // and the branch the kept ones are committed to. That branch never merges.
 export const prototypeFolder = (idea: number): string => `.scratch/prototypes/idea-${idea}`
 export const prototypeBranch = (idea: number): string => `prototype/idea-${idea}`
+
+// Where a groom run writes its diagram pages, one per view, from the
+// worktree's root. They are never committed.
+export const diagramPath = (idea: number, view: DiagramView): string => `.scratch/diagrams/idea-${idea}/${view}.html`
+
+// A groom run's diagram of `view` as last written: `at` the turn that wrote
+// its page, and the problems the page reports on its data. Null when no
+// page of that view was written.
+export const diagramOf = (run: SkillRun, view: DiagramView): (DiagramWritten & { at: number }) | null => {
+  const at = run.turns.findLastIndex(turn => turn.diagram?.view === view && turn.diagram.error === null)
+  const diagram = run.turns[at]?.diagram
+
+  return diagram === undefined ? null : { ...diagram, at }
+}
 
 // One prototype page of a groom run, as last given: its title, whether the
 // user rejected it, `at` the turn that last wrote its file (null when none

@@ -253,8 +253,13 @@ const groomSchema = (change: ChangeFormat): Record<string, unknown> => ({
       type: ['string', 'null'],
       description: "When you map the architecture (map-architecture): the whole Architecture Model as one JSON document, in the shape of the architecture-visuals skill's MODEL.md. Null in every other reply.",
     },
+    // JSON text too, for the same reason.
+    diagram: {
+      type: ['string', 'null'],
+      description: "When you write a visual spec or tickets (to-spec-idea-visual, to-tickets-idea-visual), or revise one, or are asked to fix its diagram: the view's whole JSON as one JSON document (view overlay with the spec, board with the tickets), in the shape of the architecture-visuals skill's MODEL.md. Null in every other reply.",
+    },
   },
-  required: ['info', 'isFinished', 'summary', 'layers', 'questions', 'tickets', 'spec', 'prototypes', 'model'],
+  required: ['info', 'isFinished', 'summary', 'layers', 'questions', 'tickets', 'spec', 'prototypes', 'model', 'diagram'],
   additionalProperties: false,
 })
 
@@ -269,6 +274,7 @@ export const GROOM_INSTRUCTIONS = [
   '- When you write the spec (to-spec), put the draft in spec, in place of quizzing the user in a Round: the title of its Issue and its whole body as it will be published. Ask no questions with it, and set isFinished false. The page shows it rendered; the user revises it through the Side chat, and then you reply with the whole revised draft. Publish nothing until a message says the user approved it. In every other reply, spec is null.',
   '- When you build prototypes (prototype), put the pages in prototypes, in place of quizzing the user in a Round: each one self-contained HTML document, its CSS and JavaScript inline, that loads nothing from anywhere else and needs no server, no build and no shell. Each has a name (lowercase words joined by hyphens, which names its file) and a title. Ask no questions with them, and set isFinished false. The page shows each one as a live thumbnail and a link; the server writes the files, so write none yourself. The user asks for changes in the Side chat: reply with the whole revised page under the same name. When they reject one, give it again with isRejected true and empty html. Starting the spec keeps every page not rejected. In every other reply, prototypes is null.',
   "- When you map the architecture (map-architecture), the page has no one to confirm the layers with: settle them yourself, from the glossary, the ADRs and the code. Put the whole Architecture Model in model, as JSON text, with mappedAt the current commit, in place of a Round: ask no questions, and set isFinished false. Render no page and write no file: the server checks the model, writes it and commits it with the grooming. In every other reply, model is null.",
+  "- When you write a visual spec or tickets (to-spec-idea-visual, to-tickets-idea-visual), where architecture-visuals says to render a page, put the view's JSON in diagram instead, as JSON text: the overlay with the spec, the board with the tickets. Render no page and write no file: the server puts it in the template, writes the page and shows it beside the draft. When you revise the spec or the tickets, give the revised diagram with them. When a message says the diagram has problems, fix the JSON and give the whole diagram again, with spec and tickets null and no questions. In every other reply, diagram is null.",
   '- When the grooming is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one, or give a summary.',
   "- Write only what a message or the run tool's commands allow in that turn. When the run's first turn lists commands that change the Idea's status, the user's click on Groom allowed that one move: make it with set-idea-status, as the skill says.",
   '- To change a glossary (GLOSSARY.md) or an ADR, propose the edit as the change of a question: the path of the file from the project root, the exact text it replaces, which must be in the file once (empty for a new file), and the text that replaces it. The user sees it as a diff; accepting it writes it, and the next message says so. Read the file again before proposing another edit of it. Write no file yourself; where the skill says to write anything else, go on without it.',
@@ -409,6 +415,8 @@ const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolea
   // The model as JSON text, or an object given in its place; the server
   // checks it, and drops it from any reply but a mapping turn's.
   const model = isText(raw.model) ? raw.model : isObject(raw.model) ? JSON.stringify(raw.model) : null
+  // The diagram the same way; the server checks it as the page does.
+  const diagram = isText(raw.diagram) ? raw.diagram : isObject(raw.diagram) ? JSON.stringify(raw.diagram) : null
 
   if (raw.summary !== undefined && raw.summary !== null && !isText(raw.summary)) {
     return 'its summary is not text'
@@ -484,6 +492,7 @@ const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolea
     ...(spec === null ? {} : { spec }),
     ...(prototypes === null ? {} : { prototypes }),
     ...(model === null ? {} : { model }),
+    ...(diagram === null ? {} : { diagram }),
   }
 }
 

@@ -18,6 +18,7 @@ import { chatGroups, isCrossLayerOf, openRound, roundsOf, runningLookups, summar
 import { OpenRound, PastRound } from './questions.tsx'
 import { href } from './router.ts'
 import { hasPrototypes, isPrototypeBusy, PrototypeHref, PrototypePanel } from './prototype.tsx'
+import { DiagramHref } from './diagram.tsx'
 import { ChatField, SideChat } from './side-chat.tsx'
 import { hasSpec, isSpecBusy, SpecPanel } from './spec.tsx'
 import { MAPPING_LABEL, mappingFor } from './mapping.tsx'
@@ -327,7 +328,7 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
   intent?: FlyoutIntent | null
   onClose: () => void
 }) {
-  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, mergeDocs, permit, merge, sendChecks, attach, attachmentHref, prototypeHref } = useIdeaRun(project.slug, idea, GROOM)
+  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, mergeDocs, permit, merge, sendChecks, attach, attachmentHref, prototypeHref, diagramHref } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
   const { data: settings, change: changeSettings } = useSettings(project.slug)
   const { trouble, isPending, during } = useDuring()
@@ -615,87 +616,89 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
         <ProjectFiles value={project.slug}>
           <ComposerFilesContext value={composerFiles}>
             <PrototypeHref value={prototypeHref}>
-              <Sections
-                saveKey={`grooming-split:${project.slug}`}
-                top={{
-                  // Each stage's main actions stay in view, pinned to the foot.
-                  hasActionBar: true,
-                  ...(stage === 'uat' && build !== null && hasUat(build)
-                    ? {
-                        title: 'UAT',
-                        body: (
-                          <>
-                            {trouble !== null && (
-                              <div className="notice" role="alert">
-                                {trouble.error}
-                                {trouble.anyway !== undefined && (
-                                  <div className="run-actions">
-                                    <Button className="btn btn-small" disabled={isPending} onClick={trouble.anyway}>
-                                      Go on anyway
-                                    </Button>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                            <UatPanel
-                              run={build}
-                              who={builder?.name ?? 'The agent'}
-                              plan={uat.plan}
-                              error={uat.error}
-                              isPending={isPending}
-                              onGenerate={() => void during(isBillingAccepted => step(build, 'uat-plan', isBillingAccepted))}
-                              onMark={(n, result, note) => void uat.mark(build, n, result, note)}
-                              onSendFailures={() => void during(isBillingAccepted => step(build, 'uat-failures', isBillingAccepted))}
-                            />
-                            <UatActions
-                              slug={project.slug}
-                              idea={idea}
-                              run={build}
-                              isPending={isPending}
-                              onMerge={() => merge(build)}
-                              onSendChecks={() => {
-                                setStage('build')
-                                void during(isBillingAccepted => sendChecks(build, isBillingAccepted))
-                              }}
-                            />
-                          </>
-                        ),
-                      }
-                    : stage === 'build' && build !== null
-                    ? {
-                        title: 'Build',
-                        body: (
-                          <>
-                            {trouble !== null && (
-                              <div className="notice" role="alert">
-                                {trouble.error}
-                              </div>
-                            )}
-                            <BuildPanel
-                              run={build}
-                              who={builder?.name ?? 'The agent'}
-                              modes={builder?.permissionModes ?? null}
-                              isPending={isPending}
-                              onPermit={(prompt, allow) => void during(() => permit(build, prompt, allow))}
-                              onRetry={() => void during(isBillingAccepted => retry(build, isBillingAccepted))}
-                            />
-                          </>
-                        ),
-                      }
-                    : isTickets
-                      ? { title: 'Tickets', body: ticketsBody }
-                      : isSpec
-                        ? { title: 'Spec', body: specBody }
-                        : isPrototype
-                          ? { title: 'Prototype', body: prototypeBody }
-                          : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }),
-                }}
-                bottom={{
-                  title: 'Side chat',
-                  body: <SideChat groups={run === null ? [] : chatGroups(run)} isEnded={run !== null && isEndedRun(run)} />,
-                  foot: <ChatField isWorking={run?.state === 'working'} isDisabled={!canSay} onSend={sayToRun} />,
-                }}
-              />
+            <DiagramHref value={diagramHref}>
+                <Sections
+                  saveKey={`grooming-split:${project.slug}`}
+                  top={{
+                    // Each stage's main actions stay in view, pinned to the foot.
+                    hasActionBar: true,
+                    ...(stage === 'uat' && build !== null && hasUat(build)
+                      ? {
+                          title: 'UAT',
+                          body: (
+                            <>
+                              {trouble !== null && (
+                                <div className="notice" role="alert">
+                                  {trouble.error}
+                                  {trouble.anyway !== undefined && (
+                                    <div className="run-actions">
+                                      <Button className="btn btn-small" disabled={isPending} onClick={trouble.anyway}>
+                                        Go on anyway
+                                      </Button>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                              <UatPanel
+                                run={build}
+                                who={builder?.name ?? 'The agent'}
+                                plan={uat.plan}
+                                error={uat.error}
+                                isPending={isPending}
+                                onGenerate={() => void during(isBillingAccepted => step(build, 'uat-plan', isBillingAccepted))}
+                                onMark={(n, result, note) => void uat.mark(build, n, result, note)}
+                                onSendFailures={() => void during(isBillingAccepted => step(build, 'uat-failures', isBillingAccepted))}
+                              />
+                              <UatActions
+                                slug={project.slug}
+                                idea={idea}
+                                run={build}
+                                isPending={isPending}
+                                onMerge={() => merge(build)}
+                                onSendChecks={() => {
+                                  setStage('build')
+                                  void during(isBillingAccepted => sendChecks(build, isBillingAccepted))
+                                }}
+                              />
+                            </>
+                          ),
+                        }
+                      : stage === 'build' && build !== null
+                      ? {
+                          title: 'Build',
+                          body: (
+                            <>
+                              {trouble !== null && (
+                                <div className="notice" role="alert">
+                                  {trouble.error}
+                                </div>
+                              )}
+                              <BuildPanel
+                                run={build}
+                                who={builder?.name ?? 'The agent'}
+                                modes={builder?.permissionModes ?? null}
+                                isPending={isPending}
+                                onPermit={(prompt, allow) => void during(() => permit(build, prompt, allow))}
+                                onRetry={() => void during(isBillingAccepted => retry(build, isBillingAccepted))}
+                              />
+                            </>
+                          ),
+                        }
+                      : isTickets
+                        ? { title: 'Tickets', body: ticketsBody }
+                        : isSpec
+                          ? { title: 'Spec', body: specBody }
+                          : isPrototype
+                            ? { title: 'Prototype', body: prototypeBody }
+                            : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }),
+                  }}
+                  bottom={{
+                    title: 'Side chat',
+                    body: <SideChat groups={run === null ? [] : chatGroups(run)} isEnded={run !== null && isEndedRun(run)} />,
+                    foot: <ChatField isWorking={run?.state === 'working'} isDisabled={!canSay} onSend={sayToRun} />,
+                  }}
+                />
+            </DiagramHref>
             </PrototypeHref>
           </ComposerFilesContext>
         </ProjectFiles>

@@ -481,6 +481,9 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .proto-grid { display: flex; flex-wrap: wrap; gap: 12px; list-style: none; margin: 8px 0; padding: 0; }
 .proto-page { display: flex; flex-direction: column; gap: 4px; }
 .proto-page.is-rejected { opacity: .6; }
+/* A visual spec's or tickets' diagram, inline at the top of its stage (#118) */
+.diagram { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 12px; }
+.diagram-frame { width: 100%; height: 420px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 
 /* UAT: Build and launch, and Merge PR (#86) */
 .launch-argv { margin: 6px 0; padding: 6px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }

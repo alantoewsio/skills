@@ -9,6 +9,7 @@ import { Field, FieldLabel } from '@ui-sdk/react/field'
 import { Textarea } from '@ui-sdk/react/textarea'
 
 import { ActionBar, Button, Markdown } from './components.tsx'
+import { DiagramFrame, fixingFor } from './diagram.tsx'
 import { DroppedModel, hasMappedFor, mappingFor } from './mapping.tsx'
 import { ANSWER_LENGTH, boardOf } from '../server/shared.ts'
 import type { ProposedTicket, SkillRun, Written } from '../server/types.ts'
@@ -47,7 +48,7 @@ export const ticketsState = (run: SkillRun): TicketsState | null => {
 
   return isWorking && last?.step === 'tickets'
     ? { kind: 'proposing' }
-    : { kind: 'board', tickets: board.tickets, isRevising: isWorking && last !== undefined && last.aside !== null }
+    : { kind: 'board', tickets: board.tickets, isRevising: isWorking && last !== undefined && (last.aside !== null || fixingFor(run) === 'tickets') }
 }
 
 // Whether the run has reached the Tickets stage.
@@ -155,7 +156,9 @@ export function TicketsPanel({ run, who, isPending, onApprove, onRevise }: { run
       : state.kind === 'creating'
         ? `${who} is creating the tickets.`
         : state.kind === 'board' && state.isRevising
-          ? `${who} is revising the tickets.`
+          ? fixingFor(run) === 'tickets'
+            ? `${who} is fixing the diagram.`
+            : `${who} is revising the tickets.`
           : null
   const canAct = state.kind === 'board' && !state.isRevising && run.state === 'waiting'
 
@@ -168,6 +171,7 @@ export function TicketsPanel({ run, who, isPending, onApprove, onRevise }: { run
         </p>
       )}
       <DroppedModel run={run} step="tickets" />
+      {state.kind !== 'proposing' && state.kind !== 'mapping' && <DiagramFrame run={run} view="board" />}
       {state.kind !== 'proposing' && state.kind !== 'mapping' && <Board tickets={state.tickets} />}
       {state.kind === 'created' && <p className="small">{writtenLine(run.idea, state.written)}</p>}
       {canAct && (

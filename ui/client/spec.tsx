@@ -6,6 +6,7 @@
 import * as React from 'react'
 
 import { ActionBar, Button, Markdown } from './components.tsx'
+import { DiagramFrame, fixingFor } from './diagram.tsx'
 import { DroppedModel, hasMappedFor, mappingFor } from './mapping.tsx'
 import { Revise } from './tickets.tsx'
 import { specOf } from '../server/shared.ts'
@@ -45,7 +46,7 @@ export const specState = (run: SkillRun): SpecState | null => {
 
   return isWorking && last?.step === 'spec'
     ? { kind: 'writing' }
-    : { kind: 'draft', spec: draft.spec, isRevising: isWorking && last !== undefined && last.aside !== null }
+    : { kind: 'draft', spec: draft.spec, isRevising: isWorking && last !== undefined && (last.aside !== null || fixingFor(run) === 'spec') }
 }
 
 // Whether the run has reached the Spec stage.
@@ -127,7 +128,9 @@ export function SpecPanel({ run, who, isPending, onApprove, onRevise, onRetryMer
       : state.kind === 'publishing'
         ? `${who} is publishing the spec.`
         : state.kind === 'draft' && state.isRevising
-          ? `${who} is revising the spec.`
+          ? fixingFor(run) === 'spec'
+            ? `${who} is fixing the diagram.`
+            : `${who} is revising the spec.`
           : null
   const canAct = state.kind === 'draft' && !state.isRevising && run.state === 'waiting'
 
@@ -140,6 +143,7 @@ export function SpecPanel({ run, who, isPending, onApprove, onRevise, onRetryMer
         </p>
       )}
       <DroppedModel run={run} step="spec" />
+      {state.kind !== 'writing' && state.kind !== 'mapping' && <DiagramFrame run={run} view="overlay" />}
       {state.kind === 'published' && (
         <>
           <p className="small">{writtenLine(run.idea, state.written)}</p>

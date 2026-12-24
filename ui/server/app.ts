@@ -13,6 +13,7 @@ import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotF
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
 import { SKILLS } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
+import { DIAGRAM_VIEWS } from './diagram.ts'
 import { PAGE_NAME } from './reply.ts'
 import { ATTACHMENT_MOST, attachmentProblem, SETUP_WRITES } from './shared.ts'
 import { parseAnswers, parseAside, parseDrafts, parsePermit, parseRetry, parseStart, parseStep } from './run-requests.ts'
@@ -400,6 +401,26 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
       if (method === 'GET' && verb === undefined) {
         return reply(200, idea === null ? await runs.readProject(entry, about) : await runs.read(entry, idea))
+      }
+
+      // A diagram page of the groom run, by its view, read-only, served as a
+      // prototype page is.
+      if (verb === 'diagrams' && parts.length === 7) {
+        if (method !== 'GET') {
+          return { ...reply(405, { error: 'A diagram page is read-only.' }), headers: { allow: 'GET' } }
+        }
+
+        const view = DIAGRAM_VIEWS.find(one => one === parts[6])
+        const page = view !== undefined && idea !== null ? await runs.diagramPage(entry, idea, view) : null
+
+        return page === null
+          ? reply(404, { error: 'No such diagram page.' })
+          : {
+              status: 200,
+              body: page,
+              type: 'text/html; charset=utf-8',
+              headers: { 'content-security-policy': PAGE_POLICY },
+            }
       }
 
       // A prototype page of the groom run, read-only. It runs its own scripts

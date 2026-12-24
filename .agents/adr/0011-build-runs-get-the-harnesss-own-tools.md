@@ -11,6 +11,7 @@
 ## Consequences
 
 - **Issue** text can be written by anyone, and Build now reads it with a shell in reach. The worktree, the harness's sandbox and the prompts shown in the UI are the guards; the server adds no command list of its own to Build.
+- How many of those prompts reach the UI is the user's **Permission mode**, picked per project in the flyout: by default Claude's `auto` and Codex's "Approve for me", which only ask about risky actions, as the harnesses' own desktop apps do. Asking about every action proved too much to build with. The user may also pick a mode that never asks (Bypass permissions, Full access), which leaves the worktree and the sandbox as the only guards; that is their choice to make, not the server's. Every Build turn of an Idea, Send checks and UAT revisions included, runs under it, along with the permission rules of the main checkout's own `.claude` settings, which the worktree lacks.
 - A Build run is started only by the user's click, never by text the agent read, as with every other write in ADR 0010.
 - On Codex, Build is unavailable until its shell can run under the same guard through `app-server`; the button says why.
 - Build is capped no further than any Skill run: an Idea has at most one unfinished run.

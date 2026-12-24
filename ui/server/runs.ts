@@ -5,7 +5,7 @@
 // second tab or the next server reads the same one.
 
 import { randomBytes, randomUUID } from 'node:crypto'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { afterBuildTurn, buildWorktree, countLines, LINES_EVERY_MS } from './build.ts'
 import type { Deps } from './deps.ts'
@@ -1662,6 +1662,20 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     })
   }
 
+  // A Permission mode saved for the project: each of its turns at work with
+  // the harness's own tools takes its harness's mode from its next tool call.
+  const setPermissionModes = (entry: Entry, modes: Partial<Record<HarnessId, string>>): void => {
+    const folder = folderOf(deps.dataDir, entry)
+
+    for (const [path, working] of live) {
+      const mode = modes[working.run.harness]
+
+      if (dirname(path) === folder && mode !== undefined) {
+        working.turn?.setPermissionMode?.(mode)
+      }
+    }
+  }
+
   // Ends every program at work, for a server that is stopping. Their runs
   // stay saved as they are, so the next server finds them interrupted.
   const close = async (): Promise<void> => {
@@ -1726,5 +1740,5 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // The UAT stage's steps, over the run engine above.
   const { uatPlan, uatFailures, merge, sendChecks } = createUatStage({ deps, inOrder, find, save, look, isReadyFor, startTurn, targetOf, entryOf, now, stepTurn })
 
-  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, spec, createSpec, mergeDocs, prototype, prototypePage, uatPlan, uatFailures, permit, merge, sendChecks, attach, attachment, close, isWorking: () => live.size > 0 }
+  return { read: view, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, spec, createSpec, mergeDocs, prototype, prototypePage, uatPlan, uatFailures, permit, setPermissionModes, merge, sendChecks, attach, attachment, close, isWorking: () => live.size > 0 }
 }

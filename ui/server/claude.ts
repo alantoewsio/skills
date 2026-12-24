@@ -439,6 +439,10 @@ export const claude: Harness = {
     const said = 'skill' in input ? `/dev-skills:${input.skill} ${input.args}` : input.text
     let isStopped = false
     let program: ReturnType<Deps['stream']> | null = null
+    // The Permission mode as last set: a change before the program starts
+    // goes on its command line.
+    let permissionMode = request.permissionMode
+    let modeChanges = 0
 
     const run = async (): Promise<TurnEnd> => {
       const model = request.model ?? (await ownModel(deps))
@@ -448,7 +452,7 @@ export const claude: Harness = {
         return { error: 'Stopped.' }
       }
 
-      const started = deps.stream(isOwn ? ownArgvOf(deps, request, model, rules) : argvOf(deps, request, model), {
+      const started = deps.stream(isOwn ? ownArgvOf(deps, { ...request, permissionMode }, model, rules) : argvOf(deps, request, model), {
         cwd: request.cwd,
         env: harnessEnv(deps.env),
         // On stdin, so what the user or an Issue wrote is never on a command line.
@@ -486,6 +490,16 @@ export const claude: Harness = {
           program?.write(response)
         }
       },
+      ...(isOwn
+        ? {
+            // Claude Code's control request, as the Agent SDK sends it.
+            setPermissionMode: (mode: string) => {
+              permissionMode = mode
+              modeChanges += 1
+              program?.write(`${JSON.stringify({ type: 'control_request', request_id: `permission-mode-${modeChanges}`, request: { subtype: 'set_permission_mode', mode } })}\n`)
+            },
+          }
+        : {}),
     }
   },
 }

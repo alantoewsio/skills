@@ -20,7 +20,7 @@ import { createRuns } from './runs.ts'
 import { parseServerChange, readServerSettings, writeServerSettings } from './server-settings.ts'
 import { createSettingsWriter, parseChange, readSettings } from './settings.ts'
 import { parseUatStep, readPlan, writeStep } from './uat.ts'
-import type { SkillRun, UatRead } from './types.ts'
+import type { HarnessId, SkillRun, UatRead } from './types.ts'
 
 export const COOKIE = 'dev_skills_ui'
 
@@ -284,7 +284,17 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       if (method === 'POST') {
         const change = parseChange(await readBody(request))
 
-        return change === null ? reply(400, { error: 'Not a setting that can be saved. A model name has no spaces and can\'t start with a dash, and a Permission mode is one its harness lists, for a project only.' }) : reply(200, await saveSettings(entry.path, change))
+        if (change === null) {
+          return reply(400, { error: 'Not a setting that can be saved. A model name has no spaces and can\'t start with a dash, and a Permission mode is one its harness lists, for a project only.' })
+        }
+
+        const saved = await saveSettings(entry.path, change)
+        // A Build turn at work takes a changed mode from its next tool call.
+        const changed = Object.keys(change.permissionModes) as HarnessId[]
+
+        runs.setPermissionModes(entry, Object.fromEntries(changed.map(id => [id, saved.effective.permissionModes[id]])))
+
+        return reply(200, saved)
       }
     }
 

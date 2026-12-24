@@ -161,3 +161,58 @@ test('the settings refuse an unknown Permission mode, another harness\'s mode, a
 
   assert.deepEqual((await settingsOf(on)).project.permissionModes, { claude: null, codex: null })
 })
+
+// Ticket #106: a change made while a Build turn runs applies from its next
+// tool call, by a control request on that turn's stdin.
+const controlRequests = (on: Fake, at = -1) =>
+  (on.programs.at(at)?.written ?? []).map(text => JSON.parse(text) as { type: string; request_id: string; request: { subtype: string; mode: string } }).filter(one => one.type === 'control_request')
+
+test('saving the Permission mode during a Build turn tells that turn\'s Claude on stdin, and the next turn starts in it', async () => {
+  const on = await built()
+
+  await runOf(await start(on, { skill: 'build', idea: 42 }))
+  on.programs.at(-1)?.print({ type: 'system', subtype: 'init', session_id: 'talk-1' })
+  assert.equal((await save(on, { scope: 'project', permissionModes: { claude: 'acceptEdits' } })).status, 200)
+
+  const [sent, ...more] = controlRequests(on)
+
+  assert.deepEqual(sent?.request, { subtype: 'set_permission_mode', mode: 'acceptEdits' })
+  assert.equal(typeof sent?.request_id, 'string')
+  assert.ok((sent?.request_id ?? '').length > 0)
+  assert.deepEqual(more, [])
+  assert.equal((await settingsOf(on)).project.permissionModes.claude, 'acceptEdits')
+
+  // The turn goes on and ends; the revise turn starts the way the user left it.
+  on.programs.at(-1)?.print(result(DONE))
+  on.programs.at(-1)?.end()
+  const run = await settled(on)
+  const count = on.programs.length
+
+  assert.equal((await on.post('/_/api/projects/app/ideas/42/run/uat-failures', { id: run.id, round: run.turns.length })).status, 200)
+  assert.equal(on.programs.length, count + 1)
+  assert.equal(modeOf(on), 'acceptEdits')
+})
+
+test('saving the Permission mode with no Build turn running writes nothing to any harness', async () => {
+  // A Build whose turn has ended.
+  const ended = await built()
+
+  await firstTurn(ended)
+  assert.equal((await save(ended, { scope: 'project', permissionModes: { claude: 'bypassPermissions' } })).status, 200)
+  assert.deepEqual(ended.programs.flatMap(one => one.written), [])
+
+  // A read-only run at work.
+  const reading = await server()
+
+  await runOf(await start(reading, { skill: 'check', idea: 42 }))
+  assert.equal((await save(reading, { scope: 'project', permissionModes: { claude: 'bypassPermissions' } })).status, 200)
+  assert.deepEqual(reading.programs.flatMap(one => one.written), [])
+})
+
+test('saving only a model during a Build turn sends no Permission mode', async () => {
+  const on = await server()
+
+  await runOf(await start(on, { skill: 'build', idea: 42 }))
+  assert.equal((await save(on, { scope: 'project', models: { claude: 'opus' } })).status, 200)
+  assert.deepEqual(controlRequests(on), [])
+})

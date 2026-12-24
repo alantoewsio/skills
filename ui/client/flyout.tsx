@@ -252,10 +252,13 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
   // Another skill's unfinished run keeps the Idea: an Idea has one at a time.
   const isOther = latest !== null && latest.skill !== GROOM && build === null && !isEndedRun(latest)
   const who = harnesses?.find(one => one.id === run?.harness)?.name ?? 'The agent'
-  const builder = harnesses?.find(one => one.id === build?.harness)?.name ?? 'The agent'
-  const cantBuild = buildUnavailable(nextHarness(settings, harnesses))
-  // The Permission mode is the project's harness's; with none settled yet, the first one listed.
-  const modeHarness = harnesses?.find(one => one.id === nextHarness(settings, harnesses)) ?? harnesses?.[0] ?? null
+  const builder = harnesses?.find(one => one.id === build?.harness)
+  // The harness a new run would start with, as the server picks it.
+  const nextRunHarness = nextHarness(settings, harnesses)
+  const cantBuild = buildUnavailable(nextRunHarness)
+  // The Permission mode is that harness's. With none settled (both installed
+  // and none chosen, or none installed) no run can start, and there is none.
+  const modeHarness = harnesses?.find(one => one.id === nextRunHarness) ?? null
   // The Build's UAT plan, read again as its turns go by.
   const uat = useUatPlan(project.slug, idea, build !== null && hasUat(build) ? `${build.turns.length}:${build.state}` : null)
 
@@ -556,7 +559,7 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
                             )}
                             <UatPanel
                               run={build}
-                              who={builder}
+                              who={builder?.name ?? 'The agent'}
                               plan={uat.plan}
                               error={uat.error}
                               isPending={isPending}
@@ -590,7 +593,8 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
                             )}
                             <BuildPanel
                               run={build}
-                              who={builder}
+                              who={builder?.name ?? 'The agent'}
+                              modes={builder?.permissionModes ?? null}
                               isPending={isPending}
                               onPermit={(prompt, allow) => void during(() => permit(build, prompt, allow))}
                               onRetry={() => void during(isBillingAccepted => retry(build, isBillingAccepted))}
@@ -616,7 +620,7 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
           </ComposerFilesContext>
         </ProjectFiles>
       </div>
-      {build !== null && isBuildGoing(build) && stage !== 'build' && <BuildBand run={build} who={builder} onShow={() => setStage('build')} />}
+      {build !== null && isBuildGoing(build) && stage !== 'build' && <BuildBand run={build} who={builder?.name ?? 'The agent'} onShow={() => setStage('build')} />}
       <TokenFooter
         tokens={tokens}
         idea={idea}

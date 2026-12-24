@@ -137,6 +137,8 @@ test('a permission prompt shows as a question, and the answer goes back to the h
   // A write shows what it writes, not only where.
   assert.deepEqual(denied.turns.at(-1)?.prompts?.[1]?.edits, [{ path: 'src/offline.ts', before: '', after: 'x' }])
   assert.equal(response.response.response.behavior, 'deny')
+  // A prompt is answered with plain allow or deny: no permission updates.
+  assert.ok(on.programs[0]?.written.every(text => !text.includes('updatedPermissions')))
   assert.match(response.response.response.message, /denied/)
 })
 

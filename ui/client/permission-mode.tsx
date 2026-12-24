@@ -8,13 +8,13 @@
 // and the keyboard and the pointer skip it.
 import { Select, SelectContent, SelectGroup, SelectGroupLabel, SelectItem, SelectItemIndicator, SelectTrigger, SelectValue } from '@ui-sdk/react/select'
 
-import type { HarnessId, HarnessStatus, SkillRunSettings } from '../server/types.ts'
+import type { HarnessId, HarnessStatus, PermissionModeId, SkillRunSettings } from '../server/types.ts'
 
 export function PermissionModeMenu({ harness, settings, onPick }: {
   // The project's harness, with the modes it offers.
   harness: HarnessStatus
   settings: SkillRunSettings
-  onPick: (harness: HarnessId, mode: string) => void
+  onPick: (harness: HarnessId, mode: PermissionModeId) => void
 }) {
   const { choices } = harness.permissionModes
   const current = settings.effective.permissionModes[harness.id]

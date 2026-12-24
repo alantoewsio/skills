@@ -25,7 +25,7 @@ import { readSettings } from './settings.ts'
 import { isAsChanged, singleStatus, SKILLS, specCommands, ticketCommands } from './skills.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
 import type { LookupRequest } from './reply.ts'
-import type { Answer, Attachment, DocsLanding, EditWritten, HarnessId, IdeaState, Lookup, PageWritten, PrototypePage, PrototypesKept, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
+import type { Answer, Attachment, DocsLanding, EditWritten, HarnessId, IdeaState, Lookup, PageWritten, PermissionModeId, PrototypePage, PrototypesKept, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
 import { ATTACHMENT_ID, withFiles } from './run-requests.ts'
 import type { AnswerRequest, AsideRequest, DraftRequest, PermitRequest, RetryRequest, StartRequest, StepRequest } from './run-requests.ts'
 import type { Plan } from './run-input.ts'
@@ -1668,7 +1668,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
   // A Permission mode saved for the project: each of its turns at work with
   // the harness's own tools takes its harness's mode from its next tool call.
-  const setPermissionModes = (entry: Entry, modes: Partial<Record<HarnessId, string>>): void => {
+  const setPermissionModes = (entry: Entry, modes: Partial<Record<HarnessId, PermissionModeId>>): void => {
     const folder = folderOf(deps.dataDir, entry)
 
     for (const [path, working] of live) {

@@ -10,7 +10,7 @@ import * as React from 'react'
 import { Button, DiffView, Markdown } from './components.tsx'
 import { editDiff, runningLookups } from './grooming.ts'
 import { AgentIndicator } from './questions.tsx'
-import type { HarnessId, HarnessStatus, PermissionPrompt, SkillRun, SkillRunSettings } from '../server/types.ts'
+import type { HarnessId, HarnessStatus, ModeFallback, PermissionModes, PermissionPrompt, SkillRun, SkillRunSettings } from '../server/types.ts'
 
 export const BUILD = 'build'
 
@@ -234,9 +234,20 @@ export function BuildBand({ run, who, onShow }: { run: SkillRun; who: string; on
   )
 }
 
-export function BuildPanel({ run, who, isPending, onPermit, onRetry }: {
+// What a turn that couldn't run in its Permission mode says, by the labels
+// of the harness's choices (or the harness's own name for a mode it lists
+// none of).
+export const fallbackNote = (fallback: ModeFallback, modes: PermissionModes | null): string => {
+  const label = (id: string) => modes?.choices.find(one => one.id === id)?.label ?? id
+
+  return `${label(fallback.mode)} is off for this turn: ${fallback.reason} It runs in ${label(fallback.used)} instead.`
+}
+
+export function BuildPanel({ run, who, modes, isPending, onPermit, onRetry }: {
   run: SkillRun
   who: string
+  // The Permission modes of the run's harness, for the fallback note.
+  modes: PermissionModes | null
   isPending: boolean
   onPermit: (prompt: string, allow: boolean) => void
   onRetry: () => void
@@ -260,7 +271,7 @@ export function BuildPanel({ run, who, isPending, onPermit, onRetry }: {
       )}
       {turn?.fallback !== undefined && (
         <p className="notice" role="note">
-          Auto approval is off for this turn: {turn.fallback.reason} It asks as Claude does by default.
+          {fallbackNote(turn.fallback, modes)}
         </p>
       )}
       {prompts.length > 0 && (

@@ -162,3 +162,59 @@ test('once a turn starts in Auto again, Auto is available again', async () => {
   assert.equal(done.turns.at(-1)?.fallback, undefined)
   assert.equal((await auto(on))?.unavailable, undefined)
 })
+
+test('Auto stays greyed out while claude is the same version, and can be picked again once claude is updated, with no restart', async () => {
+  const on = await server({ answers: [when(['claude', '--version'], '2.1.300 (Claude Code)\n')] })
+
+  await runOf(await start(on, { skill: 'build', idea: 42 }))
+  on.programs[0]?.print({ type: 'system', subtype: 'init', session_id: 'talk-1', permissionMode: 'default' }, result(DONE))
+  on.programs[0]?.end()
+  await settled(on)
+  assert.ok((await auto(on))?.unavailable)
+
+  // The user moves off Auto, so no turn starts in it to clear the mark.
+  assert.equal((await on.post('/_/api/projects/app/settings', { scope: 'project', permissionModes: { claude: 'default' } })).status, 200)
+  assert.ok((await auto(on))?.unavailable)
+
+  on.answers.unshift(when(['claude', '--version'], '2.1.400 (Claude Code)\n'))
+  assert.equal((await auto(on))?.unavailable, undefined)
+})
+
+test('an error that mentions auto but not the Permission mode is the turn\'s error, with no fallback', async () => {
+  const on = await server()
+
+  await runOf(await start(on, { skill: 'build', idea: 42 }))
+  on.programs[0]?.end({ code: 1, stderr: 'Failed to auto-update claude: the network is down.' })
+  const done = await settled(on)
+
+  assert.equal(on.programs.length, 1)
+  assert.equal(done.state, 'failed')
+  assert.equal(done.turns[0]?.fallback, undefined)
+  assert.equal((await auto(on))?.unavailable, undefined)
+})
+
+test('a switch to Auto mid-turn that Claude refuses puts the note on the turn, and what Claude says as it ends does not overwrite its reason', async () => {
+  const on = await server()
+  const save = (mode: string) => on.post('/_/api/projects/app/settings', { scope: 'project', permissionModes: { claude: mode } })
+
+  await save('acceptEdits')
+  await runOf(await start(on, { skill: 'build', idea: 42 }))
+  on.programs[0]?.print({ type: 'system', subtype: 'init', session_id: 'talk-1', permissionMode: 'acceptEdits' })
+  await save('auto')
+  const [request] = (on.programs[0]?.written ?? []).map(text => JSON.parse(text) as { request_id: string; request: { mode: string } })
+
+  assert.equal(request?.request.mode, 'auto')
+  on.programs[0]?.print({ type: 'control_response', response: { subtype: 'error', request_id: request?.request_id, error: 'Auto mode has to be turned on first: opt in with /config.' } })
+  const noted = await until(on, one => one.turns[0]?.fallback !== undefined)
+
+  assert.deepEqual({ mode: noted.turns[0]?.fallback?.mode, used: noted.turns[0]?.fallback?.used }, { mode: 'auto', used: 'acceptEdits' })
+  assert.match(noted.turns[0]?.fallback?.reason ?? '', /turned on/)
+  assert.ok((await auto(on))?.unavailable)
+
+  on.programs[0]?.print(result(DONE))
+  on.programs[0]?.end({ stderr: 'Auto mode is not available on your current plan.' })
+  const done = await settled(on)
+
+  assert.match(done.turns[0]?.fallback?.reason ?? '', /turned on/)
+  assert.equal(await saved(on), 'auto')
+})

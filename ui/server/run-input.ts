@@ -14,10 +14,10 @@ import type { SkillEntry, SkillTarget } from './skills.ts'
 import type { Answer, Attachment, Drafts, EditWritten, IdeaState, PrototypesKept, RunStage, RunTurn, Question, SkillRun, TurnStep } from './types.ts'
 
 // What the next turn answers and may do.
-export type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step' | 'revise' | 'kept'> & { writeCommands: Command[] }
+export type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step' | 'revise' | 'kept' | 'setupWrites'> & { writeCommands: Command[] }
 
 // The flyout stage a stage step's tokens count for.
-const STEP_STAGE: Record<TurnStep, RunStage> = { tickets: 'tickets', 'create-tickets': 'tickets', spec: 'spec', 'create-spec': 'spec', 'uat-plan': 'uat', 'uat-failures': 'build', 'fix-checks': 'build', prototype: 'prototype' }
+const STEP_STAGE: Record<TurnStep, RunStage> = { tickets: 'tickets', 'create-tickets': 'tickets', spec: 'spec', 'create-spec': 'spec', 'uat-plan': 'uat', 'uat-failures': 'build', 'fix-checks': 'build', prototype: 'prototype', 'setup-writes': 'rounds' }
 export const stageOfStep = (step: TurnStep): RunStage => STEP_STAGE[step]
 
 // What the spec turn is told of the prototypes kept for it: each one's
@@ -139,6 +139,22 @@ export const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Questi
               `For it, the run tool also runs these commands now, exactly as written but for that number, and no other that writes:\n\n${writeCommands.map(asListed).join('\n')}\n`,
               'You may also call the Skill tool with "set-idea-status". When the spec is published and the Idea moved, set isFinished to false and spec to null, with what was published in info, and ask nothing: the grooming goes on from there. If something fails, say what in info and publish nothing more.',
             ].join('\n'),
+    }
+  }
+
+  // Approve on a setup draft: the server wrote its files; the turn runs its commands.
+  if (step === 'setup-writes') {
+    const files = (turn.setupWrites ?? []).flatMap(write => (write.kind === 'file' ? [`- ${write.path}: ${write.error === null ? 'written' : `not written, ${write.error}`}`] : []))
+
+    return {
+      text: [
+        'The user approves the setup draft as you showed it, with no change. That is a yes to its writes, and this turn may make those and no other.',
+        files.length === 0 ? 'It writes no file.' : `The server has written its files in the project's folder, as drafted and uncommitted:\n${files.join('\n')}`,
+        writeCommands.length === 0
+          ? 'It runs no command, so nothing more is run.'
+          : `For its commands, the run tool also runs these now, exactly as written, and no other that writes. Run each once, in this order:\n\n${writeCommands.map(asListed).join('\n')}\n`,
+        'Write no file yourself, and commit nothing: no commit, branch or pull request. When the writes are done, set isFinished to true, draft to null, and ask nothing, with what was written in info. If one fails, say what in info and go on with the rest.',
+      ].join('\n'),
     }
   }
 

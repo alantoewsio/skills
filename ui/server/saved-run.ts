@@ -5,6 +5,7 @@
 import { IDEA_STATUSES } from './derive.ts'
 import { isHarness } from './harness-list.ts'
 import { PAGE_NAME } from './reply.ts'
+import { setupDraftProblem } from './setup-draft.ts'
 import type { RunAbout } from './run-files.ts'
 import { isProjectLevel, isRunnable } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
@@ -57,6 +58,14 @@ const isAbsentOr =
     value === undefined || check(value)
 
 const isWording = shaped({ title: isAbsentOr(isText), text: isText, recommended: isText, choices: listOf(isText) })
+// A setup draft holds only what one may (setup-draft.ts), and each write of an approved one is told.
+const isSetupDraft: Check = value =>
+  shaped({ files: listOf(shaped({ path: isText, contents: isText, before: orNull(isText) })), commands: listOf(value => Array.isArray(value) && value.length > 0 && value.every(isText)) })(value) &&
+  setupDraftProblem(value as Parameters<typeof setupDraftProblem>[0]) === null
+const isSetupWrite: Check = value =>
+  shaped({ kind: one => one === 'file', path: isText, error: orNull(isText) })(value) ||
+  shaped({ kind: one => one === 'command', argv: listOf(isText), isRun: isFlag, output: orNull(isText), error: orNull(isText) })(value) ||
+  shaped({ kind: one => one === 'refused', text: isText })(value)
 const isLookup = shaped({ id: isText, label: isText, task: isAbsentOr(isText), startedAt: isDate, endedAt: orNull(isDate), error: orNull(isText), changes: isAbsentOr(isText) })
 
 // `idea` is null for a project-level run: no status change is about it.
@@ -89,7 +98,7 @@ const isTurnOf = (idea: number | null): Check => {
     // Not in a file saved before edits were kept.
     edits: value => value === undefined || listOf(shaped({ at: Number.isSafeInteger, path: isText, error: orNull(isText) }))(value),
     written: orNull(value => isObject(value) && isFlag(value.isAsAccepted) && (value.idea === null ? isText(value.error) : isIdeaState(value.idea) && value.error === null)),
-    steps: listOf(shaped({ id: isText, kind: isText, text: isText, isRefused: isFlag })),
+    steps: listOf(shaped({ id: isText, kind: isText, text: isText, isRefused: isFlag, output: optional(shaped({ text: isText, isError: isFlag })) })),
     reply: orNull(
       shaped({
         message: isText,
@@ -102,12 +111,13 @@ const isTurnOf = (idea: number | null): Check => {
           value === null ||
           listOf(shaped({ key: isText, title: isText, body: isText, blockedBy: listOf(isText), wave: value => Number.isSafeInteger(value) && (value as number) > 0 }))(value),
         spec: value => value === undefined || value === null || shaped({ title: isText, body: isText })(value),
+        setupDraft: value => value === undefined || value === null || isSetupDraft(value),
         questions: listOf(isQuestion),
       }),
     ),
     error: orNull(shaped({ source: isText, message: isText })),
     prompts: optional(listOf(shaped({ id: isText, tool: isText, text: isText, said: optional(isText), edits: optional(listOf(shaped({ path: isText, before: isText, after: isText }))), askedAt: isDate, answer: value => value === null || value === 'allowed' || value === 'denied', answeredAt: orNull(isDate) }))),
-    step: value => value === undefined || value === 'tickets' || value === 'create-tickets' || value === 'spec' || value === 'create-spec' || value === 'uat-plan' || value === 'uat-failures' || value === 'fix-checks' || value === 'prototype',
+    step: value => value === undefined || value === 'tickets' || value === 'create-tickets' || value === 'spec' || value === 'create-spec' || value === 'uat-plan' || value === 'uat-failures' || value === 'fix-checks' || value === 'prototype' || value === 'setup-writes',
     revise: optional(isText),
     // A page's path is read from the worktree, so it is never anything but a page there.
     pages: optional(
@@ -133,6 +143,7 @@ const isTurnOf = (idea: number | null): Check => {
     // Neither is in a file saved before they were kept.
     tokens: value => value === undefined || isTokens(value),
     stage: value => value === undefined || STAGES.some(one => one === value),
+    setupWrites: optional(listOf(isSetupWrite)),
   })
 }
 

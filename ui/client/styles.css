@@ -467,3 +467,7 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .setup { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 10px 0; }
 .setup .notice { margin: 0; }
 .setup-run { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.stage-setup-draft .diff { margin: 8px 0; }
+.stage-setup-draft h4 { margin: 10px 0 4px; font-size: 14px; }
+.setup-commands { margin: 4px 0; padding-left: 18px; }
+.setup-commands code { white-space: pre-wrap; word-break: break-all; }

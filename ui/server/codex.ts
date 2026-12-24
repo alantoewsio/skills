@@ -335,9 +335,15 @@ export const codex: Harness = {
       if (tool === TOOL_NAME) {
         const listed = runListed(request.commands, input.argv, { cwd: request.cwd, env, signal: over.signal })
 
-        step({ id, kind: 'command', text: shown(Array.isArray(input.argv) ? input.argv : [JSON.stringify(input)]), isRefused: listed.isRefused })
+        const told: RunStep = { id, kind: 'command', text: shown(Array.isArray(input.argv) ? input.argv : [JSON.stringify(input)]), isRefused: listed.isRefused }
 
-        return listed.result
+        step(told)
+        const printed = await listed.result
+
+        // What it printed, once it has ended.
+        step({ ...told, output: printed })
+
+        return printed
       }
 
       if (tool === READ_TOOL) {

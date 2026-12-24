@@ -12,6 +12,7 @@ import { RunRounds, Sections, StopButton, TroubleNotice, useDuring } from './fly
 import type { StopWording } from './flyout.tsx'
 import { chatGroups, openRound, roundsOf } from './grooming.ts'
 import { isEndedRun } from './next-steps.tsx'
+import { SetupDraftPanel, setupDraftState } from './setup-draft.tsx'
 import { ChatField, SideChat } from './side-chat.tsx'
 import { fmtTokens } from './token-footer.tsx'
 import type { Attachment, Drafts, Project, SkillRun, Tokens } from '../server/types.ts'
@@ -119,13 +120,15 @@ function SetupRunView({ project, setup, trouble, isPending, during }: {
   isPending: boolean
   during: ReturnType<typeof useDuring>['during']
 }) {
-  const { run, tokens, isLoaded, stop, retry, answer, draft, say, attach, attachmentHref } = setup
+  const { run, tokens, isLoaded, stop, retry, answer, draft, say, step, attach, attachmentHref } = setup
   const { data: harnesses } = useHarnesses()
   // The open Round's drafts as they are now, for the Side chat to save.
   const given = React.useRef<Drafts | null>(null)
   const who = harnesses?.find(one => one.id === run?.harness)?.name ?? 'The agent'
   const open = run === null ? undefined : openRound(run)
-  const line = run === null ? null : stateLine(run, who)
+  // The draft's own line says what happens to it.
+  const drafted = run === null ? null : setupDraftState(run)
+  const line = run === null || drafted?.kind === 'writing' || (drafted?.kind === 'draft' && drafted.isRevising) ? null : stateLine(run, who)
   const canRetry = run?.state === 'interrupted' || run?.state === 'failed'
   const canSay = run?.state === 'waiting' || run?.state === 'working'
   const composerFiles = run === null || isEndedRun(run) ? null : { attach: (file: File) => attach(run, file), hrefOf: (file: Attachment) => attachmentHref(run, file) }
@@ -167,6 +170,16 @@ function SetupRunView({ project, setup, trouble, isPending, during }: {
               return answer(run, answers, isBillingAccepted)
             })
           }
+        />
+      )}
+      {run !== null && (
+        <SetupDraftPanel
+          run={run}
+          path={project.path}
+          who={who}
+          isPending={isPending}
+          onApprove={() => void during(isBillingAccepted => step(run, 'setup-writes', isBillingAccepted))}
+          onRevise={text => void sayToRun(text)}
         />
       )}
       {line !== null && (

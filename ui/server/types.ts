@@ -319,7 +319,29 @@ export type RunReply = {
   // rejected in the Side chat. The server writes each page to the groom
   // worktree and keeps only `RunTurn.pages`: a saved reply holds no page.
   prototypes?: PrototypePage[] | null
+  // A Setup run's draft (#97), given in place of a Round: the files it would
+  // write and the commands it would run. A later reply's draft replaces it
+  // whole; null or absent keeps it.
+  setupDraft?: SetupDraft | null
 }
+
+// One file a setup draft writes: its path from the project root, its full
+// new contents, and the file as it was when the draft came (null: there was
+// none), which the server read so the page can show the diff. Line endings
+// are `\n` in both.
+export type SetupFile = { path: string; contents: string; before: string | null }
+
+// A setup draft: its file writes, and its commands, each word for word.
+export type SetupDraft = { files: SetupFile[]; commands: string[][] }
+
+// What became of one write of an approved setup draft: a file the server
+// wrote (or why it couldn't), a drafted command (whether the turn ran it,
+// what it printed, and its error when it failed), or a command the turn
+// tried that the draft didn't hold, refused.
+export type SetupWrite =
+  | { kind: 'file'; path: string; error: string | null }
+  | { kind: 'command'; argv: string[]; isRun: boolean; output: string | null; error: string | null }
+  | { kind: 'refused'; text: string }
 
 // One self-contained prototype page as a reply gives it: its file name
 // (`name`.html), its title, and its HTML in full; empty HTML leaves the page
@@ -358,7 +380,8 @@ export type ProposedTicket = { key: string; title: string; body: string; blocked
 // `uat-plan` writes the UAT plan, `uat-failures` sends the steps that
 // failed back to be fixed, and `fix-checks` fixes its pull request's
 // failing checks (#86); in a groom run, `prototype` builds prototype pages.
-export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec' | 'uat-plan' | 'uat-failures' | 'fix-checks' | 'prototype'
+// In a Setup run, `setup-writes` makes the writes of the draft the user approved.
+export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec' | 'uat-plan' | 'uat-failures' | 'fix-checks' | 'prototype' | 'setup-writes'
 // The stages of an Idea's work, as the flyout's rail shows them.
 export type RunStage = 'rounds' | 'prototype' | 'spec' | 'tickets' | 'build' | 'uat'
 
@@ -369,7 +392,9 @@ export type Tokens = { input: number; output: number; cacheRead: number }
 export type StageTokens = Record<RunStage, Tokens>
 
 // One thing the agent did: a command, a file it read, or a line it wrote.
-export type RunStep = { id: string; kind: 'command' | 'tool' | 'note'; text: string; isRefused: boolean }
+// A command's `output` is what it printed, once it has ended, as far as the
+// harness tells it; not in a file saved before it was kept.
+export type RunStep = { id: string; kind: 'command' | 'tool' | 'note'; text: string; isRefused: boolean; output?: { text: string; isError: boolean } }
 
 // `harness`: the program failed, in its own words. `reply`: it answered, but
 // not in the reply format.
@@ -461,6 +486,9 @@ export type RunTurn = {
   tokens?: Tokens
   // The stage the turn's tokens count for, when it isn't its skill's own.
   stage?: RunStage
+  // On a `setup-writes` turn: what became of each write of the approved
+  // draft, files first, then its commands, then any refused.
+  setupWrites?: SetupWrite[]
 }
 
 // One write a permission prompt would allow: the text of `path` it would

@@ -2,7 +2,8 @@
 // names its own in skills.ts; this file holds Check's and grooming's. The server adds the
 // format when it starts a turn; no skill knows about it.
 
-import type { Change, PrototypePage, ProposedTicket, Question, RunReply, SpecDraft } from './types.ts'
+import { setupDraftProblem } from './setup-draft.ts'
+import type { Change, PrototypePage, ProposedTicket, Question, RunReply, SetupDraft, SpecDraft } from './types.ts'
 
 // What a skill's proposals look like as data, and how to check one.
 export type ChangeFormat = {
@@ -544,8 +545,9 @@ export const GROOM_REPLY: ReplyFormat = { instructions: GROOM_INSTRUCTIONS, sche
 // grooming's, and propose no change. Until the user approves a draft, its
 // turns only read.
 //
-// The setup draft (#97) is the next field: the file writes and commands it
-// shows in place of a Round. A note on the chosen tracker (#98) goes beside it.
+// The setup draft (#97) is the file writes and commands it shows in place of
+// a Round: what the user approves, or revises through the Side chat. A note
+// on the chosen tracker (#98) goes beside it.
 const setupSchema = (change: ChangeFormat): Record<string, unknown> => {
   const { properties } = groomSchema(change) as unknown as Schema
 
@@ -554,9 +556,32 @@ const setupSchema = (change: ChangeFormat): Record<string, unknown> => {
     properties: {
       info: { ...text, description: 'Markdown: what you found in the project (its remote, existing docs, CLAUDE.md or AGENTS.md, glossary and ADR folders, release workflow) and everything else you say that is not a question. Empty when there is nothing.' },
       isFinished: { type: 'boolean', description: 'True when the setup has nothing more to ask.' },
-      questions: { ...properties.questions, description: 'This Round: the questions the user must answer before you go on, one per section or question the skill asks. Empty when it is finished.' },
+      questions: { ...properties.questions, description: 'This Round: the questions the user must answer before you go on, one per section or question the skill asks. Empty when it is finished, and when you give a draft.' },
+      draft: {
+        anyOf: [
+          { type: 'null' },
+          {
+            type: 'object',
+            description: 'The draft the skill shows before it writes: every file it would write and every command it would run. Null when you ask questions or are finished.',
+            properties: {
+              files: {
+                type: 'array',
+                description: 'Each file to write: its path from the project root, with forward slashes, and its full new contents.',
+                items: { type: 'object', properties: { path: text, contents: text }, required: ['path', 'contents'], additionalProperties: false },
+              },
+              commands: {
+                type: 'array',
+                description: 'Each command to run, in order, one word per item, without quotes.',
+                items: { type: 'array', items: text },
+              },
+            },
+            required: ['files', 'commands'],
+            additionalProperties: false,
+          },
+        ],
+      },
     },
-    required: ['info', 'isFinished', 'questions'],
+    required: ['info', 'isFinished', 'questions', 'draft'],
     additionalProperties: false,
   }
 }
@@ -567,7 +592,9 @@ export const SETUP_INSTRUCTIONS = [
   '- Each question the skill asks goes in questions, one item per question, never in info: each section it presents, and any other question it asks, such as which file to create or the URL of a missing remote. Give each an id (Q1, Q2 and so on, numbered on across Rounds), a short title, its full text in Markdown, the answer you recommend and every other choice the skill offers. Ask only what the skill asks: skip the sections it says to skip. The user answers each one in a later message, by its id.',
   '- Never write, in info or anywhere else: tool narration, sub-agent hand-backs, harness notices, refused commands, and filler such as greetings or offers to help. Say what you found, not how you found it.',
   '- When the setup is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one.',
-  '- Write nothing in this run: no file, no label, no git command that changes anything. Where the skill says to show a draft or to write, stop before it and say in info what you would write; the page does not take a draft yet.',
+  '- Write nothing yourself: no file, no label, no git command that changes anything. Where the skill says to show a draft, give it in draft, in place of a Round: set isFinished to false, ask no questions, and say in info what it does. Give every file in full, as it will be, never a part or a diff, and every command word for word. Leave draft null otherwise.',
+  '- A draft may only write docs/agents/issue-tracker.md, docs/agents/domain.md, docs/agents/triage-labels.md, the root CLAUDE.md or AGENTS.md (one of them), files directly in .github/workflows/, and .github/scripts/sync-shipped.mjs. Its commands may only be git mv CONTEXT.md GLOSSARY.md, git mv CONTEXT-MAP.md GLOSSARY-MAP.md, gh label create <name>, glab label create --name <name>, git init, and git remote add origin <url>. A draft holding anything else is refused.',
+  '- When the user asks for changes to the draft, give the whole draft again, revised. The user approves it on the page; then you are told what was written and which commands to run.',
   "- Commands run only through the run tool, and only the ones it lists. When one is refused, don't look for another way: go on without it, or say what is missing.",
 ].join('\n')
 
@@ -589,11 +616,41 @@ const parseSetupReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolea
     return 'it gives two questions the same id'
   }
 
-  if (raw.isFinished === questions.length > 0 && !(isRoundOpen && !raw.isFinished)) {
+  const draft = parseSetupDraft(raw.draft)
+
+  if (typeof draft === 'string') {
+    return draft
+  }
+
+  if (draft !== null && (questions.length > 0 || raw.isFinished)) {
+    return questions.length > 0 ? 'it gives a draft and questions together' : 'it gives a draft and says it is finished'
+  }
+
+  if (draft === null && raw.isFinished === questions.length > 0 && !(isRoundOpen && !raw.isFinished)) {
     return raw.isFinished ? 'it says it is finished and still asks something' : 'it is neither finished nor asking anything'
   }
 
-  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info }
+  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info, ...(draft === null ? {} : { setupDraft: draft }) }
+}
+
+// A reply's setup draft, checked against what a draft may hold; its files'
+// `before` is read by the server afterwards. Null when it gives none.
+const parseSetupDraft = (raw: unknown): SetupDraft | null | string => {
+  if (raw === null || raw === undefined) {
+    return null
+  }
+
+  const isFile = (one: unknown): one is { path: string; contents: string } => isObject(one) && isText(one.path) && isText(one.contents)
+  const isCommand = (one: unknown): one is string[] => Array.isArray(one) && one.length > 0 && one.every(isText)
+
+  if (!isObject(raw) || !Array.isArray(raw.files) || !Array.isArray(raw.commands) || !raw.files.every(isFile) || !raw.commands.every(isCommand)) {
+    return 'its draft is not in the format the page can show'
+  }
+
+  const files = raw.files.map(({ path, contents }) => ({ path, contents: contents.replaceAll('\r\n', '\n'), before: null }))
+  const commands = raw.commands.map(command => [...command])
+
+  return setupDraftProblem({ files, commands }) ?? { files, commands }
 }
 
 export const SETUP_REPLY: ReplyFormat = { instructions: SETUP_INSTRUCTIONS, schema: setupSchema, parse: parseSetupReply }

@@ -173,7 +173,7 @@ const argvOf = (deps: Deps, request: TurnRequest, model: string | null): string[
   ...(request.conversation !== null && request.isBranch === true ? ['--fork-session'] : []),
 ]
 
-type Block = { type?: string; id?: string; name?: string; text?: string; input?: Record<string, unknown>; tool_use_id?: string; is_error?: boolean }
+type Block = { type?: string; id?: string; name?: string; text?: string; input?: Record<string, unknown>; tool_use_id?: string; is_error?: boolean; content?: unknown }
 
 // The tools that start a sub-agent: Claude Code's Task, named Agent since.
 const AGENT_TOOLS = new Set(['Task', 'Agent'])
@@ -218,6 +218,14 @@ const stepOf = (block: Block, commands: readonly Command[]): RunStep | null => {
 
   return { id, kind: 'tool', text: `${block.name} ${what}`.trim(), isRefused: false }
 }
+
+// A tool result's text: given as a string, or as text blocks.
+const resultText = (content: unknown): string =>
+  typeof content === 'string'
+    ? content
+    : Array.isArray(content)
+      ? content.flatMap(one => (typeof one === 'object' && one !== null && typeof (one as Block).text === 'string' ? [(one as Block).text as string] : [])).join('\n')
+      : ''
 
 const errorOf = (last: Line | null, stderr: string, code: number): string => {
   const said = [last?.result, ...(Array.isArray(last?.errors) ? last.errors : [])].filter(one => typeof one === 'string' && one.trim() !== '')
@@ -290,11 +298,21 @@ const createReader = (commands: readonly Command[], events: TurnEvents) => {
         }
       }
 
-      // A sub-agent ends with its tool call's result.
+      // A sub-agent ends with its tool call's result, and a command's result
+      // is what it printed.
       if (line.type === 'user' && Array.isArray(line.message?.content)) {
         for (const block of line.message.content) {
           if (block.type === 'tool_result' && typeof block.tool_use_id === 'string' && agents.delete(block.tool_use_id)) {
             events.onAgent?.({ id: block.tool_use_id, label: '', isRunning: false })
+          }
+
+          const step = block.type === 'tool_result' ? steps.get(block.tool_use_id ?? '') : undefined
+
+          if (step?.kind === 'command') {
+            const printed = { ...step, output: { text: resultText(block.content), isError: block.is_error === true } }
+
+            steps.set(step.id, printed)
+            events.onStep(printed)
           }
         }
       }

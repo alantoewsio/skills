@@ -470,6 +470,19 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
       }
 
+      // Approve on a Setup run's draft: the server writes its files, and one turn runs its commands.
+      if (method === 'POST' && verb === 'setup-writes' && idea === null) {
+        const given = parseStep(await readBody(request))
+
+        if (given === null) {
+          return reply(400, { error: 'Approve names the run and its Round, and whether you agree to a run billed to an API key.' })
+        }
+
+        const run = await runs.approveSetup(entry, about, given)
+
+        return run === null || run === 'stale' ? noLonger(run) : 'reason' in run ? reply(409, run) : reply(200, { run })
+      }
+
       if (method === 'POST' && verb === 'permit' && idea !== null) {
         const given = parsePermit(await readBody(request))
 

@@ -33,7 +33,7 @@ export const worktreeOf = (dataDir: string, entry: Entry, branch: string): strin
 
 // `text` with the line endings of `file`: git on Windows (core.autocrlf)
 // checks a file out with CRLF, while the agent writes `\n`.
-const withEndings = (text: string, file: string): string => {
+export const withEndings = (text: string, file: string): string => {
   const lines = text.replaceAll('\r\n', '\n')
 
   return file.includes('\r\n') ? lines.replaceAll('\n', '\r\n') : lines

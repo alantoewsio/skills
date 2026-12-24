@@ -21,10 +21,13 @@ import type { FoundIdea } from './project.ts'
 import { repoOf } from './registry.ts'
 import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
-import { attachmentProblem, attachmentType, boardOf, isImageType, prototypeBranch, prototypeFolder, prototypesOf, specOf } from './shared.ts'
+import { attachmentProblem, attachmentType, boardOf, isImageType, prototypeBranch, prototypeFolder, prototypesOf, setupDraftOf, specOf } from './shared.ts'
+import { setupDraftProblem } from './setup-draft.ts'
+import { afterTurn, withBefore, writeDraft } from './setup-writes.ts'
 import { addTokens, NO_TOKENS, stageTokens } from './tokens.ts'
 import { readSettings } from './settings.ts'
 import { isAsChanged, isProjectLevel, NO_CHANGE, singleStatus, SKILLS, specCommands, ticketCommands } from './skills.ts'
+import { literal } from './commands.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
 import type { LookupRequest } from './reply.ts'
 import type { Answer, Attachment, DocsLanding, EditWritten, HarnessId, IdeaState, Lookup, PageWritten, ProjectRunView, PrototypePage, PrototypesKept, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
@@ -376,8 +379,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     // The Round that the user's reply left open, if one started this turn.
     const open = turn.aside === null ? undefined : run.turns[turn.aside.round - 1]
     const { reply: format } = entryOf(run)
-    // Publishing a board or a spec may end with nothing more to ask.
-    const reply = 'error' in end ? null : format.parse(end.reply, changeFormatOf(run, target), open !== undefined || turn.step === 'create-tickets' || turn.step === 'create-spec')
+    // Publishing a board or a spec, or making a setup draft's writes, may end with nothing more to ask.
+    const reply = 'error' in end ? null : format.parse(end.reply, changeFormatOf(run, target), open !== undefined || turn.step === 'create-tickets' || turn.step === 'create-spec' || turn.step === 'setup-writes')
     const proposed = reply === null || typeof reply === 'string' ? null : (reply.questions.map(question => question.change).find(isStatusChange) ?? null)
     const found = turn.change !== null || proposed !== null ? await look(entry, run.idea) : null
     const misfit = reply === null || typeof reply === 'string' ? null : await misfitOf(entry, run, reply.questions)
@@ -390,6 +393,11 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
     if (turn.change !== null && found !== null) {
       turn.written = writtenOf(turn.change, found)
+    }
+
+    // What became of each approved setup write, as the turn's steps show it.
+    if (turn.setupWrites !== undefined) {
+      turn.setupWrites = afterTurn(turn.setupWrites, turn.steps)
     }
 
     if ('error' in end) {
@@ -432,6 +440,11 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       }
 
       delete reply.prototypes
+    }
+
+    // A setup draft is shown against the project's files as they are now.
+    if (reply.setupDraft != null) {
+      reply.setupDraft = await withBefore(deps, entry, reply.setupDraft)
     }
 
     turn.reply = reply
@@ -495,12 +508,14 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
     const onStep = (step: RunStep) => {
       const text = step.text.length > STEP_TEXT_KEPT ? `${step.text.slice(0, STEP_TEXT_KEPT)}…` : step.text
+      const output = step.output === undefined || step.output.text.length <= STEP_TEXT_KEPT ? step.output : { ...step.output, text: `${step.output.text.slice(0, STEP_TEXT_KEPT)}…` }
       const at = turn.steps.findIndex(one => one.id === step.id)
+      const kept = { ...step, text, ...(output === undefined ? {} : { output }) }
 
       if (at !== -1) {
-        turn.steps[at] = { ...step, text }
+        turn.steps[at] = kept
       } else if (turn.steps.length < STEPS_KEPT) {
-        turn.steps.push({ ...step, text })
+        turn.steps.push(kept)
       }
 
       void save(path, run).catch(() => undefined)
@@ -1619,6 +1634,55 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       }
     })
 
+  // Approve on a setup draft (#97): the server writes exactly the drafted
+  // files in the project's own folder, uncommitted, and one turn may run
+  // exactly the drafted commands and no other that writes. `stale` when the
+  // Round named has no draft that waits, or it was approved already.
+  const approveSetup = (entry: Entry, about: RunAbout, request: StepRequest): Promise<SkillRun | StartProblem | null | 'stale'> => {
+    const path = pathOf(deps.dataDir, entry, about)
+
+    return inOrder(path, async () => {
+      const found = await findRound(entry, about, { id: request.id, round: request.round, answers: [] })
+
+      if (found === null || typeof found === 'string') {
+        return found === 'incomplete' ? 'stale' : found
+      }
+
+      const { run } = found
+      const shown = setupDraftOf(run)
+
+      if (run.idea !== null || shown === null || shown.isApproved || setupDraftProblem(shown.draft) !== null) {
+        return 'stale'
+      }
+
+      if (!(await readSettings(deps, entry.path)).effective.enabled) {
+        return { reason: 'off', error: 'Skill runs are off. Turn them on in Settings.' }
+      }
+
+      const unready = await isReadyFor(run, request.isBillingAccepted)
+
+      if (unready !== null) {
+        return unready
+      }
+
+      const setupWrites = await writeDraft(deps, entry, shown.draft)
+
+      await startTurn(path, run, entry, await targetOf(entry, about), {
+        answers: null,
+        aside: null,
+        before: NO_IDEA,
+        isOutdated: false,
+        change: null,
+        edits: [],
+        writeCommands: shown.draft.commands.map(argv => argv.map(literal)),
+        step: 'setup-writes',
+        setupWrites,
+      })
+
+      return run
+    })
+  }
+
   // Ends an unfinished run, and its program with everything it started. When
   // that turn could write, the Idea is read to tell what was written. An
   // ended run stays as it is.
@@ -1779,5 +1843,5 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // The UAT stage's steps, over the run engine above.
   const { uatPlan, uatFailures, merge, sendChecks } = createUatStage({ deps, inOrder, find, save, look, isReadyFor, startTurn, targetOf, entryOf, now, stepTurn })
 
-  return { read: view, readProject: viewProject, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, spec, createSpec, mergeDocs, prototype, prototypePage, uatPlan, uatFailures, permit, merge, sendChecks, attach, attachment, close, isWorking: () => live.size > 0 }
+  return { read: view, readProject: viewProject, approveSetup, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, spec, createSpec, mergeDocs, prototype, prototypePage, uatPlan, uatFailures, permit, merge, sendChecks, attach, attachment, close, isWorking: () => live.size > 0 }
 }

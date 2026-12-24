@@ -179,7 +179,7 @@ test('the skill’s findings come back as Side chat info and its questions as a 
   const argv = on.programs[0]?.argv ?? []
   const schema = JSON.parse(argv[argv.indexOf('--json-schema') + 1] ?? '') as { required: string[] }
 
-  assert.deepEqual(schema.required, ['info', 'isFinished', 'questions'])
+  assert.deepEqual(schema.required, ['info', 'isFinished', 'questions', 'draft'])
   assert.match(argv[argv.indexOf('--append-system-prompt') + 1] ?? '', /Write nothing/)
 })
 

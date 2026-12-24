@@ -1,7 +1,7 @@
 // What the server and the browser client both go by. The client bundles this
 // file, so it imports types only.
 
-import type { IdeaStatus, ProposedTicket, SkillRun, SpecDraft } from './types.ts'
+import type { IdeaStatus, ProposedTicket, SetupDraft, SkillRun, SpecDraft } from './types.ts'
 
 // The longest answer, or reply, the user may type in a Skill run.
 export const ANSWER_LENGTH = 10_000
@@ -64,6 +64,25 @@ export const specOf = (run: SkillRun): { spec: SpecDraft; at: number } | null =>
 
     if (reply?.spec != null) {
       return { spec: reply.spec, at }
+    }
+
+    if ((reply?.questions.length ?? 0) > 0) {
+      return null
+    }
+  }
+
+  return null
+}
+
+// A Setup run's draft as last revised, the turn that gave it, and whether
+// it was approved: a `setup-writes` turn came after it. A later Round of
+// questions sets it aside. Null when there is none.
+export const setupDraftOf = (run: SkillRun): { draft: SetupDraft; at: number; isApproved: boolean } | null => {
+  for (let at = run.turns.length - 1; at >= 0; at -= 1) {
+    const reply = run.turns[at]?.reply
+
+    if (reply?.setupDraft != null) {
+      return { draft: reply.setupDraft, at, isApproved: run.turns.slice(at + 1).some(turn => turn.step === 'setup-writes') }
     }
 
     if ((reply?.questions.length ?? 0) > 0) {

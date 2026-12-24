@@ -211,6 +211,31 @@ test('data the red banner would report sends the run back to fix the JSON, once'
   assert.deepEqual(still.turns.findLast(turn => turn.reply?.spec != null)?.reply?.spec, SPEC)
 })
 
+test('a fix of the board cut off and retried still fixes the board, for the Tickets stage', async () => {
+  const { on, summed } = await understood()
+  const broken = { ...BOARD, issues: [{ id: 'T1', title: 'Cache replies', blockedBy: [], touches: ['ghost'] }] }
+
+  await runOf(await verb(on, 'tickets', { id: summed.id, round: summed.turns.length, isVisual: true }))
+  await endThenNext(on, { ...TICKETS, diagram: JSON.stringify(broken) })
+  on.programs.at(-1)?.end()
+  const failed = await settled(on)
+
+  assert.equal(failed.turns.at(-1)?.step, 'fix-diagram')
+  assert.equal(failed.turns.at(-1)?.fixes, 'tickets')
+  assert.ok(failed.state === 'failed' || failed.state === 'interrupted', failed.state)
+
+  const retried = await runOf(await tell(on, 'retry', { id: failed.id, round: failed.turns.length }))
+  const again = retried.turns.at(-1)
+
+  assert.equal(again?.step, 'fix-diagram')
+  assert.equal(again?.fixes, 'tickets')
+  assert.equal(again?.stage, 'tickets')
+  const fixed = await endTurn(on, { info: 'Fixed.', isFinished: false, summary: null, questions: [], tickets: null, spec: null, diagram: '{ "view": "nowhere" }' })
+
+  // A view it can't be falls back to the board, as the fix is of the board.
+  assert.equal(fixed.turns.at(-1)?.diagram?.view, 'board')
+})
+
 test('a fix that gives sound JSON rewrites the page, and the run waits on the draft', async () => {
   const { on, worktree } = await visualSpec()
 

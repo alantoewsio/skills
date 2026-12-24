@@ -1707,6 +1707,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         ...(change === null && turn.revise !== undefined ? { revise: turn.revise } : {}),
         ...(change === null && turn.isVisual === true ? { isVisual: true } : {}),
         ...(change === null && turn.mapsFor !== undefined ? { mapsFor: turn.mapsFor } : {}),
+        ...(change === null && turn.fixes !== undefined ? { fixes: turn.fixes } : {}),
       })
 
       return run

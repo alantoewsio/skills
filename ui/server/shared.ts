@@ -1,6 +1,8 @@
 // What the server and the browser client both go by. The client bundles this
-// file, so it imports types only.
+// file, so it imports types only, and the command wording, which imports
+// nothing.
 
+import { shown } from './commands.ts'
 import type { IdeaStatus, ProposedTicket, SetupDraft, SkillRun, SpecDraft } from './types.ts'
 
 // The longest answer, or reply, the user may type in a Skill run.
@@ -91,6 +93,63 @@ export const setupDraftOf = (run: SkillRun): { draft: SetupDraft; at: number; is
   }
 
   return null
+}
+
+// What a Setup run's approved writes came to, for the list the modal ends
+// on: each file written (or why not), each label created (by `gh label
+// create` or `glab label create --name`), each other drafted command, and
+// each command the turn tried that the draft didn't hold, refused. A drafted
+// command the turn never ran is a failure too. Null until the writes turn
+// has ended.
+export type SetupEnd = {
+  files: { path: string; error: string | null }[]
+  labels: { name: string; text: string; isRun: boolean; error: string | null }[]
+  commands: { text: string; isRun: boolean; error: string | null }[]
+  refused: string[]
+  failures: number
+}
+
+const labelOf = (argv: readonly string[]): string | null => {
+  const [tool, noun, verb, ...rest] = argv
+
+  if (noun !== 'label' || verb !== 'create') {
+    return null
+  }
+
+  return tool === 'gh' && rest.length === 1 ? (rest[0] ?? null) : tool === 'glab' && rest.length === 2 && rest[0] === '--name' ? (rest[1] ?? null) : null
+}
+
+export const setupEndOf = (run: SkillRun): SetupEnd | null => {
+  const turn = run.turns.findLast(one => one.step === 'setup-writes')
+
+  if (turn?.setupWrites === undefined || turn.endedAt === null) {
+    return null
+  }
+
+  const end: SetupEnd = { files: [], labels: [], commands: [], refused: [], failures: 0 }
+
+  for (const write of turn.setupWrites) {
+    if (write.kind === 'file') {
+      end.files.push({ path: write.path, error: write.error })
+      end.failures += write.error === null ? 0 : 1
+    } else if (write.kind === 'refused') {
+      end.refused.push(write.text)
+      end.failures += 1
+    } else {
+      const name = labelOf(write.argv)
+      const told = { text: shown(write.argv), isRun: write.isRun, error: write.error }
+
+      if (name === null) {
+        end.commands.push(told)
+      } else {
+        end.labels.push({ name, ...told })
+      }
+
+      end.failures += write.isRun && write.error === null ? 0 : 1
+    }
+  }
+
+  return end
 }
 
 // Where a groom run writes its prototype pages, from the worktree's root,

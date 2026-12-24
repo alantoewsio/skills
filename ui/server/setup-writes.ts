@@ -8,6 +8,8 @@ import { join } from 'node:path'
 
 import { shown } from './commands.ts'
 import type { Deps } from './deps.ts'
+import { identify } from './project.ts'
+import { readRegistry, register, samePath, writeRegistry } from './registry.ts'
 import type { Entry } from './registry.ts'
 import { withEndings } from './run-files.ts'
 import type { RunStep, SetupDraft, SetupWrite } from './types.ts'
@@ -65,4 +67,23 @@ export const afterTurn = (writes: readonly SetupWrite[], steps: readonly RunStep
   })
 
   return [...told, ...commands.filter(step => step.isRefused).map(step => ({ kind: 'refused' as const, text: step.text }))]
+}
+
+// Once the writes are made, the project's GitHub repo (owner, name, URL,
+// default branch) is worked out again from its remote and saved over its
+// registry entry, which keeps its slug: a remote that setup has just added
+// works without the project being removed and added again. A project no
+// longer in the registry is left out of it.
+export const reidentify = async (deps: Deps, entry: Entry): Promise<void> => {
+  try {
+    const found = await identify(deps, entry.path)
+    const registry = await readRegistry(deps.files, deps.dataDir)
+    const known = registry.projects.find(one => samePath(one.path, entry.path))
+
+    if (known !== undefined) {
+      await writeRegistry(deps.files, deps.dataDir, register(registry, found, known.lastUsedAt).registry)
+    }
+  } catch {
+    // The entry stays as it was; the setup itself is done.
+  }
 }

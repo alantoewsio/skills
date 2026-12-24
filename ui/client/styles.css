@@ -471,3 +471,7 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .stage-setup-draft h4 { margin: 10px 0 4px; font-size: 14px; }
 .setup-commands { margin: 4px 0; padding-left: 18px; }
 .setup-commands code { white-space: pre-wrap; word-break: break-all; }
+.stage-setup-end h4 { margin: 10px 0 4px; font-size: 14px; }
+.setup-outcomes .badge { margin-left: 4px; }
+.badge-failed { color: var(--bad); border-color: var(--bad); }
+.setup-error { margin: 4px 0 6px; padding: 6px 8px; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; color: var(--bad); border-left: 2px solid var(--bad); background: none; }

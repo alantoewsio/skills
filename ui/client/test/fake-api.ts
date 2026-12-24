@@ -86,6 +86,8 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
   // The pull request's checks, as Merge PR reads them.
   let checks: PrCheck[] = []
   let attached = 0
+  // The project as its page reads it, once a test sets it.
+  let project: Project | null = null
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
   const base = `/_/api/projects/${SLUG}`
 
@@ -167,6 +169,10 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
   const handle = (method: string, path: string, body: unknown): Response => {
     if (path === '/_/api/harnesses') {
       return json([])
+    }
+
+    if (method === 'GET' && path === base && project !== null) {
+      return json(project)
     }
 
     if (method === 'GET' && path === `${base}/project/setup/run`) {
@@ -373,6 +379,9 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
     },
     get setup() {
       return setup
+    },
+    set project(next: Project | null) {
+      project = next
     },
     set tokens(next: StageTokens) {
       tokens = next

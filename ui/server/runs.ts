@@ -23,7 +23,7 @@ import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
 import { attachmentProblem, attachmentType, boardOf, isImageType, prototypeBranch, prototypeFolder, prototypesOf, setupDraftOf, specOf } from './shared.ts'
 import { setupDraftProblem } from './setup-draft.ts'
-import { afterTurn, withBefore, writeDraft } from './setup-writes.ts'
+import { afterTurn, reidentify, withBefore, writeDraft } from './setup-writes.ts'
 import { addTokens, NO_TOKENS, stageTokens } from './tokens.ts'
 import { readSettings } from './settings.ts'
 import { isAsChanged, isProjectLevel, NO_CHANGE, singleStatus, SKILLS, specCommands, ticketCommands } from './skills.ts'
@@ -395,9 +395,11 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       turn.written = writtenOf(turn.change, found)
     }
 
-    // What became of each approved setup write, as the turn's steps show it.
+    // What became of each approved setup write, as the turn's steps show it,
+    // and the repo worked out again, as a write may have given it a remote.
     if (turn.setupWrites !== undefined) {
       turn.setupWrites = afterTurn(turn.setupWrites, turn.steps)
+      await reidentify(deps, entry)
     }
 
     if ('error' in end) {
@@ -1078,6 +1080,13 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
 
     if (turn !== undefined && turn.change !== null && turn.written === null) {
       turn.written = writtenOf(turn.change, await look(entry, run.idea))
+    }
+
+    // Setup writes stopped partway: what the turn ran so far, and the repo
+    // worked out again.
+    if (turn !== undefined && turn.setupWrites !== undefined && turn.endedAt === null) {
+      turn.setupWrites = afterTurn(turn.setupWrites, turn.steps)
+      await reidentify(deps, entry)
     }
 
     run.state = state

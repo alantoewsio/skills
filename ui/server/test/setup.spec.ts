@@ -1,7 +1,8 @@
 // The Setup run (#96): the shipped /setup-dev-skills, run for the project
-// from its Status page, Round by Round, on Claude or Codex. In this ticket
-// its turns only read: findings come back as Side chat info, questions as
-// Rounds, and no draft yet.
+// from its Status page, Round by Round, on Claude or Codex. Until Approve its
+// turns only read: findings come back as Side chat info and questions as
+// Rounds. The draft and its writes are in setup-draft.spec.ts, the end of
+// the run in setup-end.spec.ts.
 
 import assert from 'node:assert/strict'
 import { setTimeout as wait } from 'node:timers/promises'

@@ -2,10 +2,12 @@
 // shipped /setup-dev-skills, run for the project through the harness chosen
 // in Settings, its findings in the Side chat and its questions as Rounds.
 // The modal reuses the flyout's Sections, Rounds, Side chat and Stop; closing
-// it never stops the run, and the button resumes it where it was.
+// it never stops the run, and the button resumes it where it was. A run ends
+// on the list of what its writes came to (#99), and the project is read
+// again, as the server has worked its repo out again.
 import * as React from 'react'
 
-import { useHarnesses, useProjectRun } from './api.ts'
+import { invalidate, useHarnesses, useProjectRun } from './api.ts'
 import { Button, Modal, ProjectFiles } from './components.tsx'
 import { ComposerFilesContext } from './composer.tsx'
 import { RunRounds, Sections, StopButton, TroubleNotice, useDuring } from './flyout.tsx'
@@ -15,6 +17,7 @@ import { isEndedRun } from './next-steps.tsx'
 import { useLanding } from './router.ts'
 import { SETUP_BUTTON, SetupNotes } from './setup-notes.tsx'
 import { SetupDraftPanel, setupDraftState } from './setup-draft.tsx'
+import { SetupEndList } from './setup-end.tsx'
 import { ChatField, SideChat } from './side-chat.tsx'
 import { fmtTokens } from './token-footer.tsx'
 import type { Attachment, Drafts, Project, SkillRun, Tokens } from '../server/types.ts'
@@ -90,6 +93,20 @@ export function SetupSection({ project }: { project: Project }) {
 
   // The Ideas pages' tracker problem links here.
   useLanding(SETUP_BUTTON, setup.isLoaded)
+
+  // Once the approved writes are made, the tracker doc may be there and the
+  // project may have a remote, so every resource is read again: the tracker
+  // problem and the button follow.
+  const isWriting = setup.run?.state === 'working' && setup.run.turns.at(-1)?.step === 'setup-writes'
+  const wasWriting = React.useRef(isWriting)
+
+  React.useEffect(() => {
+    if (wasWriting.current && !isWriting) {
+      invalidate()
+    }
+
+    wasWriting.current = isWriting
+  }, [isWriting])
 
   const begin = () => {
     modal.show()
@@ -188,6 +205,7 @@ function SetupRunView({ project, setup, trouble, isPending, during }: {
           onRevise={text => void sayToRun(text)}
         />
       )}
+      {run !== null && <SetupEndList run={run} />}
       {line !== null && (
         <p className={`muted ${run?.state === 'working' ? 'loading' : ''}`} role="status">
           {line}

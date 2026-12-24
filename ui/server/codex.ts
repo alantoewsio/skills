@@ -21,7 +21,7 @@ import { harnessEnv } from './programs.ts'
 import type { Env } from './programs.ts'
 import { READ_INPUT, READ_TOOL, readDescription, readInside } from './read-file.ts'
 import { addTokens, codexUsage, NO_TOKENS } from './tokens.ts'
-import type { Billing, HarnessStatus, RunStep, Tokens } from './types.ts'
+import type { Billing, HarnessStatus, PermissionModes, RunStep, Tokens } from './types.ts'
 
 // The Codex version these flags and the expected items were checked against.
 export const CODEX_CHECKED = '0.163.0'
@@ -45,6 +45,21 @@ const OFF = [
 
 // `agents.enabled=false` removes the sub-agent tools that `multi_agent` leaves.
 const SET = ['agents.enabled=false', 'skills.include_instructions=false', 'web_search="disabled"', 'notify=[]', 'project_doc_max_bytes=0', 'developer_instructions=""']
+
+// The Permission modes a Build on Codex will offer, as Codex Desktop names
+// them. Build is switched off on Codex (ADR 0011): they are listed and saved
+// only. Once it runs there, they map to Codex's settings as follows:
+//   ask: approval policy on-request, sandbox workspace-write, reviewer user
+//   auto-review: on-request, workspace-write, Codex's auto-reviewer
+//   full-access: approval policy never, sandbox danger-full-access
+const PERMISSION_MODES: PermissionModes = {
+  choices: [
+    { id: 'ask', label: 'Ask for approval', description: 'Works in the worktree; asks you before anything outside it.', isDangerous: false },
+    { id: 'auto-review', label: 'Approve for me', description: 'Works in the worktree; Codex reviews and approves what it would ask you.', isDangerous: false },
+    { id: 'full-access', label: 'Full access', description: 'Never asks, and can reach the whole machine and the network.', isDangerous: true },
+  ],
+  default: 'auto-review',
+}
 
 // What a turn may hold. Anything else ends it.
 const EXPECTED_ITEMS = new Set(['userMessage', 'reasoning', 'agentMessage', 'dynamicToolCall', 'contextCompaction'])
@@ -266,6 +281,7 @@ const billingOf = (said: string): Billing => (/using ChatGPT/i.test(said) ? 'sub
 
 export const codex: Harness = {
   id: 'codex',
+  permissionModes: PERMISSION_MODES,
   // app-server 0.163.0 has no branched conversation.
   canBranch: false,
   status: async deps => {
@@ -275,6 +291,7 @@ export const codex: Harness = {
       loginCommand: 'codex login',
       planName: 'ChatGPT plan',
       apiKeyHelp: 'Codex was signed in with one: run codex logout, then codex login, to use your ChatGPT plan.',
+      permissionModes: PERMISSION_MODES,
     } as const
     const result = await deps.run(['codex', 'login', 'status'], { cwd: deps.dataDir, env: codexEnv(deps.env) })
 

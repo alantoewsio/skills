@@ -1,8 +1,11 @@
 // The flyout's token footer: what every run, Lookup and agent of the Idea
 // used, input and output with cache reads apart, and no cost. Hovering or
 // focusing the total breaks it down by stage, in a ui-sdk Tooltip, as the
-// Stage panels Interaction spec on #8 says.
+// Stage panels Interaction spec on #8 says. `end` sits bottom-right, on the
+// same row: the Permission mode dropdown.
 import { Tooltip, TooltipContent, TooltipTrigger } from '@ui-sdk/react/tooltip'
+
+import type * as React from 'react'
 
 import type { RunStage, StageTokens, Tokens } from '../server/types.ts'
 
@@ -24,7 +27,7 @@ export const fmtTokens = (n: number): string => {
 
 const NONE: Tokens = { input: 0, output: 0, cacheRead: 0 }
 
-export function TokenFooter({ tokens, idea }: { tokens: StageTokens | null; idea: number }) {
+export function TokenFooter({ tokens, idea, end = null }: { tokens: StageTokens | null; idea: number; end?: React.ReactNode }) {
   const rows = STAGE_NAMES.map(stage => ({ ...stage, used: tokens?.[stage.key] ?? NONE }))
   const sum = (pick: (used: Tokens) => number) => rows.reduce((total, row) => total + pick(row.used), 0)
   const input = sum(used => used.input)
@@ -60,6 +63,7 @@ export function TokenFooter({ tokens, idea }: { tokens: StageTokens | null; idea
         </TooltipContent>
       </Tooltip>
       <span className="muted small">across every run, Lookup and agent of #{idea}</span>
+      {end !== null && <span className="fly-foot-end">{end}</span>}
     </footer>
   )
 }

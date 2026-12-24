@@ -205,11 +205,37 @@ export type HarnessId = 'claude' | 'codex'
 // What a run would be paid with. `other` is a token or a cloud provider.
 export type Billing = 'subscription' | 'api-key' | 'other'
 
+// The Permission modes each harness offers, by the ids its settings keep.
+// Claude's are the names `--permission-mode` takes.
+export type ClaudePermissionModeId = 'default' | 'acceptEdits' | 'auto' | 'bypassPermissions'
+export type CodexPermissionModeId = 'ask' | 'auto-review' | 'full-access'
+export type PermissionModeId = ClaudePermissionModeId | CodexPermissionModeId
+
+// One Permission mode a harness offers a Build run: how much it may do
+// without asking the user. `isDangerous`: it never asks, so the worktree
+// and the sandbox are the only guards (ADR 0011).
+// `unavailable`, in a harness's status: why the harness can't use it now
+// (an older version, or a plan, model or setup without it). It is shown
+// greyed out with that reason and can't be picked.
+export type PermissionModeChoice = { id: PermissionModeId; label: string; description: string; isDangerous: boolean; unavailable?: string }
+
+// A Build turn that couldn't run in the Permission mode asked of it, when it
+// started or when the user changed it mid-turn: `mode`, the one asked;
+// `used`, the one it ran in, by the harness's own name (one it reports may be
+// none of its choices); `reason`, why, in words. The saved choice is left as
+// it is.
+export type ModeFallback = { mode: PermissionModeId; used: string; reason: string }
+
+// A harness's Permission modes, in the order shown, and the one a project
+// that saved none uses.
+export type PermissionModes = { choices: readonly PermissionModeChoice[]; default: PermissionModeId }
+
 // Whether a harness can be used, as its own status command tells it.
 // `unknown`: it is installed, but its answer could not be read.
 export type HarnessStatus = {
   id: HarnessId
   name: string
+  permissionModes: PermissionModes
   // What the user types to sign in.
   loginCommand: string
   // What the user's paid plan with it is called, as in "Skill runs use your ...".
@@ -220,8 +246,14 @@ export type HarnessStatus = {
 
 // What one scope (the machine, or a project) chose. Null is unset; a model
 // of '' is the harness's own setting, chosen over the machine's model. An
-// unset harness is the one installed.
-export type SkillRunChoices = { enabled: boolean | null; harness: HarnessId | null; models: Record<HarnessId, string | null> }
+// unset harness is the one installed. A Permission mode is kept per project
+// only: the machine's are always null.
+export type SkillRunChoices = {
+  enabled: boolean | null
+  harness: HarnessId | null
+  models: Record<HarnessId, string | null>
+  permissionModes: Record<HarnessId, PermissionModeId | null>
+}
 
 // For every project on the machine. `idleHours`: how long the server waits,
 // with no requests and no Skill run working, before it stops by itself.
@@ -232,7 +264,8 @@ export type SkillRunSettings = {
   project: SkillRunChoices
   // What a run in this project uses. A null model is the harness's own; a
   // null harness is the one installed, which a run picks when it starts.
-  effective: { enabled: boolean; harness: HarnessId | null; models: Record<HarnessId, string | null> }
+  // A Permission mode the project saved none of is the harness's default.
+  effective: { enabled: boolean; harness: HarnessId | null; models: Record<HarnessId, string | null>; permissionModes: Record<HarnessId, PermissionModeId> }
 }
 
 // Where a Skill run stands. `finished`, `declined` and `stopped` are final:
@@ -492,6 +525,9 @@ export type RunTurn = {
   tokens?: Tokens
   // The stage the turn's tokens count for, when it isn't its skill's own.
   stage?: RunStage
+  // A Build turn whose harness couldn't use the saved Permission mode, and
+  // ran in another. Absent when it ran in the saved one.
+  fallback?: ModeFallback
   // On a `setup-writes` turn: what became of each write of the approved
   // draft, files first, then its commands, then any refused.
   setupWrites?: SetupWrite[]

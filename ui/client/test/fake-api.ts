@@ -3,7 +3,7 @@
 // requests the page sends, with every request recorded. A test sets what the
 // agent replies with `reply` (or `replySetup`).
 import { attachmentProblem, attachmentType } from '../../server/shared.ts'
-import type { HarnessId, Launch, LaunchConfig, Lookup, PermissionPrompt, PrCheck, Project, Question, RunReply, RunTurn, SkillRun, StageTokens, UatPlan, UatResult } from '../../server/types.ts'
+import type { HarnessId, HarnessStatus, Launch, LaunchConfig, Lookup, PermissionPrompt, PrCheck, Project, Question, RunReply, RunTurn, SkillRun, StageTokens, UatPlan, UatResult } from '../../server/types.ts'
 
 export const SLUG = 'app'
 export const IDEA = 42
@@ -59,6 +59,46 @@ export const runWith = (...turns: RunTurn[]): SkillRun => ({
   turns,
 })
 
+// The harnesses, as the server lists them: Claude signed in, Codex not
+// installed. Their Permission modes are the page's only source of choices.
+export const HARNESSES: HarnessStatus[] = [
+  {
+    id: 'claude',
+    name: 'Claude',
+    loginCommand: 'claude auth login',
+    planName: 'Claude subscription',
+    apiKeyHelp: '',
+    permissionModes: {
+      choices: [
+        { id: 'default', label: 'Ask permissions', description: 'Asks before every edit.', isDangerous: false },
+        { id: 'acceptEdits', label: 'Accept edits', description: 'Edits without asking.', isDangerous: false },
+        { id: 'auto', label: 'Auto', description: 'Asks only about risky actions.', isDangerous: false },
+        { id: 'bypassPermissions', label: 'Bypass permissions', description: 'Never asks.', isDangerous: true },
+      ],
+      default: 'auto',
+    },
+    state: 'signed-in',
+    billing: 'subscription',
+  },
+  {
+    id: 'codex',
+    name: 'Codex',
+    loginCommand: 'codex login',
+    planName: 'ChatGPT plan',
+    apiKeyHelp: '',
+    permissionModes: {
+      choices: [
+        { id: 'ask', label: 'Ask for approval', description: 'Asks outside the worktree.', isDangerous: false },
+        { id: 'auto-review', label: 'Approve for me', description: 'Codex approves for you.', isDangerous: false },
+        { id: 'full-access', label: 'Full access', description: 'Never asks.', isDangerous: true },
+      ],
+      default: 'auto-review',
+    },
+    state: 'not-installed',
+    billing: null,
+  },
+]
+
 const NONE = { input: 0, output: 0, cacheRead: 0 }
 
 // The project's Setup run, made of `turns`.
@@ -67,8 +107,13 @@ export const setupWith = (...turns: RunTurn[]): SkillRun => ({ ...runWith(...tur
 export const NO_TOKENS: StageTokens = { rounds: NONE, prototype: NONE, spec: NONE, tickets: NONE, build: NONE, uat: NONE }
 
 // `harness` is the one Skill runs use in Settings, if one is chosen there.
+// `autoUnavailable`: why Claude can't use Auto, as its status says then.
+// `isCodexInstalled`: Codex is on the machine too, signed in.
 // `setup` is the project's saved Setup run, if it has one.
-export const fakeApi = (initial: SkillRun | null = null, { harness = null as HarnessId | null, setup: setupRun = null as SkillRun | null } = {}) => {
+export const fakeApi = (
+  initial: SkillRun | null = null,
+  { harness = null as HarnessId | null, autoUnavailable = null as string | null, isCodexInstalled = false, setup: setupRun = null as SkillRun | null } = {},
+) => {
   let run = initial === null ? null : structuredClone(initial)
   let setup = setupRun === null ? null : structuredClone(setupRun)
   // The ended runs of the chain before `run`, oldest first.
@@ -86,6 +131,8 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
   // The pull request's checks, as Merge PR reads them.
   let checks: PrCheck[] = []
   let attached = 0
+  // The Permission modes the project saved, per harness.
+  let modes: Record<HarnessId, string | null> = { claude: null, codex: null }
   // The project as its page reads it, once a test sets it.
   let project: Project | null = null
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
@@ -168,7 +215,13 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
 
   const handle = (method: string, path: string, body: unknown): Response => {
     if (path === '/_/api/harnesses') {
-      return json([])
+      const listed = HARNESSES.map(one => (isCodexInstalled && one.id === 'codex' ? { ...one, state: 'signed-in' as const, billing: 'subscription' as const } : one))
+
+      return json(
+        autoUnavailable === null
+          ? listed
+          : listed.map(one => ({ ...one, permissionModes: { ...one.permissionModes, choices: one.permissionModes.choices.map(choice => (choice.id === 'auto' ? { ...choice, unavailable: autoUnavailable } : choice)) } })),
+      )
     }
 
     if (method === 'GET' && path === base && project !== null) {
@@ -183,10 +236,16 @@ export const fakeApi = (initial: SkillRun | null = null, { harness = null as Har
       return json(run === null ? { run: null, problem: null, tokens } : { run, earlier, problem: null, tokens })
     }
 
-    if (method === 'GET' && path === `${base}/settings`) {
-      const choices = { enabled: true, harness, models: { claude: null, codex: null } }
+    if (path === `${base}/settings`) {
+      if (method === 'POST') {
+        modes = { ...modes, ...((body as { permissionModes?: Record<HarnessId, string | null> }).permissionModes ?? {}) }
+      }
 
-      return json({ machine: choices, project: { enabled: null, harness: null, models: { claude: null, codex: null } }, effective: choices })
+      const none = { claude: null, codex: null }
+      const machine = { enabled: true, harness, models: none, permissionModes: none }
+      const effective = { ...machine, permissionModes: { claude: modes.claude ?? 'auto', codex: modes.codex ?? 'auto-review' } }
+
+      return json({ machine, project: { enabled: null, harness: null, models: none, permissionModes: modes }, effective })
     }
 
     if (method === 'GET' && path === `${base}/runs`) {

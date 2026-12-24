@@ -24,6 +24,7 @@ import { SharedUnderstanding } from './summary.tsx'
 import { chainOf, isEndedRun, nextStages, NextStepButtons } from './next-steps.tsx'
 import type { NextStage } from './next-steps.tsx'
 import { hasTickets, isTicketsBusy, TicketsPanel } from './tickets.tsx'
+import { PermissionModeMenu } from './permission-mode.tsx'
 import { TokenFooter } from './token-footer.tsx'
 import { hasUat, isUatBusy, UatPanel } from './uat.tsx'
 import type { Answer, Attachment, Drafts, Project, SkillRun, StartProblem } from '../server/types.ts'
@@ -309,7 +310,7 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
 }) {
   const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, mergeDocs, permit, merge, sendChecks, attach, attachmentHref, prototypeHref } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
-  const { data: settings } = useSettings(project.slug)
+  const { data: settings, change: changeSettings } = useSettings(project.slug)
   const { trouble, isPending, during } = useDuring()
   const [stage, setStage] = React.useState<Stage>('rounds')
   const title = React.useRef<HTMLHeadingElement>(null)
@@ -324,8 +325,13 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
   // Another skill's unfinished run keeps the Idea: an Idea has one at a time.
   const isOther = latest !== null && latest.skill !== GROOM && build === null && !isEndedRun(latest)
   const who = harnesses?.find(one => one.id === run?.harness)?.name ?? 'The agent'
-  const builder = harnesses?.find(one => one.id === build?.harness)?.name ?? 'The agent'
-  const cantBuild = buildUnavailable(nextHarness(settings, harnesses))
+  const builder = harnesses?.find(one => one.id === build?.harness)
+  // The harness a new run would start with, as the server picks it.
+  const nextRunHarness = nextHarness(settings, harnesses)
+  const cantBuild = buildUnavailable(nextRunHarness)
+  // The Permission mode is that harness's. With none settled (both installed
+  // and none chosen, or none installed) no run can start, and there is none.
+  const modeHarness = harnesses?.find(one => one.id === nextRunHarness) ?? null
   // The Build's UAT plan, read again as its turns go by.
   const uat = useUatPlan(project.slug, idea, build !== null && hasUat(build) ? `${build.turns.length}:${build.state}` : null)
 
@@ -598,7 +604,7 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
                             )}
                             <UatPanel
                               run={build}
-                              who={builder}
+                              who={builder?.name ?? 'The agent'}
                               plan={uat.plan}
                               error={uat.error}
                               isPending={isPending}
@@ -632,7 +638,8 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
                             )}
                             <BuildPanel
                               run={build}
-                              who={builder}
+                              who={builder?.name ?? 'The agent'}
+                              modes={builder?.permissionModes ?? null}
                               isPending={isPending}
                               onPermit={(prompt, allow) => void during(() => permit(build, prompt, allow))}
                               onRetry={() => void during(isBillingAccepted => retry(build, isBillingAccepted))}
@@ -658,8 +665,20 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
           </ComposerFilesContext>
         </ProjectFiles>
       </div>
-      {build !== null && isBuildGoing(build) && stage !== 'build' && <BuildBand run={build} who={builder} onShow={() => setStage('build')} />}
-      <TokenFooter tokens={tokens} idea={idea} />
+      {build !== null && isBuildGoing(build) && stage !== 'build' && <BuildBand run={build} who={builder?.name ?? 'The agent'} onShow={() => setStage('build')} />}
+      <TokenFooter
+        tokens={tokens}
+        idea={idea}
+        end={
+          modeHarness !== null && settings !== null ? (
+            <PermissionModeMenu
+              harness={modeHarness}
+              settings={settings}
+              onPick={(id, mode) => void changeSettings({ scope: 'project', permissionModes: { [id]: mode } }, `Build runs here now start in ${modeHarness.permissionModes.choices.find(one => one.id === mode)?.label ?? mode}.`)}
+            />
+          ) : null
+        }
+      />
     </div>
   )
 }

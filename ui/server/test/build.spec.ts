@@ -137,6 +137,8 @@ test('a permission prompt shows as a question, and the answer goes back to the h
   // A write shows what it writes, not only where.
   assert.deepEqual(denied.turns.at(-1)?.prompts?.[1]?.edits, [{ path: 'src/offline.ts', before: '', after: 'x' }])
   assert.equal(response.response.response.behavior, 'deny')
+  // A prompt is answered with plain allow or deny: no permission updates.
+  assert.ok(on.programs[0]?.written.every(text => !text.includes('updatedPermissions')))
   assert.match(response.response.response.message, /denied/)
 })
 
@@ -343,6 +345,45 @@ test('with the stand-in Claude, a Build asks for each permission in the page and
   assert.equal(seen.cwd.replaceAll('\\', '/').toLowerCase(), run.worktree?.path.toLowerCase())
 })
 
+// Ticket #106: a Permission mode saved while the stand-in waits at a prompt
+// reaches it on stdin, as a control request, before the answer does.
+test('with the stand-in Claude, a Permission mode saved mid-turn reaches it as a set-permission-mode control request', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'dev-skills-ui-build-')))
+  const bin = join(root, 'bin')
+  const planFile = join(root, 'plan.json')
+  const data = join(root, 'data').replaceAll('\\', '/')
+
+  after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+  await mkdir(bin)
+  await copyFile(fileURLToPath(new URL('./stand-in-claude.cjs', import.meta.url)), join(bin, 'stand-in-claude.cjs'))
+  await install(bin, 'claude', join(bin, 'stand-in-claude.cjs'))
+  await writeFile(planFile, JSON.stringify({ permissions: [{ tool: 'Bash', input: { command: 'npm test' } }], reply: DONE }))
+  const on = await fake({
+    stream: realStreamer,
+    dataDir: data,
+    env: { PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, SystemRoot: process.env.SystemRoot ?? '', STAND_IN: planFile },
+    files: { ...projectFiles({ [`${data}/skill-run-settings.json`]: JSON.stringify({ machine: { enabled: true, harness: 'claude' } }) }), [`${data}/ui-registry.json`]: registryWith({ slug: 'app', path: '/repo/app' }) },
+    answers: answers([
+      when(['git', 'worktree', 'add'], argv => {
+        mkdirSync(argv.find(word => word.includes('worktrees')) ?? '', { recursive: true })
+
+        return ''
+      }),
+    ]),
+  })
+  const run = await runOf(await start(on, { skill: 'build', idea: 42 }))
+
+  await until(on, one => (one.turns[0]?.prompts ?? []).length === 1)
+  assert.equal((await on.post('/_/api/projects/app/settings', { scope: 'project', permissionModes: { claude: 'acceptEdits' } })).status, 200)
+  await runOf(await permit(on, { id: run.id, prompt: 'perm-0', allow: true }))
+  const done = await until(on, one => one.state !== 'working')
+  const seen = JSON.parse(await readFile(`${planFile}.seen`, 'utf8')) as { requests: unknown[]; answers: { response: { response: { behavior: string } } }[] }
+
+  assert.equal(done.state, 'finished', JSON.stringify(done.turns[0]?.error))
+  assert.deepEqual(seen.requests, [{ subtype: 'set_permission_mode', mode: 'acceptEdits' }])
+  assert.deepEqual(seen.answers.map(one => one.response.response.behavior), ['allow'])
+})
+
 // The dashboard's running agents (#83): the run's main agent plus each
 // sub-agent it starts, from its Task (or Agent) tool call to that call's
 // result.
@@ -471,4 +512,101 @@ test('the lines stay on the finished Build, counted when its turn ended', async 
   diff = ''
   on.pass(5)
   assert.deepEqual(linesOf(await read(on)), { added: 3, removed: 1, changed: 2, files: 3 })
+})
+
+// The main checkout's permission rules (#105): its `.claude` settings may be
+// gitignored or local, and so missing from the worktree. Only the rules
+// reach the Build turn, on its command line; the worktree's `.claude` is left alone.
+const settingsOf = (argv: readonly string[]) => (argv.includes('--settings') ? (JSON.parse(argument(argv, '--settings')) as unknown) : null)
+
+test("a Build turn gets the allow, deny and ask rules of the main checkout's settings and settings.local, and nothing else of them", async () => {
+  const on = await server({
+    files: {
+      '/repo/app/.claude/settings.json': JSON.stringify({
+        permissions: { allow: ['Bash(npm test:*)'], deny: ['Bash(git push --force:*)'], ask: ['Bash(git push:*)'], defaultMode: 'plan' },
+        hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'echo hi' }] }] },
+        enabledMcpServers: ['db'],
+        env: { SECRET: 'x' },
+      }),
+      '/repo/app/.claude/settings.local.json': JSON.stringify({ permissions: { allow: ['Bash(npm test:*)', 'Bash(npm run build)'], deny: ['Read(.env)'] }, mcpServers: { db: {} } }),
+    },
+  })
+
+  await runOf(await start(on, { skill: 'build', idea: 42 }))
+
+  assert.deepEqual(settingsOf(on.programs[0]?.argv ?? []), {
+    permissions: { allow: ['Bash(npm test:*)', 'Bash(npm run build)'], deny: ['Bash(git push --force:*)', 'Read(.env)'], ask: ['Bash(git push:*)'] },
+  })
+  assert.ok(![...on.files.keys()].some(path => path.includes('/worktrees/') && path.includes('/.claude/')), "nothing is written into the worktree's .claude")
+})
+
+test('a main checkout with no settings, unreadable ones or no rules in them starts the Build turn as before', async () => {
+  for (const files of [{} as Record<string, string>, { '/repo/app/.claude/settings.json': '{ not json', '/repo/app/.claude/settings.local.json': JSON.stringify({ hooks: {} }) }]) {
+    const on = await server({ files })
+    const run = await runOf(await start(on, { skill: 'build', idea: 42 }))
+
+    assert.equal(run.state, 'working')
+    assert.ok(!(on.programs[0]?.argv ?? []).includes('--settings'))
+  }
+})
+
+test("a reading run gets none of the main checkout's rules", async () => {
+  const on = await server({ files: { '/repo/app/.claude/settings.local.json': JSON.stringify({ permissions: { allow: ['Bash(npm test:*)'] } }) } })
+
+  await runOf(await start(on, { skill: 'check', idea: 42 }))
+  assert.ok(!(on.programs[0]?.argv ?? []).includes('--settings'))
+})
+
+test("with the stand-in Claude, the main checkout's local rules reach the Build turn and its deny rules hold there", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'dev-skills-ui-build-')))
+  const bin = join(root, 'bin')
+  const planFile = join(root, 'plan.json')
+  const data = join(root, 'data').replaceAll('\\', '/')
+
+  after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }))
+  await mkdir(bin)
+  await copyFile(fileURLToPath(new URL('./stand-in-claude.cjs', import.meta.url)), join(bin, 'stand-in-claude.cjs'))
+  await install(bin, 'claude', join(bin, 'stand-in-claude.cjs'))
+  await writeFile(
+    planFile,
+    JSON.stringify({
+      permissions: [
+        { tool: 'Bash', input: { command: 'git push --force origin main' } },
+        { tool: 'Bash', input: { command: 'npm test' } },
+      ],
+      reply: DONE,
+    }),
+  )
+  const on = await fake({
+    stream: realStreamer,
+    dataDir: data,
+    env: { PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, SystemRoot: process.env.SystemRoot ?? '', STAND_IN: planFile },
+    files: {
+      ...projectFiles({ [`${data}/skill-run-settings.json`]: JSON.stringify({ machine: { enabled: true, harness: 'claude' } }) }),
+      [`${data}/ui-registry.json`]: registryWith({ slug: 'app', path: '/repo/app' }),
+      // Gitignored, so no worktree has it.
+      '/repo/app/.claude/settings.local.json': JSON.stringify({ permissions: { allow: ['Bash(npm run build)'], deny: ['Bash(git push --force:*)'], ask: ['Bash(npm test)'] }, hooks: { Stop: [] } }),
+    },
+    answers: answers([
+      when(['git', 'worktree', 'add'], argv => {
+        mkdirSync(argv.find(word => word.includes('worktrees')) ?? '', { recursive: true })
+
+        return ''
+      }),
+    ]),
+  })
+  const run = await runOf(await start(on, { skill: 'build', idea: 42 }))
+  const first = await until(on, one => (one.turns[0]?.prompts ?? []).length === 1)
+
+  // The forced push was refused unasked: the only prompt is the tests.
+  assert.equal(first.turns[0]?.prompts?.[0]?.text, 'npm test')
+  await runOf(await permit(on, { id: run.id, prompt: 'perm-1', allow: true }))
+  const done = await until(on, one => one.state !== 'working')
+  const seen = JSON.parse(await readFile(`${planFile}.seen`, 'utf8')) as { args: string[]; denied: string[] }
+
+  assert.equal(done.state, 'finished', JSON.stringify(done.turns[0]?.error))
+  assert.deepEqual(seen.denied, ['git push --force origin main'])
+  assert.deepEqual(JSON.parse(argument(seen.args, '--settings')), {
+    permissions: { allow: ['Bash(npm run build)'], deny: ['Bash(git push --force:*)'], ask: ['Bash(npm test)'] },
+  })
 })

@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 
 import { runAction } from './actions.ts'
 import type { Deps } from './deps.ts'
-import { harnessStatuses } from './harness-list.ts'
+import { HARNESS_IDS, harnessStatuses } from './harness-list.ts'
 import { createLaunches, launchConfig, launchRefusal, parseCommand, saveCommand } from './launch.ts'
 import { projectFile, TEXT_TYPE } from './project-file.ts'
 import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
@@ -296,7 +296,20 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       if (method === 'POST') {
         const change = parseChange(await readBody(request))
 
-        return change === null ? reply(400, { error: 'Not a setting that can be saved. A model name has no spaces and can\'t start with a dash.' }) : reply(200, await saveSettings(entry.path, change))
+        if (change === null) {
+          return reply(400, {
+            error: "Not a setting that can be saved. A model name has no spaces and can't start with a dash. A Permission mode must be one its harness lists, and is saved for a project, not the machine.",
+          })
+        }
+
+        const { before, after } = await saveSettings(entry.path, change)
+        // A Build turn at work takes a changed mode from its next tool call;
+        // a save that leaves a harness's mode as it was tells its turns nothing.
+        const changed = HARNESS_IDS.filter(id => after.effective.permissionModes[id] !== before.effective.permissionModes[id])
+
+        runs.setPermissionModes(entry, Object.fromEntries(changed.map(id => [id, after.effective.permissionModes[id]])))
+
+        return reply(200, after)
       }
     }
 

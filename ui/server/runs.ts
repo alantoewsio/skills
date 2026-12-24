@@ -7,7 +7,7 @@
 // or the next server reads the same one.
 
 import { randomBytes, randomUUID } from 'node:crypto'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { afterBuildTurn, buildWorktree, countLines, LINES_EVERY_MS } from './build.ts'
 import type { Deps } from './deps.ts'
@@ -30,7 +30,7 @@ import { isAsChanged, isProjectLevel, NO_CHANGE, singleStatus, SKILLS, specComma
 import { literal } from './commands.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
 import type { LookupRequest } from './reply.ts'
-import type { Answer, Attachment, DocsLanding, EditWritten, HarnessId, IdeaState, Lookup, PageWritten, ProjectRunView, PrototypePage, PrototypesKept, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
+import type { Answer, Attachment, DocsLanding, EditWritten, HarnessId, IdeaState, Lookup, PageWritten, PermissionModeId, ProjectRunView, PrototypePage, PrototypesKept, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
 import { ATTACHMENT_ID, withFiles } from './run-requests.ts'
 import type { AnswerRequest, AsideRequest, DraftRequest, PermitRequest, RetryRequest, StartRequest, StepRequest } from './run-requests.ts'
 import type { Plan } from './run-input.ts'
@@ -481,6 +481,8 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     const folder = filesOf(deps.dataDir, entry, aboutOf(run), run.id)
     // The run's folder opens to its reading once the user has attached something.
     const hasFiles = await deps.files.exists(folder)
+    // Every Build turn starts in the Permission mode saved when it starts.
+    const permissionMode = skill.tools === 'own' ? (await readSettings(deps, entry.path)).effective.permissionModes[run.harness] : undefined
     const working: Live = { run, turn: null, isStopping: false }
 
     run.turns.push(turn)
@@ -534,7 +536,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       deps,
       {
         cwd: branch === null ? entry.path : worktreeOf(deps.dataDir, entry, branch),
-        ...(skill.tools === 'own' ? { tools: 'own' as const } : {}),
+        ...(skill.tools === 'own' ? { tools: 'own' as const, permissionMode, checkout: entry.path } : {}),
         model: run.model,
         conversation: run.conversation,
         input: changes === null || !('text' in given) ? given : { text: `${changes}\n${given.text}` },
@@ -554,6 +556,10 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         onPermission,
         onTokens: tokens => {
           turn.tokens = tokens
+          void save(path, run).catch(() => undefined)
+        },
+        onFallback: fallback => {
+          turn.fallback = fallback
           void save(path, run).catch(() => undefined)
         },
         onAgent: ({ id, label, isRunning }) => {
@@ -1786,6 +1792,20 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     })
   }
 
+  // A Permission mode saved for the project: each of its turns at work with
+  // the harness's own tools takes its harness's mode from its next tool call.
+  const setPermissionModes = (entry: Entry, modes: Partial<Record<HarnessId, PermissionModeId>>): void => {
+    const folder = folderOf(deps.dataDir, entry)
+
+    for (const [path, working] of live) {
+      const mode = modes[working.run.harness]
+
+      if (dirname(path) === folder && mode !== undefined) {
+        working.turn?.setPermissionMode?.(mode)
+      }
+    }
+  }
+
   // Ends every program at work, for a server that is stopping. Their runs
   // stay saved as they are, so the next server finds them interrupted.
   const close = async (): Promise<void> => {
@@ -1858,5 +1878,5 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // The UAT stage's steps, over the run engine above.
   const { uatPlan, uatFailures, merge, sendChecks } = createUatStage({ deps, inOrder, find, save, look, isReadyFor, startTurn, targetOf, entryOf, now, stepTurn })
 
-  return { read: view, readProject: viewProject, approveSetup, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, spec, createSpec, mergeDocs, prototype, prototypePage, uatPlan, uatFailures, permit, merge, sendChecks, attach, attachment, close, isWorking: () => live.size > 0 }
+  return { read: view, readProject: viewProject, approveSetup, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, spec, createSpec, mergeDocs, prototype, prototypePage, uatPlan, uatFailures, permit, setPermissionModes, merge, sendChecks, attach, attachment, close, isWorking: () => live.size > 0 }
 }

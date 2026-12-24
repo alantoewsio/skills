@@ -53,23 +53,66 @@ const useTool = async calls => {
 
 // A Build turn: stream-json both ways. It takes one user message, asks for
 // each of `plan.permissions` with a control request and waits for each
-// answer, replies, and ends once its input does. `.seen` holds the message
-// and the answers.
+// answer, replies, and ends once its input does. A control request the
+// server sends it (a new permission mode) is answered at once, as Claude
+// does. `.seen` holds the message, the answers, those requests and what
+// deny rules refused. Its init line names the Permission mode it was
+// started in. `plan.autoUnavailable: 'version'` refuses Auto as an older
+// `claude` does, before it starts.
 const streamed = async () => {
+  const asked = args.includes('--permission-mode') ? args[args.indexOf('--permission-mode') + 1] : 'default'
+
+  if (plan.autoUnavailable === 'version' && asked === 'auto') {
+    process.stderr.write("error: option '--permission-mode <mode>' argument 'auto' is invalid. Allowed choices are acceptEdits, bypassPermissions, default, dontAsk, plan.\n")
+    process.exit(1)
+  }
   const lines = createInterface({ input: process.stdin })
-  const next = () => new Promise(resolve => lines.once('line', line => resolve(JSON.parse(line))))
+  const queued = []
+  const waiting = []
+  const requests = []
+
+  lines.on('line', text => {
+    const line = JSON.parse(text)
+
+    if (line.type === 'control_request') {
+      requests.push(line.request)
+      print({ type: 'control_response', response: { subtype: 'success', request_id: line.request_id, response: { mode: line.request.mode } } })
+    } else if (waiting.length > 0) {
+      waiting.shift()(line)
+    } else {
+      queued.push(line)
+    }
+  })
+  const next = () => (queued.length > 0 ? Promise.resolve(queued.shift()) : new Promise(resolve => waiting.push(resolve)))
   const ended = new Promise(resolve => lines.once('close', resolve))
   const message = await next()
   const answers = []
 
-  print({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id, tools: ['Bash', 'Edit', 'Read', 'Task'], mcp_servers: [], model: 'claude-haiku-5-5', permissionMode: 'default' })
+  print({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id, tools: ['Bash', 'Edit', 'Read', 'Task'], mcp_servers: [], model: 'claude-haiku-5-5', permissionMode: asked })
+
+  // A call the `--settings` deny rules match is refused unasked, as Claude
+  // does: `Tool(command)`, or `Tool(start:*)` for any command it starts.
+  const settings = args.includes('--settings') ? JSON.parse(args[args.indexOf('--settings') + 1]) : {}
+  const deny = settings.permissions?.deny ?? []
+  const isDenied = ask =>
+    deny.some(rule => {
+      const said = `${ask.tool}(${ask.input.command ?? ''})`
+
+      return rule.endsWith(':*)') ? said.startsWith(rule.slice(0, -3)) : said === rule
+    })
+  const denied = []
 
   for (const [index, ask] of (plan.permissions ?? []).entries()) {
+    if (isDenied(ask)) {
+      denied.push(ask.input.command)
+      continue
+    }
+
     print({ type: 'control_request', request_id: `perm-${index}`, request: { subtype: 'can_use_tool', tool_name: ask.tool, input: ask.input, tool_use_id: `toolu_${index}` } })
     answers.push(await next())
   }
 
-  writeFileSync(`${process.env.STAND_IN}.seen`, JSON.stringify({ args, message, answers, cwd: process.cwd() }))
+  writeFileSync(`${process.env.STAND_IN}.seen`, JSON.stringify({ args, message, answers, denied, requests, cwd: process.cwd() }))
   print({ type: 'result', subtype: 'success', is_error: false, num_turns: 2, result: '', session_id, permission_denials: [], structured_output: plan.reply })
   await ended
 }

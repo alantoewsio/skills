@@ -61,9 +61,50 @@ const ownModel = async (deps: Deps): Promise<string | null> => {
   }
 }
 
+// The permission rules of the main checkout's own `.claude` settings, which
+// a Build's worktree lacks whenever they are gitignored or local. Only the
+// allow, deny and ask lists: no hooks, MCP servers or other settings. Null
+// when there are none, or no file can be read.
+const RULE_LISTS = ['allow', 'deny', 'ask'] as const
+const SETTINGS_FILES = ['settings.json', 'settings.local.json']
+
+const checkoutRules = async (deps: Deps, checkout: string | undefined): Promise<string | null> => {
+  if (checkout === undefined) {
+    return null
+  }
+
+  const rules = new Map<string, Set<string>>(RULE_LISTS.map(list => [list, new Set()]))
+
+  for (const name of SETTINGS_FILES) {
+    let permissions: Record<string, unknown> = {}
+
+    try {
+      const settings = JSON.parse(await deps.files.read(join(checkout, '.claude', name))) as { permissions?: unknown }
+
+      permissions = typeof settings.permissions === 'object' && settings.permissions !== null ? (settings.permissions as Record<string, unknown>) : {}
+    } catch {
+      // Missing or unreadable: it adds no rules.
+    }
+
+    for (const list of RULE_LISTS) {
+      const said = permissions[list]
+
+      for (const rule of Array.isArray(said) ? said : []) {
+        if (typeof rule === 'string' && rule.trim() !== '') {
+          rules.get(list)?.add(rule)
+        }
+      }
+    }
+  }
+
+  const kept = Object.fromEntries([...rules].filter(([, one]) => one.size > 0).map(([list, one]) => [list, [...one]]))
+
+  return Object.keys(kept).length === 0 ? null : JSON.stringify({ permissions: kept })
+}
+
 // A Build turn's command line: none of what holds a reading turn to our
 // command tool, and prompts asked of the server on stdin.
-const ownArgvOf = (deps: Deps, request: TurnRequest, model: string | null): string[] => [
+const ownArgvOf = (deps: Deps, request: TurnRequest, model: string | null, rules: string | null): string[] => [
   'claude',
   '--print',
   '--input-format',
@@ -87,6 +128,8 @@ const ownArgvOf = (deps: Deps, request: TurnRequest, model: string | null): stri
   request.instructions,
   ...(model === null ? [] : ['--model', model]),
   ...(request.conversation === null ? [] : ['--resume', request.conversation]),
+  // On top of what Claude reads in the worktree, nothing written into it.
+  ...(rules === null ? [] : ['--settings', rules]),
 ]
 
 // The most of a file write a prompt keeps to show.
@@ -384,12 +427,13 @@ export const claude: Harness = {
 
     const run = async (): Promise<TurnEnd> => {
       const model = request.model ?? (await ownModel(deps))
+      const rules = isOwn ? await checkoutRules(deps, request.checkout) : null
 
       if (isStopped) {
         return { error: 'Stopped.' }
       }
 
-      const started = deps.stream((isOwn ? ownArgvOf : argvOf)(deps, request, model), {
+      const started = deps.stream(isOwn ? ownArgvOf(deps, request, model, rules) : argvOf(deps, request, model), {
         cwd: request.cwd,
         env: harnessEnv(deps.env),
         // On stdin, so what the user or an Issue wrote is never on a command line.

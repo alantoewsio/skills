@@ -27,6 +27,9 @@ export type TurnRequest = {
   // permission rules, and asks through `onPermission` (ADR 0011). `commands`
   // and `skills` then hold nothing back. Left out, it has only ours.
   tools?: 'own'
+  // With 'own': the project's own folder (the main checkout a Build's
+  // worktree was made from), whose permission rules the turn also keeps.
+  checkout?: string
   // Folders the agent may read besides the project and the plugin: the
   // run's own folder of attachments, once it has any.
   readDirs: readonly string[]

@@ -10,12 +10,12 @@ import type { TurnRequest } from './harness.ts'
 import { failing } from './merge.ts'
 import type { FoundIdea } from './project.ts'
 import { SETUP_WRITES } from './shared.ts'
-import { skillOf, STEP_SKILLS } from './skills.ts'
+import { skillOf, STEP_SKILLS, stepSkill } from './skills.ts'
 import type { SkillEntry, SkillTarget } from './skills.ts'
 import type { Answer, Attachment, Drafts, EditWritten, IdeaState, PrototypesKept, RunStage, RunTurn, Question, SkillRun, TurnStep } from './types.ts'
 
 // What the next turn answers and may do.
-export type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step' | 'revise' | 'kept' | 'setupWrites'> & { writeCommands: Command[] }
+export type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step' | 'revise' | 'kept' | 'setupWrites' | 'isVisual'> & { writeCommands: Command[] }
 
 // The flyout stage a stage step's tokens count for.
 const STEP_STAGE: Record<TurnStep, RunStage> = { tickets: 'tickets', 'create-tickets': 'tickets', spec: 'spec', 'create-spec': 'spec', 'uat-plan': 'uat', 'uat-failures': 'build', 'fix-checks': 'build', prototype: 'prototype', [SETUP_WRITES]: 'rounds' }
@@ -105,7 +105,7 @@ export const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Questi
   const { answers, aside, change, isOutdated, before, step, edits = [], kept } = turn
 
   if (step === 'tickets') {
-    return { skill: STEP_SKILLS.tickets, args: String(target.idea) }
+    return { skill: stepSkill('tickets', turn.isVisual), args: String(target.idea) }
   }
 
   if (step === 'uat-plan') {
@@ -122,7 +122,7 @@ export const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Questi
   }
 
   if (step === 'spec') {
-    return { skill: STEP_SKILLS.spec, args: `${target.idea}${keptInWords(kept)}` }
+    return { skill: stepSkill('spec', turn.isVisual), args: `${target.idea}${keptInWords(kept)}` }
   }
 
   if (step === 'prototype') {

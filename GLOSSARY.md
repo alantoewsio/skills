@@ -101,6 +101,10 @@ A picture rendered from the **Architecture Model**. One of: **Layer Stack**, **C
 An **Architecture Diagram** of horizontal layer bands, each holding its components, with downward dependency arrows and external systems in a side column. The base that every overlay is drawn on.
 _Avoid_: layered diagram (ambiguous), layer cake
 
+**Cross-layer change**:
+A change that touches more than one layer of the **Layer Stack**, judged from the **Architecture Model**, or from the code when the repo has none. Grooming one points the spec and tickets at their **Visual variants**.
+_Avoid_: full-stack change
+
 **Context Diagram**:
 An **Architecture Diagram** showing the whole system as one box among its users and external systems.
 

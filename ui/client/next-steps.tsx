@@ -2,6 +2,8 @@
 // Shared understanding card, every stage screen of the grooming flyout and
 // the Idea page, so a next step is found wherever the user is.
 import * as React from 'react'
+import { Field, FieldLabel } from '@ui-sdk/react/field'
+import { Switch, SwitchThumb } from '@ui-sdk/react/switch'
 
 import { Button } from './components.tsx'
 import { openRound, summaryOf } from './grooming.ts'
@@ -59,13 +61,30 @@ export const nextStages = (run: SkillRun | null, build: SkillRun | null, status:
   ]
 }
 
+// Include architecture visuals: whether Write the spec, and Break into
+// tickets with no spec, run the visual variant. Shown while one of them can
+// start and the choice is still open.
+export type VisualChoice = { isOn: boolean; onChange: (isOn: boolean) => void }
+
+export function VisualSwitch({ choice, isBusy = false }: { choice: VisualChoice; isBusy?: boolean }) {
+  return (
+    <Field className="visual-switch">
+      <Switch className="switch" checked={choice.isOn} disabled={isBusy} onCheckedChange={isOn => choice.onChange(isOn)}>
+        <SwitchThumb className="switch-thumb" />
+      </Switch>
+      <FieldLabel className="small">Include architecture visuals</FieldLabel>
+    </Field>
+  )
+}
+
 // The buttons of the next stages that can start, or say why they can't.
 // `except` leaves out the stage on screen. Nothing shows when none can.
-export function NextStepButtons({ next, unavailable = {}, except, isBusy = false }: {
+export function NextStepButtons({ next, unavailable = {}, except, isBusy = false, visual }: {
   next: Partial<Record<NextStage, () => void>>
   unavailable?: Partial<Record<NextStage, string>>
   except?: NextStage
   isBusy?: boolean
+  visual?: VisualChoice
 }) {
   const id = React.useId()
   const shown = NEXT.filter(({ key }) => key !== except && (next[key] !== undefined || unavailable[key] !== undefined))
@@ -76,6 +95,7 @@ export function NextStepButtons({ next, unavailable = {}, except, isBusy = false
 
   return (
     <div className="next-steps">
+      {visual !== undefined && <VisualSwitch choice={visual} isBusy={isBusy} />}
       <div className="stage-actions">
         {shown.map(({ key, label: text, isPrimary }) => (
           <Button

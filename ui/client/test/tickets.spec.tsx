@@ -44,6 +44,23 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+test('with no spec, the switch stands for the tickets too: its default for a Cross-layer change, and flipped', async () => {
+  for (const [layers, isFlipped, isVisual] of [[['Client', 'Server'], false, true], [['Client', 'Server'], true, false], [['Server'], true, true]] as const) {
+    mount(turnOf(null, ROUND_1), turnOf([YES, YES, YES], asReply({ ...TICKETS_SUMMARY, layers, isCrossLayer: layers.length > 1 })))
+    await screen.findByRole('region', { name: 'Shared understanding' })
+    const rounds = screen.getByRole('region', { name: 'Rounds' })
+    const toggle = within(rounds).getByRole('switch', { name: 'Include architecture visuals' })
+
+    if (isFlipped) {
+      await user().click(toggle)
+    }
+
+    await user().click(within(rounds).getByRole('button', { name: 'Break into tickets' }))
+    expect(api.to('tickets')).toEqual([{ id: 'run-1', round: 2, isBillingAccepted: false, isVisual }])
+    cleanup()
+  }
+})
+
 test('Break into tickets runs the tickets step and shows the Tickets stage while it works', async () => {
   mount(...SUMMED)
   // The card's next stages are pinned to the foot of the Rounds section.
@@ -51,7 +68,7 @@ test('Break into tickets runs the tickets step and shows the Tickets stage while
 
   await user().click(within(screen.getByRole('region', { name: 'Rounds' })).getByRole('button', { name: 'Break into tickets' }))
 
-  expect(api.to('tickets')).toEqual([{ id: 'run-1', round: 2, isBillingAccepted: false }])
+  expect(api.to('tickets')).toEqual([{ id: 'run-1', round: 2, isBillingAccepted: false, isVisual: false }])
   const shown = await panel()
 
   expect(within(shown).getByRole('status')).toHaveTextContent(/breaking the work into tickets/)

@@ -97,6 +97,37 @@ test('Write the spec runs /to-spec-idea in the grooming conversation, and can wr
   assert.match(argv[argv.indexOf('--append-system-prompt') + 1] ?? '', /spec/)
 })
 
+test('Write the spec with architecture visuals on runs /to-spec-idea-visual, and says so on its turn', async () => {
+  const { on, summed } = await understood()
+  const working = await runOf(await verb(on, 'spec', { id: summed.id, round: summed.turns.length, isVisual: true }))
+
+  assert.equal(on.programs.at(-1)?.input, '/dev-skills:to-spec-idea-visual 42')
+  assert.equal(working.turns.at(-1)?.isVisual, true)
+})
+
+test('architecture visuals off runs the plain /to-spec-idea, and a flag that is not a yes or a no is refused', async () => {
+  const { on, summed } = await understood()
+
+  assert.equal((await verb(on, 'spec', { id: summed.id, round: summed.turns.length, isVisual: 'yes' })).status, 400)
+  const working = await runOf(await verb(on, 'spec', { id: summed.id, round: summed.turns.length, isVisual: false }))
+
+  assert.equal(on.programs.at(-1)?.input, '/dev-skills:to-spec-idea 42')
+  assert.equal(working.turns.at(-1)?.isVisual ?? false, false)
+})
+
+test('Break into tickets after a spec follows the spec: visual after a visual spec, plain after a plain one', async () => {
+  for (const isVisual of [true, false]) {
+    const { on, summed } = await understood()
+
+    await runOf(await verb(on, 'spec', { id: summed.id, round: summed.turns.length, isVisual }))
+    const draft = await endTurn(on, DRAFT)
+
+    // The switch's own value is ignored once a spec has run.
+    await runOf(await verb(on, 'tickets', { id: draft.id, round: draft.turns.length, isVisual: !isVisual }))
+    assert.equal(on.programs.at(-1)?.input, isVisual ? '/dev-skills:to-tickets-idea-visual 42' : '/dev-skills:to-tickets-idea 42')
+  }
+})
+
 test('the spec draft arrives for review, the run waiting, nothing published', async () => {
   const { on, draft } = await drafted()
 

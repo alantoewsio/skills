@@ -14,7 +14,7 @@ import { BUILD, BuildBand, BuildPanel, buildUnavailable, isBuildGoing, nextHarne
 import { UatActions } from './uat-actions.tsx'
 import { ActionBarFoot, Button, ProjectFiles } from './components.tsx'
 import { ComposerFilesContext } from './composer.tsx'
-import { chatGroups, openRound, roundsOf, runningLookups, summaryOf } from './grooming.ts'
+import { chatGroups, isCrossLayerOf, openRound, roundsOf, runningLookups, summaryOf } from './grooming.ts'
 import { OpenRound, PastRound } from './questions.tsx'
 import { href } from './router.ts'
 import { hasPrototypes, isPrototypeBusy, PrototypeHref, PrototypePanel } from './prototype.tsx'
@@ -22,7 +22,7 @@ import { ChatField, SideChat } from './side-chat.tsx'
 import { hasSpec, isSpecBusy, SpecPanel } from './spec.tsx'
 import { SharedUnderstanding } from './summary.tsx'
 import { chainOf, isEndedRun, nextStages, NextStepButtons } from './next-steps.tsx'
-import type { NextStage } from './next-steps.tsx'
+import type { NextStage, VisualChoice } from './next-steps.tsx'
 import { hasTickets, isTicketsBusy, TicketsPanel } from './tickets.tsx'
 import { PermissionModeMenu } from './permission-mode.tsx'
 import { TokenFooter } from './token-footer.tsx'
@@ -323,6 +323,9 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
   const { data: settings, change: changeSettings } = useSettings(project.slug)
   const { trouble, isPending, during } = useDuring()
   const [stage, setStage] = React.useState<Stage>('rounds')
+  // Include architecture visuals as the user flipped it; null keeps the
+  // default, on for a Cross-layer change.
+  const [visualChoice, setVisualChoice] = React.useState<boolean | null>(null)
   const title = React.useRef<HTMLHeadingElement>(null)
   const hasStarted = React.useRef(false)
   // The open Round's drafts as they are now, for the Side chat to save.
@@ -391,10 +394,14 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
         : runningLookups(run.turns.at(-1)).length > 0
           ? ['rounds']
           : []
+  // A spec that ran decides the tickets: visual after a visual spec. With
+  // none, the switch does, as it does for the spec.
+  const specTurn = run?.turns.findLast(turn => turn.step === 'spec')
+  const isVisualOn = visualChoice ?? (run !== null && isCrossLayerOf(run))
   const writeSpec = () => {
     if (run !== null) {
       setStage('spec')
-      void during(isBillingAccepted => step(run, 'spec', isBillingAccepted))
+      void during(isBillingAccepted => step(run, 'spec', isBillingAccepted, { isVisual: isVisualOn }))
     }
   }
   const buildPrototypes = () => {
@@ -406,7 +413,7 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
   const breakIntoTickets = () => {
     if (run !== null) {
       setStage('tickets')
-      void during(isBillingAccepted => step(run, 'tickets', isBillingAccepted))
+      void during(isBillingAccepted => step(run, 'tickets', isBillingAccepted, { isVisual: specTurn === undefined ? isVisualOn : specTurn.isVisual === true }))
     }
   }
 
@@ -418,7 +425,10 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
   // The next stages that can start now, the same on every stage screen.
   const next: Partial<Record<NextStage, () => void>> = Object.fromEntries(nextStages(run, build, status).map(key => [key, handlers[key]]))
   const unavailable: Partial<Record<NextStage, string>> = cantBuild === null || next.build === undefined ? {} : { build: cantBuild }
-  const nextButtons = (except: NextStage) => <NextStepButtons next={next} unavailable={unavailable} except={except} isBusy={isPending} />
+  // The switch shows while its choice is still open: the spec can start, or
+  // the tickets can with no spec to follow.
+  const visual: VisualChoice | undefined = next.spec !== undefined || (next.tickets !== undefined && specTurn === undefined) ? { isOn: isVisualOn, onChange: setVisualChoice } : undefined
+  const nextButtons = (except: NextStage) => <NextStepButtons next={next} unavailable={unavailable} except={except} isBusy={isPending} visual={visual} />
 
   // Opened from a next step's button: start it once the run is read, if it
   // still can. It can't when the run has moved on meanwhile, and then the
@@ -473,6 +483,7 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
           // Once Build has started, the groom run is over: it goes on there.
           next={next}
           unavailable={unavailable}
+          visual={visual}
         />
       )}
       {run === null && !isOther && trouble === null && <p className="muted">{isLoaded ? 'Starting the grooming…' : 'Reading the run…'}</p>}

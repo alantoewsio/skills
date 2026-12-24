@@ -108,6 +108,8 @@ const isTurnOf = (idea: number | null): Check => {
         isFinished: isFlag,
         info: value => value === undefined || isText(value),
         summary: value => value === undefined || value === null || isText(value),
+        layers: optional(listOf(isText)),
+        isCrossLayer: optional(isFlag),
         tickets: value =>
           value === undefined ||
           value === null ||
@@ -122,6 +124,7 @@ const isTurnOf = (idea: number | null): Check => {
     prompts: optional(listOf(shaped({ id: isText, tool: isText, text: isText, said: optional(isText), edits: optional(listOf(shaped({ path: isText, before: isText, after: isText }))), askedAt: isDate, answer: value => value === null || value === 'allowed' || value === 'denied', answeredAt: orNull(isDate) }))),
     step: value => value === undefined || value === 'tickets' || value === 'create-tickets' || value === 'spec' || value === 'create-spec' || value === 'uat-plan' || value === 'uat-failures' || value === 'fix-checks' || value === 'prototype' || value === SETUP_WRITES,
     revise: optional(isText),
+    isVisual: optional(isFlag),
     // A page's path is read from the worktree, so it is never anything but a page there.
     pages: optional(
       listOf(

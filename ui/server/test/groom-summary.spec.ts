@@ -66,6 +66,47 @@ test('the reply format offers a summary in place of a Round', async () => {
 
   assert.deepEqual(schema.properties.summary?.type, ['string', 'null'])
   assert.ok(schema.required.includes('summary'))
+  // With it, the layers of the Layer Stack the change touches.
+  assert.deepEqual(schema.properties.layers?.type, ['array', 'null'])
+  assert.ok(schema.required.includes('layers'))
+  assert.match(argument(on, '--append-system-prompt'), /Layer Stack/)
+})
+
+test('a summary naming two or more layers records a Cross-layer change, and one naming a single layer does not', async () => {
+  const cases = [
+    [['Client', 'Server'], true],
+    [['Server'], false],
+    [['Server', ' server '], false],
+    [[], false],
+  ] as const
+
+  for (const [layers, isCrossLayer] of cases) {
+    const on = await server()
+
+    await runOf(await start(on, { skill: 'groom', idea: 42 }))
+    const summed = await endTurn(on, { ...TICKETS_SUMMARY, layers })
+    const reply = summed.turns.at(-1)?.reply
+
+    assert.equal(summed.state, 'waiting', JSON.stringify(layers))
+    assert.equal(reply?.isCrossLayer, isCrossLayer, JSON.stringify(layers))
+    assert.equal(reply?.layers?.length, new Set(layers.map(one => one.trim().toLowerCase())).size)
+  }
+})
+
+test('a summary with no layers records no Cross-layer change, and layers without a summary are left out', async () => {
+  const on = await server()
+
+  await runOf(await start(on, { skill: 'groom', idea: 42 }))
+  assert.equal((await endTurn(on, TICKETS_SUMMARY)).turns.at(-1)?.reply?.isCrossLayer, false)
+
+  const other = await server()
+
+  await runOf(await start(other, { skill: 'groom', idea: 42 }))
+  const round = await endTurn(other, { ...TICKETS_ROUND_1, layers: ['Client', 'Server'] })
+
+  assert.equal(round.state, 'waiting')
+  assert.equal(round.turns.at(-1)?.reply?.layers, undefined)
+  assert.equal(round.turns.at(-1)?.reply?.isCrossLayer, undefined)
 })
 
 test("the corpus's Rounds arrive as asked: findings and recaps as info, questions by id", async () => {

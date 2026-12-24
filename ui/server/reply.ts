@@ -177,6 +177,11 @@ const groomSchema = (change: ChangeFormat): Record<string, unknown> => ({
       type: ['string', 'null'],
       description: 'Markdown: when grilling is done, the shared understanding in full, in place of a Round. Null in every other reply, and in a Side chat reply that revises nothing.',
     },
+    layers: {
+      type: ['array', 'null'],
+      items: text,
+      description: 'With a summary: the layers of the Layer Stack the change touches, by name, each once. Null in every reply without a summary.',
+    },
     questions: {
       type: 'array',
       description: 'This Round: the questions the user must answer before you go on. Empty when it is finished.',
@@ -243,7 +248,7 @@ const groomSchema = (change: ChangeFormat): Record<string, unknown> => ({
       },
     },
   },
-  required: ['info', 'isFinished', 'summary', 'questions', 'tickets', 'spec', 'prototypes'],
+  required: ['info', 'isFinished', 'summary', 'layers', 'questions', 'tickets', 'spec', 'prototypes'],
   additionalProperties: false,
 })
 
@@ -253,6 +258,7 @@ export const GROOM_INSTRUCTIONS = [
   '- Put everything else you would say to the user in info, as Markdown: framing, what you found in the code or the tracker, recaps of what is settled, glossary and ADR notes, and your answer to what they say in the Side chat. Leave info empty when there is nothing to say.',
   '- Never write, in info or anywhere else: tool narration (what you are about to read, run or check), sub-agent hand-backs and their ids, harness notices and system reminders, permission retries or refused commands, and filler such as greetings, thanks or offers to help. Say what you found, not how you found it.',
   '- When grilling is done, put the shared understanding in summary, in place of a Round: the whole picture, settled point by point, in Markdown, with no questions and isFinished false. The user revises it through the Side chat; when they do, reply with the whole revised summary. In every other reply, summary is null.',
+  "- With every summary, put in layers the layers of the Layer Stack the change touches, each named once: from the Architecture Model when the repo has one, or else from the code. In every other reply, layers is null.",
   '- When you break the work into tickets (to-tickets), put the proposed tickets in tickets, in place of quizzing the user in a Round: each with a key (T1, T2 and so on), its title, its whole body as it will be published, and the keys of the tickets that block it. Ask no questions with it, and set isFinished false. The page shows them as a board; the user revises it through the Side chat, and then you reply with the whole revised list. Publish nothing until a message says the user approved them. In every other reply, tickets is null.',
   '- When you write the spec (to-spec), put the draft in spec, in place of quizzing the user in a Round: the title of its Issue and its whole body as it will be published. Ask no questions with it, and set isFinished false. The page shows it rendered; the user revises it through the Side chat, and then you reply with the whole revised draft. Publish nothing until a message says the user approved it. In every other reply, spec is null.',
   '- When you build prototypes (prototype), put the pages in prototypes, in place of quizzing the user in a Round: each one self-contained HTML document, its CSS and JavaScript inline, that loads nothing from anywhere else and needs no server, no build and no shell. Each has a name (lowercase words joined by hyphens, which names its file) and a title. Ask no questions with them, and set isFinished false. The page shows each one as a live thumbnail and a link; the server writes the files, so write none yourself. The user asks for changes in the Side chat: reply with the whole revised page under the same name. When they reject one, give it again with isRejected true and empty html. Starting the spec keeps every page not rejected. In every other reply, prototypes is null.',
@@ -370,6 +376,22 @@ const parsePrototypes = (raw: unknown): PrototypePage[] | string => {
   return new Set(pages.map(page => page.name)).size === pages.length ? pages : 'it gives two prototype pages the same name'
 }
 
+// The layers a summary names, trimmed, each once whatever its case; none
+// when it names none. Or what is wrong with them.
+const layersOf = (raw: unknown): string[] | string => {
+  if (raw === undefined || raw === null) {
+    return []
+  }
+
+  if (!Array.isArray(raw) || !raw.every(isText)) {
+    return 'its layers are not a list of names'
+  }
+
+  const named = raw.map(one => one.trim()).filter(one => one !== '')
+
+  return named.filter((one, at) => named.findIndex(other => other.toLowerCase() === one.toLowerCase()) === at)
+}
+
 // With `isRoundOpen` (a reply to the Side chat), asking nothing leaves the
 // open Round, or the shared understanding, as it is.
 const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolean): RunReply | string => {
@@ -382,6 +404,11 @@ const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolea
   }
 
   const summary = isText(raw.summary) ? raw.summary : null
+  const layers = summary === null ? null : layersOf(raw.layers)
+
+  if (isText(layers)) {
+    return layers
+  }
   const tickets = raw.tickets === undefined || raw.tickets === null ? null : parseTickets(raw.tickets)
 
   if (isText(tickets)) {
@@ -433,7 +460,19 @@ const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolea
     return raw.isFinished ? 'it says it is finished and still asks something' : 'it is neither finished nor asking anything'
   }
 
-  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info, summary, tickets, ...(spec === null ? {} : { spec }), ...(prototypes === null ? {} : { prototypes }) }
+  return {
+    message: '',
+    evidence: [],
+    isFinished: raw.isFinished,
+    questions: questions as Question[],
+    info: raw.info,
+    summary,
+    // The server's judgement: more than one layer is a Cross-layer change.
+    ...(layers === null ? {} : { layers, isCrossLayer: layers.length > 1 }),
+    tickets,
+    ...(spec === null ? {} : { spec }),
+    ...(prototypes === null ? {} : { prototypes }),
+  }
 }
 
 // ---------------------------------------------------------------- Lookups

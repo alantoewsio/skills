@@ -801,8 +801,21 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // /to-spec-idea, which drafts the spec and publishes nothing.
   // Starting it approves every prototype page not rejected: they are kept
   // on their branch first, so the spec can link them.
+  // With Include architecture visuals on, it runs /to-spec-idea-visual.
   const spec = (entry: Entry, idea: number, request: StepRequest) =>
-    stepTurn(entry, idea, request, async run => ({ answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'spec' as TurnStep, kept: await keepPrototypes(entry, run) }))
+    stepTurn(entry, idea, request, async run => ({
+      answers: null,
+      aside: null,
+      isOutdated: false,
+      change: null,
+      writeCommands: [],
+      step: 'spec' as TurnStep,
+      kept: await keepPrototypes(entry, run),
+      ...visual(request.isVisual === true),
+    }))
+
+  // A turn's mark that it runs the visual variant; none for the plain one.
+  const visual = (isVisual: boolean): { isVisual?: true } => (isVisual ? { isVisual: true } : {})
 
   // Prototype: the next turn of the grooming conversation runs /prototype,
   // whose pages come in its reply for the server to write. It writes nothing.
@@ -1548,6 +1561,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         writeCommands: [],
         ...(change === null && turn.step !== undefined ? { step: turn.step } : {}),
         ...(change === null && turn.revise !== undefined ? { revise: turn.revise } : {}),
+        ...(change === null && turn.isVisual === true ? { isVisual: true } : {}),
       })
 
       return run
@@ -1615,9 +1629,15 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   }
 
   // Break into tickets: the next turn of the grooming conversation runs
-  // /to-tickets-idea, which proposes a board and writes nothing.
+  // /to-tickets-idea, which proposes a board and writes nothing. After a
+  // spec it runs the visual variant when the spec did; with no spec, when
+  // Include architecture visuals was on.
   const tickets = (entry: Entry, idea: number, request: StepRequest) =>
-    stepTurn(entry, idea, request, async () => ({ answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'tickets' as TurnStep }))
+    stepTurn(entry, idea, request, async run => {
+      const specTurn = run.turns.findLast(turn => turn.step === 'spec')
+
+      return { answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'tickets' as TurnStep, ...visual(specTurn === undefined ? request.isVisual === true : specTurn.isVisual === true) }
+    })
 
   // Approve on a board: one turn may publish exactly the tickets the user
   // saw, each body from a file the server writes, move the Idea to

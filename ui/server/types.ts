@@ -340,6 +340,12 @@ export type RunReply = {
   // Grooming's end: the shared understanding, in Markdown, given in place of
   // a Round. A later reply's summary revises it; null or absent keeps it.
   summary?: string | null
+  // With a summary: the layers of the Layer Stack the change touches, as
+  // the summary names them, each once; and whether that is more than one,
+  // a Cross-layer change, as the server judged it from them. Absent on a
+  // reply without a summary, and on one saved before they were kept.
+  layers?: string[]
+  isCrossLayer?: boolean
   // Grooming's proposed tickets, given in place of a Round when the run
   // breaks the work into tickets: the board the user approves or revises.
   // A later reply's board replaces it; null or absent keeps it.
@@ -510,6 +516,9 @@ export type RunTurn = {
   withdrawn?: Question[]
   // The stage step this turn runs; absent for a Round's turn.
   step?: TurnStep
+  // On a `spec` or `tickets` turn: true when it ran the skill's visual
+  // variant (Include architecture visuals). Absent when it ran the plain one.
+  isVisual?: boolean
   // What a `uat-failures` turn sent: the failed steps, in words.
   revise?: string
   // After a `create-spec` turn that published the spec: the pull request of

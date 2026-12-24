@@ -3,17 +3,19 @@
 // Idea #8). The user revises it through the Side chat. Each stage's button is
 // wired up by that stage's own ticket: until it is, the button is disabled.
 import { ActionBar, Button, Markdown } from './components.tsx'
-import { NEXT } from './next-steps.tsx'
-import type { NextStage } from './next-steps.tsx'
+import { NEXT, VisualSwitch } from './next-steps.tsx'
+import type { NextStage, VisualChoice } from './next-steps.tsx'
 
 // `next` holds what each stage's button does; one left out is disabled, as
 // they all are while `isBusy` (a turn of the run is working). `unavailable`
 // says why a stage can't run here: its button is disabled and says so.
-export function SharedUnderstanding({ summary, next = {}, isBusy = false, unavailable = {} }: {
+// `visual`, while the spec or tickets can start: Include architecture visuals.
+export function SharedUnderstanding({ summary, next = {}, isBusy = false, unavailable = {}, visual }: {
   summary: string
   next?: Partial<Record<NextStage, () => void>>
   isBusy?: boolean
   unavailable?: Partial<Record<NextStage, string>>
+  visual?: VisualChoice
 }) {
   return (
     <section className="stage stage-summary" aria-labelledby="shared-understanding">
@@ -22,6 +24,7 @@ export function SharedUnderstanding({ summary, next = {}, isBusy = false, unavai
       <p className="muted small">To change any of it, say so in the Side chat.</p>
       <ActionBar>
         <div>
+          {visual !== undefined && <VisualSwitch choice={visual} isBusy={isBusy} />}
           <div className="stage-actions">
             {NEXT.map(({ key, label, isPrimary }) => {
               const press = next[key]

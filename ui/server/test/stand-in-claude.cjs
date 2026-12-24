@@ -56,8 +56,16 @@ const useTool = async calls => {
 // answer, replies, and ends once its input does. A control request the
 // server sends it (a new permission mode) is answered at once, as Claude
 // does. `.seen` holds the message, the answers, those requests and what
-// deny rules refused.
+// deny rules refused. Its init line names the Permission mode it was
+// started in. `plan.autoUnavailable: 'version'` refuses Auto as an older
+// `claude` does, before it starts.
 const streamed = async () => {
+  const asked = args.includes('--permission-mode') ? args[args.indexOf('--permission-mode') + 1] : 'default'
+
+  if (plan.autoUnavailable === 'version' && asked === 'auto') {
+    process.stderr.write("error: option '--permission-mode <mode>' argument 'auto' is invalid. Allowed choices are acceptEdits, bypassPermissions, default, dontAsk, plan.\n")
+    process.exit(1)
+  }
   const lines = createInterface({ input: process.stdin })
   const queued = []
   const waiting = []
@@ -80,7 +88,7 @@ const streamed = async () => {
   const message = await next()
   const answers = []
 
-  print({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id, tools: ['Bash', 'Edit', 'Read', 'Task'], mcp_servers: [], model: 'claude-haiku-5-5', permissionMode: 'default' })
+  print({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id, tools: ['Bash', 'Edit', 'Read', 'Task'], mcp_servers: [], model: 'claude-haiku-5-5', permissionMode: asked })
 
   // A call the `--settings` deny rules match is refused unasked, as Claude
   // does: `Tool(command)`, or `Tool(start:*)` for any command it starts.

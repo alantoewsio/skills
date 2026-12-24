@@ -7,6 +7,7 @@ import * as React from 'react'
 
 import { ActionBar, Button, Markdown } from './components.tsx'
 import { DiagramFrame, fixingFor } from './diagram.tsx'
+import { Docs } from './docs-landing.tsx'
 import { DroppedModel, hasMappedFor, mappingFor } from './mapping.tsx'
 import { Revise } from './tickets.tsx'
 import { specOf } from '../server/shared.ts'
@@ -71,40 +72,6 @@ const writtenLine = (idea: SkillRun['idea'], written: Written | null): string =>
       ? `GitHub couldn't be read: ${written.error}`
       : `#${idea} is now ${written.idea.statuses.join(' and ') || 'without a status'}, linking ${written.idea.linked.map(n => `#${n}`).join(', ') || 'nothing'}.${written.isAsAccepted ? '' : ' That is not has-spec yet: check the Side chat.'}`
 
-const PrLink = ({ pr }: { pr: { number: number; url: string } }) => (
-  <a href={pr.url} target="_blank" rel="noreferrer">
-    #{pr.number}
-  </a>
-)
-
-// The pull request of the grooming's glossary and ADR edits: merged, or why
-// it didn't, with Retry merge. It never stands in the spec's way.
-function Docs({ docs, isAsAccepted, isPending, onRetryMerge }: { docs: DocsLanding | null; isAsAccepted: boolean; isPending: boolean; onRetryMerge: () => void }) {
-  if (docs === null) {
-    return isAsAccepted ? <p className="muted small">No glossary or ADR edit was accepted in this grooming, so there is no pull request.</p> : null
-  }
-
-  if (docs.isMerged && docs.pr !== null) {
-    return (
-      <p className="small">
-        The glossary and ADR pull request <PrLink pr={docs.pr} /> merged ({docs.files.join(', ')}).
-      </p>
-    )
-  }
-
-  return (
-    <div className="notice" role="alert">
-      {docs.pr === null ? 'The glossary and ADR pull request could not be opened' : <>The glossary and ADR pull request <PrLink pr={docs.pr} /> did not merge</>}: {docs.error ?? 'no reason was given'}. The spec is
-      published all the same.
-      <div className="run-actions">
-        <Button className="btn btn-small" disabled={isPending} onClick={onRetryMerge}>
-          Retry merge
-        </Button>
-      </div>
-    </div>
-  )
-}
-
 export function SpecPanel({ run, who, isPending, onApprove, onRevise, onRetryMerge }: {
   run: SkillRun
   who: string
@@ -147,7 +114,7 @@ export function SpecPanel({ run, who, isPending, onApprove, onRevise, onRetryMer
       {state.kind === 'published' && (
         <>
           <p className="small">{writtenLine(run.idea, state.written)}</p>
-          <Docs docs={state.docs} isAsAccepted={state.written?.isAsAccepted === true} isPending={isPending} onRetryMerge={onRetryMerge} />
+          <Docs published="spec" docs={state.docs} isAsAccepted={state.written?.isAsAccepted === true} isPending={isPending} onRetryMerge={onRetryMerge} />
         </>
       )}
       {state.kind !== 'writing' && state.kind !== 'mapping' && (

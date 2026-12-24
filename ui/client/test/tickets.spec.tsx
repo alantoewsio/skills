@@ -152,6 +152,28 @@ test('created tickets say so, with what GitHub shows, and offer no Approve', asy
   expect(within(shown).getByRole('button', { name: 'T1 Local store' })).toBeTruthy()
 })
 
+test('tickets created with no spec show the pull request of the mapped model, with Retry merge when it did not merge', async () => {
+  const created: RunTurn = {
+    ...turnOf(null, asReply({ info: 'Published #101 to #103.', isFinished: true, questions: [], summary: null, tickets: null })),
+    step: 'create-tickets',
+    change: { kind: 'idea-status', idea: IDEA, from: 'grooming', to: 'has-tickets' },
+    written: { idea: { statuses: ['has-tickets'], isOpen: true, linked: [101, 102, 103] }, error: null, isAsAccepted: true },
+    docs: { files: ['docs/architecture/model.json'], pr: { number: 77, url: 'https://github.com/acme/app/pull/77' }, isMerged: false, error: 'its checks failed' },
+  }
+
+  mount(...SUMMED, BOARD, created)
+  await openStage('Tickets', user())
+  const shown = await panel()
+  const alert = within(shown).getByRole('alert')
+
+  expect(alert).toHaveTextContent('its checks failed')
+  expect(alert).toHaveTextContent(/tickets are created all the same/)
+  await user().click(within(alert).getByRole('button', { name: 'Retry merge' }))
+
+  expect(api.to('merge-docs')).toEqual([{ id: 'run-1', round: 4 }])
+  expect(await within(shown).findByText(/merged/)).toBeTruthy()
+})
+
 test('the Tickets stage stays disabled on the rail until the work is broken into tickets', async () => {
   mount(...SUMMED)
   await screen.findByRole('region', { name: 'Shared understanding' })

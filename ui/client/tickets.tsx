@@ -10,9 +10,10 @@ import { Textarea } from '@ui-sdk/react/textarea'
 
 import { ActionBar, Button, Markdown } from './components.tsx'
 import { DiagramFrame, fixingFor } from './diagram.tsx'
+import { Docs } from './docs-landing.tsx'
 import { DroppedModel, hasMappedFor, mappingFor } from './mapping.tsx'
 import { ANSWER_LENGTH, boardOf } from '../server/shared.ts'
-import type { ProposedTicket, SkillRun, Written } from '../server/types.ts'
+import type { DocsLanding, ProposedTicket, SkillRun, Written } from '../server/types.ts'
 
 // Where the Tickets stage stands, worked out from the run.
 export type TicketsState =
@@ -20,7 +21,7 @@ export type TicketsState =
   | { kind: 'proposing' }
   | { kind: 'board'; tickets: ProposedTicket[]; isRevising: boolean }
   | { kind: 'creating'; tickets: ProposedTicket[] }
-  | { kind: 'created'; tickets: ProposedTicket[]; written: Written | null }
+  | { kind: 'created'; tickets: ProposedTicket[]; written: Written | null; docs: DocsLanding | null }
 
 export const ticketsState = (run: SkillRun): TicketsState | null => {
   const board = boardOf(run)
@@ -43,7 +44,7 @@ export const ticketsState = (run: SkillRun): TicketsState | null => {
   }
 
   if (published !== undefined && published.error === null && published.reply !== null) {
-    return { kind: 'created', tickets: board.tickets, written: published.written }
+    return { kind: 'created', tickets: board.tickets, written: published.written, docs: published.docs ?? null }
   }
 
   return isWorking && last?.step === 'tickets'
@@ -140,7 +141,14 @@ export function Revise({ isPending, onSend, onClose }: { isPending: boolean; onS
   )
 }
 
-export function TicketsPanel({ run, who, isPending, onApprove, onRevise }: { run: SkillRun; who: string; isPending: boolean; onApprove: () => void; onRevise: (text: string) => void }) {
+export function TicketsPanel({ run, who, isPending, onApprove, onRevise, onRetryMerge }: {
+  run: SkillRun
+  who: string
+  isPending: boolean
+  onApprove: () => void
+  onRevise: (text: string) => void
+  onRetryMerge: () => void
+}) {
   const state = ticketsState(run)
   const [isRevising, setRevising] = React.useState(false)
 
@@ -174,6 +182,10 @@ export function TicketsPanel({ run, who, isPending, onApprove, onRevise }: { run
       {state.kind !== 'proposing' && state.kind !== 'mapping' && <DiagramFrame run={run} view="board" />}
       {state.kind !== 'proposing' && state.kind !== 'mapping' && <Board tickets={state.tickets} />}
       {state.kind === 'created' && <p className="small">{writtenLine(run.idea, state.written)}</p>}
+      {/* Created with no spec that landed them: the tickets land the grooming's edits. */}
+      {state.kind === 'created' && state.docs !== null && (
+        <Docs published="tickets" docs={state.docs} isAsAccepted={state.written?.isAsAccepted === true} isPending={isPending} onRetryMerge={onRetryMerge} />
+      )}
       {canAct && (
         <ActionBar>
           {isRevising ? (

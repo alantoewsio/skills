@@ -572,6 +572,7 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
           isPending={isPending}
           onApprove={() => void during(isBillingAccepted => step(run, 'create-tickets', isBillingAccepted))}
           onRevise={text => void sayToRun(text)}
+          onRetryMerge={() => void during(async () => (await mergeDocs(run), null))}
         />
         {nextButtons('tickets')}
         {retryButton}

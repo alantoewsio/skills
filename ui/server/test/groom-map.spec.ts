@@ -234,3 +234,48 @@ test('the reply schema carries the model field, null when unused, and a model in
   assert.equal(draft.turns.at(-1)?.reply?.model, undefined)
   assert.equal(draft.turns.at(-1)?.mapped, undefined)
 })
+
+const BOARD = { info: 'One ticket.', isFinished: false, summary: null, questions: [], spec: null, tickets: [{ key: 'T1', title: 'Local store', body: 'Store it.', blockedBy: [] }] }
+const TICKETED = { info: 'Published #101.', isFinished: true, summary: null, questions: [], tickets: null, spec: null }
+const HAS_TICKETS = idea({ labels: [{ name: 'idea' }, { name: 'idea:has-tickets' }], body: 'Score: 3\nLinked: #101\n\nWork offline.' })
+const commits = (on: Fake, worktree: string) => on.ran.filter(({ argv, cwd }) => cwd === worktree && argv[0] === 'git' && argv[1] === 'commit').length
+
+test('with no spec, a valid model is committed with the grooming pull request when the tickets are published', async () => {
+  const { on, worktree, summed } = await understood({ more: [when(['gh', 'pr', 'merge', '77'], '')] })
+
+  await runOf(await verb(on, 'tickets', { id: summed.id, round: summed.turns.length, isVisual: true }))
+  await endMapping(on)
+  const board = await endTurn(on, BOARD)
+
+  await runOf(await verb(on, 'create-tickets', { id: board.id, round: board.turns.length }))
+  on.answers.unshift(when(['gh', 'issue', 'view', '42'], HAS_TICKETS))
+  const done = await endTurn(on, TICKETED)
+  const added = on.ran.filter(({ argv, cwd }) => cwd === worktree && argv[0] === 'git' && argv[1] === 'add').map(one => one.argv)
+
+  assert.deepEqual(added, [['git', 'add', '--', MODEL_FILE]])
+  assert.equal(commits(on, worktree), 1)
+  assert.deepEqual(done.turns.at(-1)?.docs, { files: [MODEL_FILE], pr: { number: 77, url: PR_URL }, isMerged: true, error: null })
+})
+
+test('tickets published after a spec that landed the model commit nothing more', async () => {
+  const { on, worktree, summed } = await understood({ more: [when(['gh', 'pr', 'merge', '77'], '')] })
+
+  await runOf(await writeSpec(on, summed, true))
+  await endMapping(on)
+  const draft = await endTurn(on, DRAFT)
+
+  await runOf(await verb(on, 'create-spec', { id: draft.id, round: draft.turns.length }))
+  on.answers.unshift(when(['gh', 'issue', 'view', '42'], HAS_SPEC))
+  const published = await endTurn(on, PUBLISHED)
+
+  await runOf(await verb(on, 'tickets', { id: published.id, round: published.turns.length }))
+  const board = await endTurn(on, BOARD)
+
+  await runOf(await verb(on, 'create-tickets', { id: board.id, round: board.turns.length }))
+  on.answers.unshift(when(['gh', 'issue', 'view', '42'], HAS_TICKETS))
+  const done = await endTurn(on, TICKETED)
+
+  assert.equal(commits(on, worktree), 1)
+  assert.equal(on.ran.filter(({ argv }) => argv[0] === 'gh' && argv[1] === 'pr' && argv[2] === 'create').length, 1)
+  assert.equal(done.turns.at(-1)?.docs, undefined)
+})

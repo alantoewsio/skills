@@ -472,8 +472,11 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     turn.reply = reply
     turn.drafts = reply.questions.map(question => draftFor(question, open))
 
-    // A published spec lands the grooming's glossary and ADR edits.
-    if (turn.step === 'create-spec' && turn.written?.isAsAccepted === true) {
+    // A published spec lands the grooming's glossary and ADR edits, and its
+    // Architecture Model. Published tickets land them when no spec did.
+    const isLanded = run.turns.some(one => one !== turn && one.docs != null)
+
+    if (turn.written?.isAsAccepted === true && (turn.step === 'create-spec' || (turn.step === 'create-tickets' && !isLanded))) {
       turn.docs = await landDocs(entry, run, null)
     }
 
@@ -1212,7 +1215,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return null
       }
 
-      const turn = run.turns.findLast(one => one.step === 'create-spec' && one.docs != null)
+      const turn = run.turns.findLast(one => (one.step === 'create-spec' || one.step === 'create-tickets') && one.docs != null)
 
       if (run.state === 'working' || round !== run.turns.length || turn?.docs == null || turn.docs.isMerged) {
         return 'stale'

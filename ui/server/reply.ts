@@ -2,6 +2,7 @@
 // names its own in skills.ts; this file holds Check's and grooming's. The server adds the
 // format when it starts a turn; no skill knows about it.
 
+import { isObject, isText } from './json-shape.ts'
 import { SETUP_DRAFT_RULE, setupDraftProblem } from './setup-draft.ts'
 import type { Change, PrototypePage, ProposedTicket, Question, RunReply, SetupDraft, SpecDraft, Tracker } from './types.ts'
 
@@ -98,8 +99,6 @@ export const INSTRUCTIONS = [
   "- The project's issue tracker doc is docs/agents/issue-tracker.md.",
 ].join('\n')
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
-const isText = (value: unknown): value is string => typeof value === 'string'
 
 const parseQuestion = (raw: unknown, format: ChangeFormat): Question | string => {
   if (!isObject(raw) || !isText(raw.text) || raw.text.trim() === '' || !isText(raw.recommended) || !Array.isArray(raw.choices) || !raw.choices.every(isText)) {
@@ -177,6 +176,11 @@ const groomSchema = (change: ChangeFormat): Record<string, unknown> => ({
       type: ['string', 'null'],
       description: 'Markdown: when grilling is done, the shared understanding in full, in place of a Round. Null in every other reply, and in a Side chat reply that revises nothing.',
     },
+    layers: {
+      type: ['array', 'null'],
+      items: text,
+      description: 'With a summary: the layers of the Layer Stack the change touches, by name, each once. Null in every reply without a summary.',
+    },
     questions: {
       type: 'array',
       description: 'This Round: the questions the user must answer before you go on. Empty when it is finished.',
@@ -242,8 +246,19 @@ const groomSchema = (change: ChangeFormat): Record<string, unknown> => ({
         additionalProperties: false,
       },
     },
+    // JSON text, not an object: the model's shape has optional parts a
+    // strict schema can't leave out, and the server checks it itself.
+    model: {
+      type: ['string', 'null'],
+      description: "When you map the architecture (map-architecture): the whole Architecture Model as one JSON document, in the shape of the architecture-visuals skill's MODEL.md. Null in every other reply.",
+    },
+    // JSON text too, for the same reason.
+    diagram: {
+      type: ['string', 'null'],
+      description: "When you write a visual spec or tickets (to-spec-idea-visual, to-tickets-idea-visual), or revise one, or are asked to fix its diagram: the view's whole JSON as one JSON document (view overlay with the spec, board with the tickets), in the shape of the architecture-visuals skill's MODEL.md. Null in every other reply.",
+    },
   },
-  required: ['info', 'isFinished', 'summary', 'questions', 'tickets', 'spec', 'prototypes'],
+  required: ['info', 'isFinished', 'summary', 'layers', 'questions', 'tickets', 'spec', 'prototypes', 'model', 'diagram'],
   additionalProperties: false,
 })
 
@@ -253,9 +268,12 @@ export const GROOM_INSTRUCTIONS = [
   '- Put everything else you would say to the user in info, as Markdown: framing, what you found in the code or the tracker, recaps of what is settled, glossary and ADR notes, and your answer to what they say in the Side chat. Leave info empty when there is nothing to say.',
   '- Never write, in info or anywhere else: tool narration (what you are about to read, run or check), sub-agent hand-backs and their ids, harness notices and system reminders, permission retries or refused commands, and filler such as greetings, thanks or offers to help. Say what you found, not how you found it.',
   '- When grilling is done, put the shared understanding in summary, in place of a Round: the whole picture, settled point by point, in Markdown, with no questions and isFinished false. The user revises it through the Side chat; when they do, reply with the whole revised summary. In every other reply, summary is null.',
+  "- With every summary, put in layers the layers of the Layer Stack the change touches, each named once: from the Architecture Model when the repo has one, or else from the code. In every other reply, layers is null.",
   '- When you break the work into tickets (to-tickets), put the proposed tickets in tickets, in place of quizzing the user in a Round: each with a key (T1, T2 and so on), its title, its whole body as it will be published, and the keys of the tickets that block it. Ask no questions with it, and set isFinished false. The page shows them as a board; the user revises it through the Side chat, and then you reply with the whole revised list. Publish nothing until a message says the user approved them. In every other reply, tickets is null.',
   '- When you write the spec (to-spec), put the draft in spec, in place of quizzing the user in a Round: the title of its Issue and its whole body as it will be published. Ask no questions with it, and set isFinished false. The page shows it rendered; the user revises it through the Side chat, and then you reply with the whole revised draft. Publish nothing until a message says the user approved it. In every other reply, spec is null.',
   '- When you build prototypes (prototype), put the pages in prototypes, in place of quizzing the user in a Round: each one self-contained HTML document, its CSS and JavaScript inline, that loads nothing from anywhere else and needs no server, no build and no shell. Each has a name (lowercase words joined by hyphens, which names its file) and a title. Ask no questions with them, and set isFinished false. The page shows each one as a live thumbnail and a link; the server writes the files, so write none yourself. The user asks for changes in the Side chat: reply with the whole revised page under the same name. When they reject one, give it again with isRejected true and empty html. Starting the spec keeps every page not rejected. In every other reply, prototypes is null.',
+  "- When you map the architecture (map-architecture), the page has no one to confirm the layers with: settle them yourself, from the glossary, the ADRs and the code. Put the whole Architecture Model in model, as JSON text, with mappedAt the current commit, in place of a Round: ask no questions, and set isFinished false. Render no page and write no file: the server checks the model, writes it and commits it with the grooming. In every other reply, model is null.",
+  "- When you write a visual spec or tickets (to-spec-idea-visual, to-tickets-idea-visual), where architecture-visuals says to render a page, put the view's JSON in diagram instead, as JSON text: the overlay with the spec, the board with the tickets. Render no page and write no file: the server puts it in the template, writes the page and shows it beside the draft. When you revise the spec or the tickets, give the revised diagram with them. When a message says the diagram has problems, fix the JSON and give the whole diagram again, with spec and tickets null and no questions. In every other reply, diagram is null.",
   '- When the grooming is finished, set isFinished to true and ask no questions. Otherwise set isFinished to false and ask at least one, or give a summary.',
   "- Write only what a message or the run tool's commands allow in that turn. When the run's first turn lists commands that change the Idea's status, the user's click on Groom allowed that one move: make it with set-idea-status, as the skill says.",
   '- To change a glossary (GLOSSARY.md) or an ADR, propose the edit as the change of a question: the path of the file from the project root, the exact text it replaces, which must be in the file once (empty for a new file), and the text that replaces it. The user sees it as a diff; accepting it writes it, and the next message says so. Read the file again before proposing another edit of it. Write no file yourself; where the skill says to write anything else, go on without it.',
@@ -370,6 +388,22 @@ const parsePrototypes = (raw: unknown): PrototypePage[] | string => {
   return new Set(pages.map(page => page.name)).size === pages.length ? pages : 'it gives two prototype pages the same name'
 }
 
+// The layers a summary names, trimmed, each once whatever its case; none
+// when it names none. Or what is wrong with them.
+const layersOf = (raw: unknown): string[] | string => {
+  if (raw === undefined || raw === null) {
+    return []
+  }
+
+  if (!Array.isArray(raw) || !raw.every(isText)) {
+    return 'its layers are not a list of names'
+  }
+
+  const named = raw.map(one => one.trim()).filter(one => one !== '')
+
+  return named.filter((one, at) => named.findIndex(other => other.toLowerCase() === one.toLowerCase()) === at)
+}
+
 // With `isRoundOpen` (a reply to the Side chat), asking nothing leaves the
 // open Round, or the shared understanding, as it is.
 const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolean): RunReply | string => {
@@ -377,11 +411,22 @@ const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolea
     return 'it is not in the format the page can show'
   }
 
+  // The model as JSON text, or an object given in its place; the server
+  // checks it, and drops it from any reply but a mapping turn's.
+  const model = isText(raw.model) ? raw.model : isObject(raw.model) ? JSON.stringify(raw.model) : null
+  // The diagram the same way; the server checks it as the page does.
+  const diagram = isText(raw.diagram) ? raw.diagram : isObject(raw.diagram) ? JSON.stringify(raw.diagram) : null
+
   if (raw.summary !== undefined && raw.summary !== null && !isText(raw.summary)) {
     return 'its summary is not text'
   }
 
   const summary = isText(raw.summary) ? raw.summary : null
+  const layers = summary === null ? null : layersOf(raw.layers)
+
+  if (isText(layers)) {
+    return layers
+  }
   const tickets = raw.tickets === undefined || raw.tickets === null ? null : parseTickets(raw.tickets)
 
   if (isText(tickets)) {
@@ -433,7 +478,21 @@ const parseGroomReply = (raw: unknown, format: ChangeFormat, isRoundOpen: boolea
     return raw.isFinished ? 'it says it is finished and still asks something' : 'it is neither finished nor asking anything'
   }
 
-  return { message: '', evidence: [], isFinished: raw.isFinished, questions: questions as Question[], info: raw.info, summary, tickets, ...(spec === null ? {} : { spec }), ...(prototypes === null ? {} : { prototypes }) }
+  return {
+    message: '',
+    evidence: [],
+    isFinished: raw.isFinished,
+    questions: questions as Question[],
+    info: raw.info,
+    summary,
+    // The server's judgement: more than one layer is a Cross-layer change.
+    ...(layers === null ? {} : { layers, isCrossLayer: layers.length > 1 }),
+    tickets,
+    ...(spec === null ? {} : { spec }),
+    ...(prototypes === null ? {} : { prototypes }),
+    ...(model === null ? {} : { model }),
+    ...(diagram === null ? {} : { diagram }),
+  }
 }
 
 // ---------------------------------------------------------------- Lookups

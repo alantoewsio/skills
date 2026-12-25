@@ -25,9 +25,10 @@ const mount = (harness: HarnessId | null = null) => {
 }
 
 const buildIt = async () => {
-  const card = await screen.findByRole('region', { name: 'Shared understanding' })
+  // The card's next stages are pinned to the foot of the Rounds section.
+  await screen.findByRole('region', { name: 'Shared understanding' })
 
-  return within(card).getByRole('button', { name: 'Build it' })
+  return within(screen.getByRole('region', { name: 'Rounds' })).getByRole('button', { name: 'Build it' })
 }
 
 // Polling is every second while the run works.

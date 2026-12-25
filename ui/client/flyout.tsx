@@ -12,17 +12,19 @@ import { createResizableController, Resizable, ResizableHandle, ResizablePanel }
 import { useHarnesses, useIdeaRun, useSettings, useUatPlan } from './api.ts'
 import { BUILD, BuildBand, BuildPanel, buildUnavailable, isBuildGoing, nextHarness } from './build.tsx'
 import { UatActions } from './uat-actions.tsx'
-import { Button, ProjectFiles } from './components.tsx'
+import { ActionBarFoot, Button, ProjectFiles } from './components.tsx'
 import { ComposerFilesContext } from './composer.tsx'
-import { chatGroups, openRound, roundsOf, runningLookups, summaryOf } from './grooming.ts'
+import { chatGroups, isCrossLayerOf, openRound, roundsOf, runningLookups, summaryOf } from './grooming.ts'
 import { OpenRound, PastRound } from './questions.tsx'
 import { href } from './router.ts'
 import { hasPrototypes, isPrototypeBusy, PrototypeHref, PrototypePanel } from './prototype.tsx'
+import { DiagramHref } from './diagram.tsx'
 import { ChatField, SideChat } from './side-chat.tsx'
 import { hasSpec, isSpecBusy, SpecPanel } from './spec.tsx'
+import { MAPPING_LABEL, mappingFor } from './mapping.tsx'
 import { SharedUnderstanding } from './summary.tsx'
 import { chainOf, isEndedRun, nextStages, NextStepButtons } from './next-steps.tsx'
-import type { NextStage } from './next-steps.tsx'
+import type { NextStage, VisualChoice } from './next-steps.tsx'
 import { hasTickets, isTicketsBusy, TicketsPanel } from './tickets.tsx'
 import { PermissionModeMenu } from './permission-mode.tsx'
 import { TokenFooter } from './token-footer.tsx'
@@ -92,7 +94,15 @@ const STAGES: { key: Stage; icon: string; label: string }[] = [
   { key: 'uat', icon: '✔', label: 'UAT' },
 ]
 
-function Rail({ reached, current, busy, onPick }: { reached: readonly Stage[]; current: Stage; busy: readonly Stage[]; onPick: (stage: Stage) => void }) {
+// `doing` says what a busy stage is doing, when that is more than its
+// own work, such as mapping the architecture before it.
+function Rail({ reached, current, busy, doing = {}, onPick }: {
+  reached: readonly Stage[]
+  current: Stage
+  busy: readonly Stage[]
+  doing?: Partial<Record<Stage, string>>
+  onPick: (stage: Stage) => void
+}) {
   return (
     <nav className="rail" aria-label="Stages">
       {STAGES.map(stage => (
@@ -101,7 +111,7 @@ function Rail({ reached, current, busy, onPick }: { reached: readonly Stage[]; c
           type="button"
           className={`rail-btn ${current === stage.key ? 'is-current' : ''}`}
           aria-label={stage.label}
-          title={stage.label}
+          title={doing[stage.key] ?? stage.label}
           aria-current={current === stage.key ? 'step' : undefined}
           disabled={!reached.includes(stage.key)}
           onClick={() => onPick(stage.key)}
@@ -115,7 +125,8 @@ function Rail({ reached, current, busy, onPick }: { reached: readonly Stage[]; c
 }
 
 // `foot` stays below the scrolling content, as the header stays above it.
-export type SectionContent = { title: string; extra?: React.ReactNode; body: React.ReactNode; foot?: React.ReactNode }
+// With `hasActionBar`, the body's ActionBar rows render into that foot too.
+export type SectionContent = { title: string; extra?: React.ReactNode; body: React.ReactNode; foot?: React.ReactNode; hasActionBar?: boolean }
 
 // Two sections, one over the other, split by a handle; each collapses to its
 // header, which stays pinned above its own scrolling content. The split is
@@ -123,9 +134,16 @@ export type SectionContent = { title: string; extra?: React.ReactNode; body: Rea
 export function Sections({ saveKey, top, bottom }: { saveKey: string; top: SectionContent; bottom: SectionContent }) {
   const [split] = React.useState(createResizableController)
   const [collapsed, setCollapsed] = React.useState<Record<string, boolean>>({})
+  const [feet, setFeet] = React.useState<Record<string, HTMLElement | null>>({})
   const read = () => setCollapsed({ top: split.isCollapsed('top'), bottom: split.isCollapsed('bottom') })
+  // One ref per foot, kept across renders, so each is set once.
+  const [footAt] = React.useState(() => {
+    const at = (id: 'top' | 'bottom') => (element: HTMLDivElement | null) => setFeet(was => (was[id] === element ? was : { ...was, [id]: element }))
 
-  const section = (id: 'top' | 'bottom', { title, extra, body, foot }: SectionContent) => {
+    return { top: at('top'), bottom: at('bottom') }
+  })
+
+  const section = (id: 'top' | 'bottom', { title, extra, body, foot, hasActionBar = false }: SectionContent) => {
     const isCollapsed = collapsed[id] === true
 
     return (
@@ -151,8 +169,10 @@ export function Sections({ saveKey, top, bottom }: { saveKey: string; top: Secti
           <span className="section-title">{title}</span>
           {extra}
         </div>
-        <div className="section-scroll">{body}</div>
-        {foot}
+        <div className="section-scroll">{hasActionBar ? <ActionBarFoot value={feet[id] ?? null}>{body}</ActionBarFoot> : body}</div>
+        <div className={`section-foot ${hasActionBar ? 'action-bar' : ''}`} ref={footAt[id]} hidden={isCollapsed}>
+          {foot}
+        </div>
       </section>
     )
   }
@@ -308,11 +328,14 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
   intent?: FlyoutIntent | null
   onClose: () => void
 }) {
-  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, mergeDocs, permit, merge, sendChecks, attach, attachmentHref, prototypeHref } = useIdeaRun(project.slug, idea, GROOM)
+  const { run: latest, earlier, tokens, isLoaded, start, stop, retry, answer, draft, say, step, mergeDocs, permit, merge, sendChecks, attach, attachmentHref, prototypeHref, diagramHref } = useIdeaRun(project.slug, idea, GROOM)
   const { data: harnesses } = useHarnesses()
   const { data: settings, change: changeSettings } = useSettings(project.slug)
   const { trouble, isPending, during } = useDuring()
   const [stage, setStage] = React.useState<Stage>('rounds')
+  // Include architecture visuals as the user flipped it; null keeps the
+  // default, on for a Cross-layer change.
+  const [visualChoice, setVisualChoice] = React.useState<boolean | null>(null)
   const title = React.useRef<HTMLHeadingElement>(null)
   const hasStarted = React.useRef(false)
   // The open Round's drafts as they are now, for the Side chat to save.
@@ -381,10 +404,16 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
         : runningLookups(run.turns.at(-1)).length > 0
           ? ['rounds']
           : []
+  // The visual step the architecture is being mapped for, if any.
+  const mapping = run === null ? null : mappingFor(run)
+  // A spec that ran decides the tickets: visual after a visual spec. With
+  // none, the switch does, as it does for the spec.
+  const specTurn = run?.turns.findLast(turn => turn.step === 'spec')
+  const isVisualOn = visualChoice ?? (run !== null && isCrossLayerOf(run))
   const writeSpec = () => {
     if (run !== null) {
       setStage('spec')
-      void during(isBillingAccepted => step(run, 'spec', isBillingAccepted))
+      void during(isBillingAccepted => step(run, 'spec', isBillingAccepted, { isVisual: isVisualOn }))
     }
   }
   const buildPrototypes = () => {
@@ -396,7 +425,7 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
   const breakIntoTickets = () => {
     if (run !== null) {
       setStage('tickets')
-      void during(isBillingAccepted => step(run, 'tickets', isBillingAccepted))
+      void during(isBillingAccepted => step(run, 'tickets', isBillingAccepted, { isVisual: specTurn === undefined ? isVisualOn : specTurn.isVisual === true }))
     }
   }
 
@@ -408,7 +437,10 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
   // The next stages that can start now, the same on every stage screen.
   const next: Partial<Record<NextStage, () => void>> = Object.fromEntries(nextStages(run, build, status).map(key => [key, handlers[key]]))
   const unavailable: Partial<Record<NextStage, string>> = cantBuild === null || next.build === undefined ? {} : { build: cantBuild }
-  const nextButtons = (except: NextStage) => <NextStepButtons next={next} unavailable={unavailable} except={except} isBusy={isPending} />
+  // The switch shows while its choice is still open: the spec can start, or
+  // the tickets can with no spec to follow.
+  const visual: VisualChoice | undefined = next.spec !== undefined || (next.tickets !== undefined && specTurn === undefined) ? { isOn: isVisualOn, onChange: setVisualChoice } : undefined
+  const nextButtons = (except: NextStage) => <NextStepButtons next={next} unavailable={unavailable} except={except} isBusy={isPending} visual={visual} />
 
   // Opened from a next step's button: start it once the run is read, if it
   // still can. It can't when the run has moved on meanwhile, and then the
@@ -463,6 +495,7 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
           // Once Build has started, the groom run is over: it goes on there.
           next={next}
           unavailable={unavailable}
+          visual={visual}
         />
       )}
       {run === null && !isOther && trouble === null && <p className="muted">{isLoaded ? 'Starting the grooming…' : 'Reading the run…'}</p>}
@@ -539,6 +572,7 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
           isPending={isPending}
           onApprove={() => void during(isBillingAccepted => step(run, 'create-tickets', isBillingAccepted))}
           onRevise={text => void sayToRun(text)}
+          onRetryMerge={() => void during(async () => (await mergeDocs(run), null))}
         />
         {nextButtons('tickets')}
         {retryButton}
@@ -576,91 +610,96 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
           reached={build === null ? reached : [...reached, 'build', ...(hasUat(build) ? ['uat' as const] : [])]}
           current={stage}
           busy={build?.state === 'working' ? [...busy, isUatBusy(build) ? 'uat' : 'build'] : busy}
+          doing={mapping === null ? {} : { [mapping]: MAPPING_LABEL }}
           onPick={setStage}
         />
         {/* Images in replies may show the project's own files. */}
         <ProjectFiles value={project.slug}>
           <ComposerFilesContext value={composerFiles}>
             <PrototypeHref value={prototypeHref}>
-              <Sections
-                saveKey={`grooming-split:${project.slug}`}
-                top={
-                  stage === 'uat' && build !== null && hasUat(build)
-                    ? {
-                        title: 'UAT',
-                        body: (
-                          <>
-                            {trouble !== null && (
-                              <div className="notice" role="alert">
-                                {trouble.error}
-                                {trouble.anyway !== undefined && (
-                                  <div className="run-actions">
-                                    <Button className="btn btn-small" disabled={isPending} onClick={trouble.anyway}>
-                                      Go on anyway
-                                    </Button>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                            <UatPanel
-                              run={build}
-                              who={builder?.name ?? 'The agent'}
-                              plan={uat.plan}
-                              error={uat.error}
-                              isPending={isPending}
-                              onGenerate={() => void during(isBillingAccepted => step(build, 'uat-plan', isBillingAccepted))}
-                              onMark={(n, result, note) => void uat.mark(build, n, result, note)}
-                              onSendFailures={() => void during(isBillingAccepted => step(build, 'uat-failures', isBillingAccepted))}
-                            />
-                            <UatActions
-                              slug={project.slug}
-                              idea={idea}
-                              run={build}
-                              isPending={isPending}
-                              onMerge={() => merge(build)}
-                              onSendChecks={() => {
-                                setStage('build')
-                                void during(isBillingAccepted => sendChecks(build, isBillingAccepted))
-                              }}
-                            />
-                          </>
-                        ),
-                      }
-                    : stage === 'build' && build !== null
-                    ? {
-                        title: 'Build',
-                        body: (
-                          <>
-                            {trouble !== null && (
-                              <div className="notice" role="alert">
-                                {trouble.error}
-                              </div>
-                            )}
-                            <BuildPanel
-                              run={build}
-                              who={builder?.name ?? 'The agent'}
-                              modes={builder?.permissionModes ?? null}
-                              isPending={isPending}
-                              onPermit={(prompt, allow) => void during(() => permit(build, prompt, allow))}
-                              onRetry={() => void during(isBillingAccepted => retry(build, isBillingAccepted))}
-                            />
-                          </>
-                        ),
-                      }
-                    : isTickets
-                      ? { title: 'Tickets', body: ticketsBody }
-                      : isSpec
-                        ? { title: 'Spec', body: specBody }
-                        : isPrototype
-                          ? { title: 'Prototype', body: prototypeBody }
-                          : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }
-                }
-                bottom={{
-                  title: 'Side chat',
-                  body: <SideChat groups={run === null ? [] : chatGroups(run)} isEnded={run !== null && isEndedRun(run)} />,
-                  foot: <ChatField isWorking={run?.state === 'working'} isDisabled={!canSay} onSend={sayToRun} />,
-                }}
-              />
+            <DiagramHref value={diagramHref}>
+                <Sections
+                  saveKey={`grooming-split:${project.slug}`}
+                  top={{
+                    // Each stage's main actions stay in view, pinned to the foot.
+                    hasActionBar: true,
+                    ...(stage === 'uat' && build !== null && hasUat(build)
+                      ? {
+                          title: 'UAT',
+                          body: (
+                            <>
+                              {trouble !== null && (
+                                <div className="notice" role="alert">
+                                  {trouble.error}
+                                  {trouble.anyway !== undefined && (
+                                    <div className="run-actions">
+                                      <Button className="btn btn-small" disabled={isPending} onClick={trouble.anyway}>
+                                        Go on anyway
+                                      </Button>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                              <UatPanel
+                                run={build}
+                                who={builder?.name ?? 'The agent'}
+                                plan={uat.plan}
+                                error={uat.error}
+                                isPending={isPending}
+                                onGenerate={() => void during(isBillingAccepted => step(build, 'uat-plan', isBillingAccepted))}
+                                onMark={(n, result, note) => void uat.mark(build, n, result, note)}
+                                onSendFailures={() => void during(isBillingAccepted => step(build, 'uat-failures', isBillingAccepted))}
+                              />
+                              <UatActions
+                                slug={project.slug}
+                                idea={idea}
+                                run={build}
+                                isPending={isPending}
+                                onMerge={() => merge(build)}
+                                onSendChecks={() => {
+                                  setStage('build')
+                                  void during(isBillingAccepted => sendChecks(build, isBillingAccepted))
+                                }}
+                              />
+                            </>
+                          ),
+                        }
+                      : stage === 'build' && build !== null
+                      ? {
+                          title: 'Build',
+                          body: (
+                            <>
+                              {trouble !== null && (
+                                <div className="notice" role="alert">
+                                  {trouble.error}
+                                </div>
+                              )}
+                              <BuildPanel
+                                run={build}
+                                who={builder?.name ?? 'The agent'}
+                                modes={builder?.permissionModes ?? null}
+                                isPending={isPending}
+                                onPermit={(prompt, allow) => void during(() => permit(build, prompt, allow))}
+                                onRetry={() => void during(isBillingAccepted => retry(build, isBillingAccepted))}
+                              />
+                            </>
+                          ),
+                        }
+                      : isTickets
+                        ? { title: 'Tickets', body: ticketsBody }
+                        : isSpec
+                          ? { title: 'Spec', body: specBody }
+                          : isPrototype
+                            ? { title: 'Prototype', body: prototypeBody }
+                            : { title: 'Rounds', extra: open === undefined ? undefined : <span className="muted small">Round {open.n}</span>, body: roundsBody }),
+                  }}
+                  bottom={{
+                    title: 'Side chat',
+                    body: <SideChat groups={run === null ? [] : chatGroups(run)} isEnded={run !== null && isEndedRun(run)} />,
+                    foot: <ChatField isWorking={run?.state === 'working'} isDisabled={!canSay} onSend={sayToRun} />,
+                  }}
+                />
+            </DiagramHref>
             </PrototypeHref>
           </ComposerFilesContext>
         </ProjectFiles>

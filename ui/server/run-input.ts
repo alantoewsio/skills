@@ -10,16 +10,18 @@ import type { TurnRequest } from './harness.ts'
 import { failing } from './merge.ts'
 import type { FoundIdea } from './project.ts'
 import { SETUP_WRITES } from './shared.ts'
-import { skillOf, STEP_SKILLS } from './skills.ts'
+import { skillOf, STEP_SKILLS, stepSkill } from './skills.ts'
 import type { SkillEntry, SkillTarget } from './skills.ts'
 import type { Answer, Attachment, Drafts, EditWritten, IdeaState, PrototypesKept, RunStage, RunTurn, Question, SkillRun, TurnStep } from './types.ts'
 
 // What the next turn answers and may do.
-export type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step' | 'revise' | 'kept' | 'setupWrites'> & { writeCommands: Command[] }
+export type Plan = Pick<RunTurn, 'answers' | 'aside' | 'before' | 'isOutdated' | 'change' | 'edits' | 'step' | 'revise' | 'kept' | 'setupWrites' | 'isVisual' | 'mapsFor' | 'fixes'> & { writeCommands: Command[] }
 
 // The flyout stage a stage step's tokens count for.
-const STEP_STAGE: Record<TurnStep, RunStage> = { tickets: 'tickets', 'create-tickets': 'tickets', spec: 'spec', 'create-spec': 'spec', 'uat-plan': 'uat', 'uat-failures': 'build', 'fix-checks': 'build', prototype: 'prototype', [SETUP_WRITES]: 'rounds' }
-export const stageOfStep = (step: TurnStep): RunStage => STEP_STAGE[step]
+const STEP_STAGE: Record<TurnStep, RunStage> = { tickets: 'tickets', 'create-tickets': 'tickets', spec: 'spec', 'create-spec': 'spec', 'uat-plan': 'uat', 'uat-failures': 'build', 'fix-checks': 'build', prototype: 'prototype', [SETUP_WRITES]: 'rounds', 'map-architecture': 'spec', 'fix-diagram': 'spec' }
+// A mapping turn, or one that fixes a diagram, counts for the stage of the
+// visual step it is for.
+export const stageOfStep = (step: TurnStep, visual?: RunStage): RunStage => ((step === 'map-architecture' || step === 'fix-diagram') && visual !== undefined ? visual : STEP_STAGE[step])
 
 // What the spec turn is told of the prototypes kept for it: each one's
 // link, to give in the spec. Nothing when none was kept.
@@ -105,14 +107,18 @@ export const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Questi
   const { answers, aside, change, isOutdated, before, step, edits = [], kept } = turn
 
   if (step === 'tickets') {
-    return { skill: STEP_SKILLS.tickets, args: String(target.idea) }
+    return { skill: stepSkill('tickets', turn.isVisual), args: String(target.idea) }
+  }
+
+  if (step === 'map-architecture') {
+    return { skill: STEP_SKILLS['map-architecture'], args: '' }
   }
 
   if (step === 'uat-plan') {
     return { skill: STEP_SKILLS['uat-plan'], args: String(target.idea) }
   }
 
-  if (step === 'uat-failures') {
+  if (step === 'uat-failures' || step === 'fix-diagram') {
     return { text: turn.revise ?? '' }
   }
 
@@ -122,7 +128,7 @@ export const inputOf = (skill: SkillEntry, turn: RunTurn, asked: readonly Questi
   }
 
   if (step === 'spec') {
-    return { skill: STEP_SKILLS.spec, args: `${target.idea}${keptInWords(kept)}` }
+    return { skill: stepSkill('spec', turn.isVisual), args: `${target.idea}${keptInWords(kept)}` }
   }
 
   if (step === 'prototype') {

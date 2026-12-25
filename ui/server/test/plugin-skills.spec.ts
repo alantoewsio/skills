@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { test } from 'node:test'
 
-import { PLUGIN_SKILLS, SKILLS, STEP_SKILLS } from '../skills.ts'
+import { PLUGIN_SKILLS, SKILLS, STEP_SKILLS, VISUAL_STEP_SKILLS } from '../skills.ts'
 
 const BUCKETS = ['engineering', 'productivity', 'planning']
 const shipped = (name: string): boolean => BUCKETS.some(bucket => existsSync(new URL(`../../../skills/${bucket}/${name}/SKILL.md`, import.meta.url)))
@@ -26,7 +26,7 @@ test('the registry and the stage steps name only those skills', () => {
     }
   }
 
-  for (const name of Object.values(STEP_SKILLS)) {
+  for (const name of [...Object.values(STEP_SKILLS), ...Object.values(VISUAL_STEP_SKILLS)]) {
     assert.ok((PLUGIN_SKILLS as readonly string[]).includes(name), name)
   }
 })

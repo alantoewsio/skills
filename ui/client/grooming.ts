@@ -161,6 +161,10 @@ export const chatGroups = (run: SkillRun): ChatGroup[] => {
 export const summaryOf = (run: SkillRun): string | null =>
   run.turns.findLast(turn => (turn.reply?.summary ?? '').trim() !== '')?.reply?.summary ?? null
 
+// Whether the server judged the change a Cross-layer change, from the
+// layers named with the latest summary. False before grilling ends.
+export const isCrossLayerOf = (run: SkillRun): boolean => run.turns.findLast(turn => (turn.reply?.summary ?? '').trim() !== '')?.reply?.isCrossLayer === true
+
 // A proposed edit as a diff: the lines it removes and the lines it adds, with
 // the lines both share around them. Numbered from the start of the text it
 // replaces, which is all the page has of the file.

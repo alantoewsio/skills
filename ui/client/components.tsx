@@ -2,6 +2,7 @@
 // the spec (#28): ui-sdk shipped components, or composed from them, except
 // the static displays (DiffView, StatusTrack, ProjectTabs).
 import * as React from 'react'
+import { createPortal } from 'react-dom'
 import { Marked, type Token, type Tokens } from 'marked'
 import { Button } from '@ui-sdk/react/button'
 import { Listbox, ListboxItem } from '@ui-sdk/react/listbox'
@@ -38,6 +39,25 @@ const isInProject = (url: string): boolean =>
 
 // The slug of the project whose files a relative image path shows, if any.
 export const ProjectFiles = React.createContext<string | null>(null)
+
+// ---------------------------------------------------------------- Action bar
+// The foot a section pins its stage's action row to, below its scrolling
+// content. `null` while that foot is not yet in the page; left unset outside
+// such a section.
+export const ActionBarFoot = React.createContext<HTMLElement | null | undefined>(undefined)
+
+// A stage's action row: rendered into the foot of the section it shows in,
+// so it stays in view while the content scrolls. Outside such a section, as
+// in the setup run, it stays where it is.
+export function ActionBar({ children }: { children: React.ReactNode }) {
+  const foot = React.useContext(ActionBarFoot)
+
+  if (foot === undefined) {
+    return children
+  }
+
+  return foot === null ? null : createPortal(children, foot)
+}
 
 const renderer = new Marked({
   renderer: {

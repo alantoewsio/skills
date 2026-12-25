@@ -11,6 +11,7 @@ import { isAllowed } from '../commands.ts'
 import { DATA, fake, when } from './harness.ts'
 import type { Fake } from './harness.ts'
 import { TICKETS_ROUND_1, TICKETS_SUMMARY } from './grilling-rounds.ts'
+import { MODEL, MODEL_FILE } from './architecture-model.ts'
 import { answers, idea, read, result, runOf, server, settled, start, tell, unlocked } from './run-driver.ts'
 import type { SkillRun } from '../types.ts'
 
@@ -74,6 +75,17 @@ test('Break into tickets runs /to-tickets-idea in the grooming conversation, and
   assert.equal(argv[argv.indexOf('--resume') + 1], 'talk-1')
   assert.deepEqual(unlocked(argv).commands, [])
   assert.match(argv[argv.indexOf('--append-system-prompt') + 1] ?? '', /tickets/)
+})
+
+test('with no spec, Break into tickets follows the switch: on runs /to-tickets-idea-visual', async () => {
+  const { on, summed } = await understood()
+
+  // A current Architecture Model: nothing to map first (groom-map.spec.ts).
+  on.files.set(`${on.programs[0]?.cwd ?? ''}/${MODEL_FILE}`, JSON.stringify(MODEL))
+  const working = await runOf(await verb(on, 'tickets', { id: summed.id, round: summed.turns.length, isVisual: true }))
+
+  assert.equal(on.programs.at(-1)?.input, '/dev-skills:to-tickets-idea-visual 42')
+  assert.equal(working.turns.at(-1)?.isVisual, true)
 })
 
 test('the proposed tickets arrive as a board by dependency wave, the run waiting', async () => {

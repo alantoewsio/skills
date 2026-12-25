@@ -5,7 +5,7 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, LaunchConfig, LaunchView, MergeProblem, PermissionModeId, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, ServerSettings, SkillRun, SkillRunSettings, StageTokens, StartProblem, Tokens, TurnStep, UatRead, UatResult, UnfinishedRun, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Attachment, DiagramView, Drafts, HarnessId, HarnessStatus, IdeaTickets, LaunchConfig, LaunchView, MergeProblem, PermissionModeId, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, ServerSettings, SkillRun, SkillRunSettings, StageTokens, StartProblem, Tokens, TurnStep, UatRead, UatResult, UnfinishedRun, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
@@ -497,11 +497,15 @@ const useSkillRun = <T>(slug: string, path: string, startBody: (skill: RunnableS
     attachmentHref: (run: SkillRun, attachment: Attachment) => `${path}/attachments/${run.id}/${attachment.id}`,
     // Where a prototype page of the groom run opens, read-only.
     prototypeHref: (name: string) => `${path}/prototypes/${encodeURIComponent(name)}`,
+    // Where a diagram page of the groom run opens, read-only, by its view.
+    diagramHref: (view: DiagramView) => `${path}/diagrams/${view}`,
     // A groom run's stage step at the Round on screen: Write the spec or
     // Break into tickets, or Approve on the draft or the board. The billing
     // question, when the server asks it first. A Build's Generate test plan
-    // and Send failures to Build are the same kind of step.
-    step: (run: SkillRun, verb: Exclude<TurnStep, 'fix-checks'>, isBillingAccepted: boolean) => next(verb, { id: run.id, round: run.turns.length, isBillingAccepted }),
+    // and Send failures to Build are the same kind of step. Write the spec and
+    // Break into tickets also say whether Include architecture visuals is on.
+    step: (run: SkillRun, verb: Exclude<TurnStep, 'fix-checks'>, isBillingAccepted: boolean, chosen: { isVisual?: boolean } = {}) =>
+      next(verb, { id: run.id, round: run.turns.length, isBillingAccepted, ...chosen }),
     // Merge PR on a Build's pull request. Why it merged nothing, such as
     // its failing checks; null once merged.
     merge: async (run: SkillRun): Promise<MergeProblem | null> => {

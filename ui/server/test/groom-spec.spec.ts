@@ -13,6 +13,7 @@ import { isAllowed } from '../commands.ts'
 import { DATA, fail, fake, when } from './harness.ts'
 import type { Fake } from './harness.ts'
 import { TICKETS_SUMMARY } from './grilling-rounds.ts'
+import { MODEL, MODEL_FILE } from './architecture-model.ts'
 import { answers, idea, read, result, runOf, server, settled, start, tell, unlocked } from './run-driver.ts'
 import type { SkillRun } from '../types.ts'
 
@@ -95,6 +96,42 @@ test('Write the spec runs /to-spec-idea in the grooming conversation, and can wr
   assert.equal(argv[argv.indexOf('--resume') + 1], 'talk-1')
   assert.deepEqual(unlocked(argv).commands, [])
   assert.match(argv[argv.indexOf('--append-system-prompt') + 1] ?? '', /spec/)
+})
+
+test('Write the spec with architecture visuals on runs /to-spec-idea-visual, and says so on its turn', async () => {
+  const { on, worktree, summed } = await understood()
+
+  // A current Architecture Model: nothing to map first (groom-map.spec.ts).
+  on.files.set(`${worktree}/${MODEL_FILE}`, JSON.stringify(MODEL))
+  const working = await runOf(await verb(on, 'spec', { id: summed.id, round: summed.turns.length, isVisual: true }))
+
+  assert.equal(on.programs.at(-1)?.input, '/dev-skills:to-spec-idea-visual 42')
+  assert.equal(working.turns.at(-1)?.isVisual, true)
+})
+
+test('architecture visuals off runs the plain /to-spec-idea, and a flag that is not a yes or a no is refused', async () => {
+  const { on, summed } = await understood()
+
+  assert.equal((await verb(on, 'spec', { id: summed.id, round: summed.turns.length, isVisual: 'yes' })).status, 400)
+  const working = await runOf(await verb(on, 'spec', { id: summed.id, round: summed.turns.length, isVisual: false }))
+
+  assert.equal(on.programs.at(-1)?.input, '/dev-skills:to-spec-idea 42')
+  assert.equal(working.turns.at(-1)?.isVisual ?? false, false)
+})
+
+test('Break into tickets after a spec follows the spec: visual after a visual spec, plain after a plain one', async () => {
+  for (const isVisual of [true, false]) {
+    const { on, worktree, summed } = await understood()
+
+    on.files.set(`${worktree}/${MODEL_FILE}`, JSON.stringify(MODEL))
+
+    await runOf(await verb(on, 'spec', { id: summed.id, round: summed.turns.length, isVisual }))
+    const draft = await endTurn(on, DRAFT)
+
+    // The switch's own value is ignored once a spec has run.
+    await runOf(await verb(on, 'tickets', { id: draft.id, round: draft.turns.length, isVisual: !isVisual }))
+    assert.equal(on.programs.at(-1)?.input, isVisual ? '/dev-skills:to-tickets-idea-visual 42' : '/dev-skills:to-tickets-idea 42')
+  }
 })
 
 test('the spec draft arrives for review, the run waiting, nothing published', async () => {

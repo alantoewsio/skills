@@ -8,21 +8,30 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react
 import { Field, FieldLabel } from '@ui-sdk/react/field'
 import { Textarea } from '@ui-sdk/react/textarea'
 
-import { Button, Markdown } from './components.tsx'
+import { ActionBar, Button, Markdown } from './components.tsx'
+import { DiagramFrame, fixingFor } from './diagram.tsx'
+import { Docs } from './docs-landing.tsx'
+import { DroppedModel, hasMappedFor, mappingFor } from './mapping.tsx'
 import { ANSWER_LENGTH, boardOf } from '../server/shared.ts'
-import type { ProposedTicket, SkillRun, Written } from '../server/types.ts'
+import type { DocsLanding, ProposedTicket, SkillRun, Written } from '../server/types.ts'
 
 // Where the Tickets stage stands, worked out from the run.
 export type TicketsState =
+  | { kind: 'mapping' }
   | { kind: 'proposing' }
   | { kind: 'board'; tickets: ProposedTicket[]; isRevising: boolean }
   | { kind: 'creating'; tickets: ProposedTicket[] }
-  | { kind: 'created'; tickets: ProposedTicket[]; written: Written | null }
+  | { kind: 'created'; tickets: ProposedTicket[]; written: Written | null; docs: DocsLanding | null }
 
 export const ticketsState = (run: SkillRun): TicketsState | null => {
   const board = boardOf(run)
   const last = run.turns.at(-1)
   const isWorking = run.state === 'working'
+
+  // Mapping the architecture before the visual tickets.
+  if (mappingFor(run) === 'tickets') {
+    return { kind: 'mapping' }
+  }
 
   if (board === null) {
     return isWorking && last?.step === 'tickets' ? { kind: 'proposing' } : null
@@ -35,22 +44,22 @@ export const ticketsState = (run: SkillRun): TicketsState | null => {
   }
 
   if (published !== undefined && published.error === null && published.reply !== null) {
-    return { kind: 'created', tickets: board.tickets, written: published.written }
+    return { kind: 'created', tickets: board.tickets, written: published.written, docs: published.docs ?? null }
   }
 
   return isWorking && last?.step === 'tickets'
     ? { kind: 'proposing' }
-    : { kind: 'board', tickets: board.tickets, isRevising: isWorking && last !== undefined && last.aside !== null }
+    : { kind: 'board', tickets: board.tickets, isRevising: isWorking && last !== undefined && (last.aside !== null || fixingFor(run) === 'tickets') }
 }
 
 // Whether the run has reached the Tickets stage.
-export const hasTickets = (run: SkillRun): boolean => ticketsState(run) !== null || run.turns.some(turn => turn.step !== undefined && turn.step.endsWith('tickets'))
+export const hasTickets = (run: SkillRun): boolean => ticketsState(run) !== null || (run.turns.some(turn => turn.step !== undefined && turn.step.endsWith('tickets')) || hasMappedFor(run, 'tickets'))
 
 // Whether a turn of the Tickets stage is working.
 export const isTicketsBusy = (run: SkillRun): boolean => {
   const state = ticketsState(run)
 
-  return state?.kind === 'proposing' || state?.kind === 'creating' || (state?.kind === 'board' && state.isRevising)
+  return state?.kind === 'mapping' || state?.kind === 'proposing' || state?.kind === 'creating' || (state?.kind === 'board' && state.isRevising)
 }
 
 function TicketCard({ ticket }: { ticket: ProposedTicket }) {
@@ -132,7 +141,14 @@ export function Revise({ isPending, onSend, onClose }: { isPending: boolean; onS
   )
 }
 
-export function TicketsPanel({ run, who, isPending, onApprove, onRevise }: { run: SkillRun; who: string; isPending: boolean; onApprove: () => void; onRevise: (text: string) => void }) {
+export function TicketsPanel({ run, who, isPending, onApprove, onRevise, onRetryMerge }: {
+  run: SkillRun
+  who: string
+  isPending: boolean
+  onApprove: () => void
+  onRevise: (text: string) => void
+  onRetryMerge: () => void
+}) {
   const state = ticketsState(run)
   const [isRevising, setRevising] = React.useState(false)
 
@@ -141,12 +157,16 @@ export function TicketsPanel({ run, who, isPending, onApprove, onRevise }: { run
   }
 
   const line =
-    state.kind === 'proposing'
+    state.kind === 'mapping'
+      ? `${who} is mapping the architecture for the visual tickets.`
+      : state.kind === 'proposing'
       ? `${who} is breaking the work into tickets.`
       : state.kind === 'creating'
         ? `${who} is creating the tickets.`
         : state.kind === 'board' && state.isRevising
-          ? `${who} is revising the tickets.`
+          ? fixingFor(run) === 'tickets'
+            ? `${who} is fixing the diagram.`
+            : `${who} is revising the tickets.`
           : null
   const canAct = state.kind === 'board' && !state.isRevising && run.state === 'waiting'
 
@@ -158,27 +178,36 @@ export function TicketsPanel({ run, who, isPending, onApprove, onRevise }: { run
           {line}
         </p>
       )}
-      {state.kind !== 'proposing' && <Board tickets={state.tickets} />}
+      <DroppedModel run={run} step="tickets" />
+      {state.kind !== 'proposing' && state.kind !== 'mapping' && <DiagramFrame run={run} view="board" />}
+      {state.kind !== 'proposing' && state.kind !== 'mapping' && <Board tickets={state.tickets} />}
       {state.kind === 'created' && <p className="small">{writtenLine(run.idea, state.written)}</p>}
-      {canAct && !isRevising && (
-        <div className="stage-actions">
-          <Button className="btn btn-small btn-primary" disabled={isPending} onClick={onApprove}>
-            Approve and create
-          </Button>
-          <Button className="btn btn-small" disabled={isPending} onClick={() => setRevising(true)}>
-            Revise
-          </Button>
-        </div>
+      {/* Created with no spec that landed them: the tickets land the grooming's edits. */}
+      {state.kind === 'created' && state.docs !== null && (
+        <Docs published="tickets" docs={state.docs} isAsAccepted={state.written?.isAsAccepted === true} isPending={isPending} onRetryMerge={onRetryMerge} />
       )}
-      {canAct && isRevising && (
-        <Revise
-          isPending={isPending}
-          onClose={() => setRevising(false)}
-          onSend={text => {
-            setRevising(false)
-            onRevise(text)
-          }}
-        />
+      {canAct && (
+        <ActionBar>
+          {isRevising ? (
+            <Revise
+              isPending={isPending}
+              onClose={() => setRevising(false)}
+              onSend={text => {
+                setRevising(false)
+                onRevise(text)
+              }}
+            />
+          ) : (
+            <div className="stage-actions">
+              <Button className="btn btn-small btn-primary" disabled={isPending} onClick={onApprove}>
+                Approve and create
+              </Button>
+              <Button className="btn btn-small" disabled={isPending} onClick={() => setRevising(true)}>
+                Revise
+              </Button>
+            </div>
+          )}
+        </ActionBar>
       )}
     </div>
   )

@@ -47,7 +47,9 @@ export type DraftRequest = RoundRequest & { answers: Drafts }
 export type AnswerRequest = BilledRequest<{ answers: Answer[] }>
 export type AsideRequest = BilledRequest<{ answers: Drafts; text: string; attachments: Attachment[] }>
 export type RetryRequest = BilledRequest
-export type StepRequest = BilledRequest
+// `isVisual`, on Write the spec and Break into tickets: Include architecture
+// visuals, as the switch was when the user clicked. Left out, off.
+export type StepRequest = BilledRequest<{ isVisual?: boolean }>
 
 // The run and Round a request names, read strictly, and the rest of it;
 // null when either is missing or of the wrong kind.
@@ -205,7 +207,7 @@ export const parseRetry = (raw: unknown): RetryRequest | null => {
 }
 
 // A stage step of a groom run, such as Break into tickets or Approve: the
-// run and the Round it was clicked at, and nothing else.
+// run and the Round it was clicked at, and Include architecture visuals.
 export const parseStep = (raw: unknown): StepRequest | null => {
   const billed = billedOf(raw)
 
@@ -214,8 +216,13 @@ export const parseStep = (raw: unknown): StepRequest | null => {
   }
 
   const named = roundRequestOf(billed.rest)
+  const { isVisual, ...rest } = named?.rest ?? {}
 
-  return named !== null && Object.keys(named.rest).length === 0 ? { ...named.asked, isBillingAccepted: billed.isBillingAccepted } : null
+  if (named === null || Object.keys(rest).length !== 0 || (isVisual !== undefined && typeof isVisual !== 'boolean')) {
+    return null
+  }
+
+  return { ...named.asked, isBillingAccepted: billed.isBillingAccepted, ...(isVisual === undefined ? {} : { isVisual }) }
 }
 
 

@@ -44,13 +44,31 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+test('with no spec, the switch stands for the tickets too: its default for a Cross-layer change, and flipped', async () => {
+  for (const [layers, isFlipped, isVisual] of [[['Client', 'Server'], false, true], [['Client', 'Server'], true, false], [['Server'], true, true]] as const) {
+    mount(turnOf(null, ROUND_1), turnOf([YES, YES, YES], asReply({ ...TICKETS_SUMMARY, layers, isCrossLayer: layers.length > 1 })))
+    await screen.findByRole('region', { name: 'Shared understanding' })
+    const rounds = screen.getByRole('region', { name: 'Rounds' })
+    const toggle = within(rounds).getByRole('switch', { name: 'Include architecture visuals' })
+
+    if (isFlipped) {
+      await user().click(toggle)
+    }
+
+    await user().click(within(rounds).getByRole('button', { name: 'Break into tickets' }))
+    expect(api.to('tickets')).toEqual([{ id: 'run-1', round: 2, isBillingAccepted: false, isVisual }])
+    cleanup()
+  }
+})
+
 test('Break into tickets runs the tickets step and shows the Tickets stage while it works', async () => {
   mount(...SUMMED)
-  const card = await screen.findByRole('region', { name: 'Shared understanding' })
+  // The card's next stages are pinned to the foot of the Rounds section.
+  await screen.findByRole('region', { name: 'Shared understanding' })
 
-  await user().click(within(card).getByRole('button', { name: 'Break into tickets' }))
+  await user().click(within(screen.getByRole('region', { name: 'Rounds' })).getByRole('button', { name: 'Break into tickets' }))
 
-  expect(api.to('tickets')).toEqual([{ id: 'run-1', round: 2, isBillingAccepted: false }])
+  expect(api.to('tickets')).toEqual([{ id: 'run-1', round: 2, isBillingAccepted: false, isVisual: false }])
   const shown = await panel()
 
   expect(within(shown).getByRole('status')).toHaveTextContent(/breaking the work into tickets/)
@@ -132,6 +150,28 @@ test('created tickets say so, with what GitHub shows, and offer no Approve', asy
   expect(shown).toHaveTextContent('#42 is now has-tickets, linking #101, #102, #103.')
   expect(within(shown).queryByRole('button', { name: 'Approve and create' })).toBeNull()
   expect(within(shown).getByRole('button', { name: 'T1 Local store' })).toBeTruthy()
+})
+
+test('tickets created with no spec show the pull request of the mapped model, with Retry merge when it did not merge', async () => {
+  const created: RunTurn = {
+    ...turnOf(null, asReply({ info: 'Published #101 to #103.', isFinished: true, questions: [], summary: null, tickets: null })),
+    step: 'create-tickets',
+    change: { kind: 'idea-status', idea: IDEA, from: 'grooming', to: 'has-tickets' },
+    written: { idea: { statuses: ['has-tickets'], isOpen: true, linked: [101, 102, 103] }, error: null, isAsAccepted: true },
+    docs: { files: ['docs/architecture/model.json'], pr: { number: 77, url: 'https://github.com/acme/app/pull/77' }, isMerged: false, error: 'its checks failed' },
+  }
+
+  mount(...SUMMED, BOARD, created)
+  await openStage('Tickets', user())
+  const shown = await panel()
+  const alert = within(shown).getByRole('alert')
+
+  expect(alert).toHaveTextContent('its checks failed')
+  expect(alert).toHaveTextContent(/tickets are created all the same/)
+  await user().click(within(alert).getByRole('button', { name: 'Retry merge' }))
+
+  expect(api.to('merge-docs')).toEqual([{ id: 'run-1', round: 4 }])
+  expect(await within(shown).findByText(/merged/)).toBeTruthy()
 })
 
 test('the Tickets stage stays disabled on the rail until the work is broken into tickets', async () => {

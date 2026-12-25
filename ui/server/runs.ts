@@ -21,7 +21,7 @@ import type { FoundIdea } from './project.ts'
 import { repoOf } from './registry.ts'
 import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
-import { attachmentProblem, attachmentType, boardOf, isImageType, prototypeBranch, prototypeFolder, prototypesOf, SETUP_WRITES, setupDraftOf, specOf } from './shared.ts'
+import { attachmentProblem, attachmentType, boardOf, diagramOf, diagramPath, isImageType, prototypeBranch, prototypeFolder, prototypesOf, SETUP_WRITES, setupDraftOf, specOf } from './shared.ts'
 import { setupDraftProblem } from './setup-draft.ts'
 import { afterTurn, changedSinceDraft, reidentify, withBefore, writeDraft } from './setup-writes.ts'
 import { addTokens, NO_TOKENS, stageTokens } from './tokens.ts'
@@ -30,7 +30,9 @@ import { isAsChanged, isProjectLevel, NO_CHANGE, singleStatus, SKILLS, specComma
 import { literal } from './commands.ts'
 import type { SkillEntry, SkillRegistry, SkillTarget } from './skills.ts'
 import type { LookupRequest } from './reply.ts'
-import type { Answer, Attachment, DocsLanding, EditWritten, HarnessId, IdeaState, Lookup, PageWritten, PermissionModeId, ProjectRunView, PrototypePage, PrototypesKept, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
+import { checkModel, isStaleFor, MODEL_PATH } from './architecture-model.ts'
+import { renderDiagram, TEMPLATE_PATH } from './diagram.ts'
+import type { Answer, Attachment, DiagramView, DiagramWritten, DocsLanding, EditWritten, MappedStep, ModelWritten, HarnessId, IdeaState, Lookup, PageWritten, PermissionModeId, ProjectRunView, PrototypePage, PrototypesKept, RunRead, RunView, RunsOverview, RunState, RunStep, RunTurn, Question, SkillRun, StartProblem, StatusChange, Tokens, TurnStep, Written } from './types.ts'
 import { ATTACHMENT_ID, withFiles } from './run-requests.ts'
 import type { AnswerRequest, AsideRequest, DraftRequest, PermitRequest, RetryRequest, StartRequest, StepRequest } from './run-requests.ts'
 import type { Plan } from './run-input.ts'
@@ -380,7 +382,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     const open = turn.aside === null ? undefined : run.turns[turn.aside.round - 1]
     const { reply: format } = entryOf(run)
     // Publishing a board or a spec, or making a setup draft's writes, may end with nothing more to ask.
-    const reply = 'error' in end ? null : format.parse(end.reply, changeFormatOf(run, target), open !== undefined || turn.step === 'create-tickets' || turn.step === 'create-spec' || turn.step === SETUP_WRITES)
+    const reply = 'error' in end ? null : format.parse(end.reply, changeFormatOf(run, target), open !== undefined || turn.step === 'create-tickets' || turn.step === 'create-spec' || turn.step === SETUP_WRITES || turn.step === 'map-architecture' || turn.step === 'fix-diagram')
     const proposed = reply === null || typeof reply === 'string' ? null : (reply.questions.map(question => question.change).find(isStatusChange) ?? null)
     const found = turn.change !== null || proposed !== null ? await look(entry, run.idea) : null
     const misfit = reply === null || typeof reply === 'string' ? null : await misfitOf(entry, run, reply.questions)
@@ -444,20 +446,120 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       delete reply.prototypes
     }
 
+    // A diagram becomes its page in the worktree; the saved reply keeps none
+    // of its text.
+    if (reply.diagram != null) {
+      if (run.idea !== null) {
+        turn.diagram = await writeDiagram(entry, run, run.idea, turn, reply.diagram)
+      }
+
+      delete reply.diagram
+    }
+
     // A setup draft is shown against the project's files as they are now.
     if (reply.setupDraft != null) {
       reply.setupDraft = await withBefore(deps, entry, reply.setupDraft)
     }
 
+    // A mapping turn's model is checked and written; any other reply's is
+    // dropped. The saved reply keeps none of its text.
+    if (turn.step === 'map-architecture') {
+      turn.mapped = await writeModel(entry, run, reply.model)
+    }
+
+    delete reply.model
+
     turn.reply = reply
     turn.drafts = reply.questions.map(question => draftFor(question, open))
 
-    // A published spec lands the grooming's glossary and ADR edits.
-    if (turn.step === 'create-spec' && turn.written?.isAsAccepted === true) {
+    // A published spec lands the grooming's glossary and ADR edits, and its
+    // Architecture Model. Published tickets land them when no spec did.
+    const isLanded = run.turns.some(one => one !== turn && one.docs != null)
+
+    if (turn.written?.isAsAccepted === true && (turn.step === 'create-spec' || (turn.step === 'create-tickets' && !isLanded))) {
       turn.docs = await landDocs(entry, run, null)
     }
 
-    endTurn(run, turn, reply.isFinished ? 'finished' : 'waiting')
+    // A mapping turn leaves the run working: its visual step starts next.
+    endTurn(run, turn, reply.isFinished ? 'finished' : turn.step === 'map-architecture' && turn.mapsFor !== undefined ? 'working' : 'waiting')
+  }
+
+  // Splices a diagram's JSON into the architecture-visuals template and
+  // writes the page for its view to the groom worktree, over any earlier
+  // one, with the problems the page reports on its data. A turn of the
+  // Tickets stage gives a board when its JSON names no view it can be.
+  const writeDiagram = async (entry: Entry, run: SkillRun, idea: number, turn: RunTurn, text: string): Promise<DiagramWritten> => {
+    const fallback: DiagramView = turn.step === 'tickets' || turn.fixes === 'tickets' ? 'board' : 'overlay'
+    const template = await deps.files.read(join(deps.pluginRoot, TEMPLATE_PATH)).catch(() => null)
+
+    if (template === null) {
+      return { view: fallback, problems: [], error: "the architecture-visuals template couldn't be read" }
+    }
+
+    const { view, html, problems } = renderDiagram(template, text, fallback)
+
+    return { view, problems, error: await writeToWorktree(entry, run, diagramPath(idea, view), html) }
+  }
+
+  // Writes `contents` to `path`, from the groom worktree's root, over any
+  // earlier file there. Why it couldn't be written, or null.
+  const writeToWorktree = async (entry: Entry, run: SkillRun, path: string, contents: string): Promise<string | null> => {
+    const place = await worktree(entry, run)
+
+    if (place === null || typeof place === 'string') {
+      return place ?? 'this run has no worktree to write to'
+    }
+
+    return deps.files.write(join(place.path, path), contents).then(
+      () => null,
+      (failed: unknown) => `it couldn't be saved (${String(failed)})`,
+    )
+  }
+
+  // What a run is told when the page finds problems in its diagram's data.
+  const diagramFix = ({ view, problems }: DiagramWritten): string =>
+    [
+      `The ${view === 'board' ? 'Issue board' : 'change overlay'} diagram you gave has problems: the page's red banner lists each one.`,
+      ...problems.map(problem => `- ${problem}`),
+      'Fix the JSON and give the whole diagram again in diagram. Change nothing else: spec and tickets null, no questions, and isFinished false.',
+    ].join('\n')
+
+  // Checks the model a mapping turn gave against MODEL.md's shape and, when
+  // it is one, writes it to the groom worktree, where it lands with the
+  // grooming's glossary and ADR edits.
+  const writeModel = async (entry: Entry, run: SkillRun, text: string | undefined): Promise<ModelWritten> => {
+    const checked = text === undefined ? { problems: ['the mapping gave no model'] } : checkModel(text)
+
+    if ('problems' in checked) {
+      return { path: MODEL_PATH, problems: checked.problems }
+    }
+
+    const error = await writeToWorktree(entry, run, MODEL_PATH, `${JSON.stringify(checked.model, null, 2)}\n`)
+
+    return { path: MODEL_PATH, problems: error === null ? [] : [error] }
+  }
+
+  // Whether a visual step must map the architecture first: the groom
+  // worktree has no Architecture Model, or none that checks out, or a file
+  // under a component's paths changed since its mappedAt, as the
+  // architecture-visuals skill tells staleness.
+  const needsMapping = async (entry: Entry, run: SkillRun): Promise<boolean> => {
+    const place = await worktree(entry, run)
+
+    if (place === null || typeof place === 'string') {
+      return true
+    }
+
+    const text = await fileOf(place.path, MODEL_PATH)
+    const checked = text === null ? null : checkModel(text)
+
+    if (checked === null || 'problems' in checked) {
+      return true
+    }
+
+    const diff = await deps.run(['git', 'diff', '--name-only', checked.model.mappedAt, 'HEAD'], { cwd: place.path }).catch(() => ({ code: 1, stdout: '', stderr: '' }))
+
+    return diff.code !== 0 || isStaleFor(checked.model, diff.stdout.split(/\r?\n/).map(line => line.trim()).filter(line => line !== ''))
   }
 
   // Starts the run's next turn and returns once it is saved as working.
@@ -474,7 +576,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     // The answers are to the last Round asked before this turn, and come
     // after what that Round's Lookups changed in it.
     const asked = run.turns.findLast(one => one.reply !== null)
-    const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null, ...(step === undefined ? {} : { step, stage: stageOfStep(step) }) }
+    const turn: RunTurn = { startedAt: now(), endedAt: null, ...plan, written: null, steps: [], reply: null, drafts: [], error: null, ...(step === undefined ? {} : { step, stage: stageOfStep(step, plan.mapsFor ?? plan.fixes) }) }
     // Publishing tickets or a spec moves the Idea through set-idea-status, as the skill says.
     const writeSkills = turn.change === null ? [] : [...new Set([...skill.writeSkills, ...(step === 'create-tickets' || step === 'create-spec' ? ['set-idea-status'] : [])])]
     const branch = branchOf(run)
@@ -582,6 +684,28 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         // When it was stopped, `stop` settles and saves it.
         if (!working.isStopping) {
           await settle(working, turn, end, entry, target)
+        }
+
+        // A mapping turn that ended well starts its visual step. When that
+        // can't start, the run waits, and the step's button starts it again.
+        if (!working.isStopping && turn.step === 'map-architecture' && turn.mapsFor !== undefined && run.state === 'working') {
+          try {
+            await startTurn(path, run, entry, target, { ...(await visualPlan(entry, run, turn.mapsFor)), before: turn.before })
+          } catch {
+            run.state = 'waiting'
+          }
+        }
+
+        // A diagram whose data the page finds problems in goes back to be
+        // fixed, once: a fix that still has them is left for the user.
+        const diagram = turn.diagram
+
+        if (!working.isStopping && diagram !== undefined && diagram.error === null && diagram.problems.length > 0 && turn.step !== 'fix-diagram' && run.state === 'waiting') {
+          try {
+            await startTurn(path, run, entry, target, { ...NO_PLAN, step: 'fix-diagram', fixes: diagram.view === 'board' ? 'tickets' : 'spec', revise: diagramFix(diagram), before: turn.before })
+          } catch {
+            run.state = 'waiting'
+          }
         }
 
         // A Build may have written anything: what it opened is read back.
@@ -801,8 +925,26 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // /to-spec-idea, which drafts the spec and publishes nothing.
   // Starting it approves every prototype page not rejected: they are kept
   // on their branch first, so the spec can link them.
+  // With Include architecture visuals on, it runs /to-spec-idea-visual.
+  // With no current Architecture Model, a map-architecture step runs first.
   const spec = (entry: Entry, idea: number, request: StepRequest) =>
-    stepTurn(entry, idea, request, async run => ({ answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'spec' as TurnStep, kept: await keepPrototypes(entry, run) }))
+    stepTurn(entry, idea, request, async run =>
+      request.isVisual === true
+        ? (await needsMapping(entry, run))
+          ? mappingPlan('spec')
+          : visualPlan(entry, run, 'spec')
+        : { ...NO_PLAN, step: 'spec' as TurnStep, kept: await keepPrototypes(entry, run) },
+    )
+
+  // What a stage step's turn answers: nothing, and it writes nothing.
+  const NO_PLAN = { answers: null, aside: null, isOutdated: false, change: null, writeCommands: [] }
+
+  // The turn that maps the architecture before the visual `step`.
+  const mappingPlan = (step: MappedStep): Omit<Plan, 'before'> => ({ ...NO_PLAN, step: 'map-architecture', mapsFor: step })
+
+  // The visual spec or tickets step. The spec keeps the prototypes first.
+  const visualPlan = async (entry: Entry, run: SkillRun, step: MappedStep): Promise<Omit<Plan, 'before'>> =>
+    step === 'spec' ? { ...NO_PLAN, step, kept: await keepPrototypes(entry, run), isVisual: true } : { ...NO_PLAN, step, isVisual: true }
 
   // Prototype: the next turn of the grooming conversation runs /prototype,
   // whose pages come in its reply for the server to write. It writes nothing.
@@ -915,6 +1057,16 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     return branch === null ? null : deps.files.read(join(worktreeOf(deps.dataDir, entry, branch), page.path)).catch(() => null)
   }
 
+  // A diagram page of the Idea's groom run, read from its worktree; null
+  // when the run wrote no page of that view, or its file isn't there.
+  const diagramPage = async (entry: Entry, idea: number, view: DiagramView): Promise<string | null> => {
+    const found = await load(entry, idea)
+    const groom = found.run === null ? null : ([...found.earlier, found.run].findLast(one => one.skill === 'groom') ?? null)
+    const branch = groom === null || diagramOf(groom, view) === null ? null : (entryOf(groom).branch?.(idea) ?? null)
+
+    return branch === null ? null : deps.files.read(join(worktreeOf(deps.dataDir, entry, branch), diagramPath(idea, view))).catch(() => null)
+  }
+
   // Approve on a spec draft: one turn may publish exactly the draft the user
   // saw, its body from a file the server writes, move the Idea to has-spec
   // and link it. `stale` when there is no draft, or it was published.
@@ -950,7 +1102,10 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // as it said it. `was` is the landing tried before, whose pull request is
   // tried again. Null when no edit was written.
   const landDocs = async (entry: Entry, run: SkillRun, was: DocsLanding | null): Promise<DocsLanding | null> => {
-    const files = was?.files ?? [...new Set(run.turns.flatMap(turn => (turn.edits ?? []).filter(edit => edit.error === null).map(edit => edit.path)))]
+    // The Architecture Model a mapping turn wrote lands with them.
+    const files = was?.files ?? [
+      ...new Set(run.turns.flatMap(turn => [...(turn.edits ?? []).filter(edit => edit.error === null).map(edit => edit.path), ...(turn.mapped?.problems.length === 0 ? [turn.mapped.path] : [])])),
+    ]
 
     if (files.length === 0) {
       return null
@@ -1058,7 +1213,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         return null
       }
 
-      const turn = run.turns.findLast(one => one.step === 'create-spec' && one.docs != null)
+      const turn = run.turns.findLast(one => (one.step === 'create-spec' || one.step === 'create-tickets') && one.docs != null)
 
       if (run.state === 'working' || round !== run.turns.length || turn?.docs == null || turn.docs.isMerged) {
         return 'stale'
@@ -1548,6 +1703,9 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
         writeCommands: [],
         ...(change === null && turn.step !== undefined ? { step: turn.step } : {}),
         ...(change === null && turn.revise !== undefined ? { revise: turn.revise } : {}),
+        ...(change === null && turn.isVisual === true ? { isVisual: true } : {}),
+        ...(change === null && turn.mapsFor !== undefined ? { mapsFor: turn.mapsFor } : {}),
+        ...(change === null && turn.fixes !== undefined ? { fixes: turn.fixes } : {}),
       })
 
       return run
@@ -1615,9 +1773,17 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   }
 
   // Break into tickets: the next turn of the grooming conversation runs
-  // /to-tickets-idea, which proposes a board and writes nothing.
+  // /to-tickets-idea, which proposes a board and writes nothing. After a
+  // spec it runs the visual variant when the spec did; with no spec, when
+  // Include architecture visuals was on. A visual one maps the architecture
+  // first when there is no current Architecture Model.
   const tickets = (entry: Entry, idea: number, request: StepRequest) =>
-    stepTurn(entry, idea, request, async () => ({ answers: null, aside: null, isOutdated: false, change: null, writeCommands: [], step: 'tickets' as TurnStep }))
+    stepTurn(entry, idea, request, async run => {
+      const specTurn = run.turns.findLast(turn => turn.step === 'spec')
+      const isVisual = specTurn === undefined ? request.isVisual === true : specTurn.isVisual === true
+
+      return !isVisual ? { ...NO_PLAN, step: 'tickets' as TurnStep } : (await needsMapping(entry, run)) ? mappingPlan('tickets') : visualPlan(entry, run, 'tickets')
+    })
 
   // Approve on a board: one turn may publish exactly the tickets the user
   // saw, each body from a file the server writes, move the Idea to
@@ -1878,5 +2044,5 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
   // The UAT stage's steps, over the run engine above.
   const { uatPlan, uatFailures, merge, sendChecks } = createUatStage({ deps, inOrder, find, save, look, isReadyFor, startTurn, targetOf, entryOf, now, stepTurn })
 
-  return { read: view, readProject: viewProject, approveSetup, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, spec, createSpec, mergeDocs, prototype, prototypePage, uatPlan, uatFailures, permit, setPermissionModes, merge, sendChecks, attach, attachment, close, isWorking: () => live.size > 0 }
+  return { read: view, readProject: viewProject, approveSetup, overview, start, answer, draft, reply, retry, stop, decline, tickets, createTickets, spec, createSpec, mergeDocs, prototype, prototypePage, diagramPage, uatPlan, uatFailures, permit, setPermissionModes, merge, sendChecks, attach, attachment, close, isWorking: () => live.size > 0 }
 }

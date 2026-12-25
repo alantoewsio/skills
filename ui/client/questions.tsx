@@ -9,7 +9,7 @@ import { AlertDialog, AlertDialogBackdrop, AlertDialogClose, AlertDialogContent,
 import { Checkbox, CheckboxIndicator } from '@ui-sdk/react/checkbox'
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible'
 
-import { Button, DiffView, Markdown } from './components.tsx'
+import { ActionBar, Button, DiffView, Markdown } from './components.tsx'
 import { Composer } from './composer.tsx'
 import { answerOf, answerText, draftOf, editDiff, givenOf, isAnswered, NOTHING, plain, roundLine, runningLookups } from './grooming.ts'
 import type { Given, Round } from './grooming.ts'
@@ -22,17 +22,43 @@ const TYPING_PAUSE_MS = 500
 // The key a question goes by: its id, or its place for a skill without ids.
 const keyOf = (question: Question, at: number): string => question.id ?? `${at + 1}`
 
+// The accept box, or, once the answer field holds the user's own words, an
+// orange pencil in its place. The pencil accepts the recommendation, keeping
+// those words hidden as a draft, and hands focus to the check it turns into.
 function AcceptBox({ question, at, given, isDisabled, onChange }: { question: Question; at: number; given: Given; isDisabled: boolean; onChange: (accepted: boolean) => void }) {
+  const id = keyOf(question, at)
+  const slot = React.useRef<HTMLSpanElement>(null)
+  const isPressed = React.useRef(false)
+  const isOwnWords = !given.accepted && given.text.trim() !== ''
+
+  React.useEffect(() => {
+    if (isPressed.current && given.accepted) {
+      slot.current?.querySelector<HTMLElement>('[role="checkbox"]')?.focus()
+    }
+
+    isPressed.current = false
+  }, [given.accepted])
+
   return (
-    <Checkbox
-      className="qaccept"
-      aria-label={`Accept ${keyOf(question, at)}`}
-      checked={given.accepted}
-      disabled={isDisabled}
-      onCheckedChange={next => onChange(next === true)}
-    >
-      <CheckboxIndicator aria-hidden="true">✓</CheckboxIndicator>
-    </Checkbox>
+    <span className="qaccept-slot" ref={slot}>
+      {isOwnWords ? (
+        <Button
+          className="qaccept qpencil"
+          aria-label={`Answered ${id} in your own words. Accept the recommendation instead`}
+          disabled={isDisabled}
+          onClick={() => {
+            isPressed.current = true
+            onChange(true)
+          }}
+        >
+          <span aria-hidden="true">✎</span>
+        </Button>
+      ) : (
+        <Checkbox className="qaccept" aria-label={`Accept ${id}`} checked={given.accepted} disabled={isDisabled} onCheckedChange={next => onChange(next === true)}>
+          <CheckboxIndicator aria-hidden="true">✓</CheckboxIndicator>
+        </Checkbox>
+      )}
+    </span>
   )
 }
 
@@ -184,20 +210,29 @@ function QuestionRow({ question, at, given, isDisabled, onAccept, onOpen }: {
   )
 }
 
-function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
+// The open question is answered: what it was given, and whether focus was
+// in its card, which closes, so focus has to go somewhere new.
+type MoveOn = (given: Given, isFocusLost: boolean) => void
+
+function QuestionCard({ question, at, given, isDisabled, onChange, onMoveOn, onClose }: {
   question: Question
   at: number
   given: Given
   isDisabled: boolean
   onChange: (given: Given) => void
+  onMoveOn: MoveOn
   onClose: () => void
 }) {
   const id = keyOf(question, at)
   const edit = editOf(question)
+  const card = React.useRef<HTMLLIElement>(null)
   const field = React.useRef<HTMLDivElement>(null)
   const wasAccepted = React.useRef(given.accepted)
+  // How many chips were clicked: each puts focus in the answer it fills.
+  const [chips, setChips] = React.useState(0)
 
-  // Unticking accept puts focus in the answer it brings back.
+  // Unticking accept puts focus in the answer it brings back, and so does a
+  // chip, with the caret after the text it filled in.
   React.useEffect(() => {
     if (wasAccepted.current && !given.accepted) {
       field.current?.focus()
@@ -205,6 +240,41 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
 
     wasAccepted.current = given.accepted
   }, [given.accepted])
+
+  React.useEffect(() => {
+    const box = field.current
+
+    if (chips > 0 && box !== null) {
+      box.focus()
+      const range = document.createRange()
+
+      range.selectNodeContents(box)
+      range.collapse(false)
+      document.getSelection()?.removeAllRanges()
+      document.getSelection()?.addRange(range)
+    }
+  }, [chips])
+
+  // Focus leaving the answer with text in it answers the question. Its own
+  // attachment controls, the chips and the accept box stay with it, and so
+  // does another question's row, which the user is going to themselves.
+  const leaveField = (event: React.FocusEvent) => {
+    const to = event.relatedTarget as Element | null
+
+    if (isDisabled || given.accepted || given.text.trim() === '' || event.currentTarget.contains(to)) {
+      return
+    }
+
+    if (to?.closest('.qcard-chips, .qaccept') && card.current?.contains(to)) {
+      return
+    }
+
+    if (to?.closest('.qrow')) {
+      return
+    }
+
+    onMoveOn(given, to === null || card.current?.contains(to) === true)
+  }
 
   // The accept box sits in the header row, and a click on it never closes.
   const closeFromHead = (event: React.MouseEvent) => {
@@ -214,9 +284,9 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
   }
 
   return (
-    <li className="qcard">
+    <li className="qcard" ref={card}>
       <div className="qcard-head" data-testid={`qcard-head-${id}`} onClick={closeFromHead}>
-        <AcceptBox question={question} at={at} given={given} isDisabled={isDisabled} onChange={accepted => onChange({ ...given, accepted })} />
+        <AcceptBox question={question} at={at} given={given} isDisabled={isDisabled} onChange={accepted => (accepted ? onMoveOn({ ...given, accepted }, true) : onChange({ ...given, accepted }))} />
         <span className="qid">{id}</span>
         <button type="button" className="qcard-title" aria-expanded="true">
           {question.title ?? plain(question.text)}
@@ -235,25 +305,36 @@ function QuestionCard({ question, at, given, isDisabled, onChange, onClose }: {
       {question.choices.length > 0 && (
         <div className="qcard-chips" role="group" aria-label={`Other answers to ${id}`}>
           {question.choices.map(choice => (
-            <Button key={choice} className="btn btn-small chip" disabled={isDisabled} onClick={() => onChange({ ...given, accepted: false, text: choice })}>
+            <Button
+              key={choice}
+              className="btn btn-small chip"
+              disabled={isDisabled}
+              onClick={() => {
+                onChange({ ...given, accepted: false, text: choice })
+                setChips(count => count + 1)
+              }}
+            >
               <Markdown isInline text={choice} />
             </Button>
           ))}
         </div>
       )}
-      <Composer
-        ref={field}
-        className="qcard-answer"
-        label={`Your answer to ${id}`}
-        placeholder="Your own answer"
-        maxLength={ANSWER_LENGTH}
-        value={given.text}
-        isHidden={given.accepted}
-        isDisabled={isDisabled || given.accepted}
-        onChange={text => onChange({ ...given, text })}
-        attachments={given.attachments ?? []}
-        onAttachmentsChange={attachments => onChange({ ...given, attachments })}
-      />
+      {/* Laid out as if it weren't there: it only hears focus leave the field. */}
+      <div className="qcard-answer-at" onBlur={leaveField}>
+        <Composer
+          ref={field}
+          className="qcard-answer"
+          label={`Your answer to ${id}`}
+          placeholder="Your own answer"
+          maxLength={ANSWER_LENGTH}
+          value={given.text}
+          isHidden={given.accepted}
+          isDisabled={isDisabled || given.accepted}
+          onChange={text => onChange({ ...given, text })}
+          attachments={given.attachments ?? []}
+          onAttachmentsChange={attachments => onChange({ ...given, attachments })}
+        />
+      </div>
       <div className="qcard-foot">
         <Button className="btn btn-small" aria-label={`Close ${id}`} onClick={onClose}>
           Close
@@ -279,6 +360,9 @@ export function OpenRound({ round, isPending, onGiven, onDraft, onSubmit }: {
   const [openAt, setOpenAt] = React.useState<number | null>(null)
   const list = React.useRef<HTMLOListElement>(null)
   const toFocus = React.useRef<string | null>(null)
+  // Where focus goes once the Round has moved on, if it has nowhere to be.
+  const toFocusNext = React.useRef<'answer' | 'submit' | null>(null)
+  const submitAt = React.useRef<HTMLDivElement>(null)
   const saved = React.useRef<Promise<unknown>>(Promise.resolve())
   const isFirst = React.useRef(true)
 
@@ -306,6 +390,14 @@ export function OpenRound({ round, isPending, onGiven, onDraft, onSubmit }: {
       list.current?.querySelector<HTMLElement>(`[data-row="${toFocus.current}"]`)?.focus()
       toFocus.current = null
     }
+
+    if (toFocusNext.current === 'answer') {
+      list.current?.querySelector<HTMLElement>('.qcard [role="textbox"]')?.focus()
+    } else if (toFocusNext.current === 'submit') {
+      submitAt.current?.querySelector<HTMLElement>('.btn-primary')?.focus()
+    }
+
+    toFocusNext.current = null
   }, [openAt])
 
   // The questions "Accept remaining recommendations" ticked, while it can
@@ -335,6 +427,17 @@ export function OpenRound({ round, isPending, onGiven, onDraft, onSubmit }: {
     }
 
     setGiven(all => all.map((one, index) => (index === at ? next : one)))
+  }
+  // Answering the open question closes it and opens the next unanswered one
+  // after it, wrapping round, or none with every question answered. Focus
+  // follows when the card it was in is gone.
+  const moveOn = (at: number, next: Given, isFocusLost: boolean) => {
+    const all = given.map((one, index) => (index === at ? next : one))
+    const after = [...all.keys()].map(step => (at + 1 + step) % all.length).find(index => !isAnswered(all[index]!))
+
+    change(at, next)
+    toFocusNext.current = isFocusLost ? (after === undefined ? 'submit' : 'answer') : null
+    setOpenAt(after ?? null)
   }
   const close = (at: number) => {
     toFocus.current = keyOf(questions[at]!, at)
@@ -369,7 +472,16 @@ export function OpenRound({ round, isPending, onGiven, onDraft, onSubmit }: {
       <ol className="qrows" ref={list}>
         {questions.map((question, at) =>
           openAt === at ? (
-            <QuestionCard key={keyOf(question, at)} question={question} at={at} given={given[at] ?? NOTHING} isDisabled={isPending} onChange={next => change(at, next)} onClose={() => close(at)} />
+            <QuestionCard
+              key={keyOf(question, at)}
+              question={question}
+              at={at}
+              given={given[at] ?? NOTHING}
+              isDisabled={isPending}
+              onChange={next => change(at, next)}
+              onMoveOn={(next, isFocusLost) => moveOn(at, next, isFocusLost)}
+              onClose={() => close(at)}
+            />
           ) : (
             <QuestionRow
               key={keyOf(question, at)}
@@ -387,31 +499,33 @@ export function OpenRound({ round, isPending, onGiven, onDraft, onSubmit }: {
         ))}
       </ol>
       <AgentIndicator agents={running} />
-      <div className="qsubmit">
-        <div className="qsubmit-row">
-          <Button className="btn" disabled={isPending || (bulk === null && bulkable.length === 0)} onClick={toggleBulk}>
-            {bulk === null ? 'Accept remaining recommendations' : 'Undo accept remaining'}
-          </Button>
-          <Button
-            className="btn btn-primary"
-            data-pending={isPending ? '' : undefined}
-            disabled={isPending || running.length > 0}
-            onClick={() => {
-              if (open.length > 0) {
-                isSending.current = false
-                setAsking(true)
-              } else {
-                send(given)
-              }
-            }}
-          >
-            Submit
-          </Button>
+      <ActionBar>
+        <div className="qsubmit" ref={submitAt}>
+          <div className="qsubmit-row">
+            <Button className="btn" disabled={isPending || (bulk === null && bulkable.length === 0)} onClick={toggleBulk}>
+              {bulk === null ? 'Accept remaining recommendations' : 'Undo accept remaining'}
+            </Button>
+            <Button
+              className="btn btn-primary"
+              data-pending={isPending ? '' : undefined}
+              disabled={isPending || running.length > 0}
+              onClick={() => {
+                if (open.length > 0) {
+                  isSending.current = false
+                  setAsking(true)
+                } else {
+                  send(given)
+                }
+              }}
+            >
+              Submit
+            </Button>
+          </div>
+          <span className="muted small" aria-live="polite">
+            {running.length > 0 ? `Waiting for ${some(running.length, 'Lookup')}` : open.length > 0 ? `${open.length} unanswered` : ''}
+          </span>
         </div>
-        <span className="muted small" aria-live="polite">
-          {running.length > 0 ? `Waiting for ${some(running.length, 'Lookup')}` : open.length > 0 ? `${open.length} unanswered` : ''}
-        </span>
-      </div>
+      </ActionBar>
       <AlertDialog
         open={isAsking}
         onOpenChange={(isOpen, details) => {

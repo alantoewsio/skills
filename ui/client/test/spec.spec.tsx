@@ -59,15 +59,72 @@ afterEach(() => {
 
 test('Write the spec runs the spec step and shows the Spec stage while it works', async () => {
   mount(...SUMMED)
-  const card = await screen.findByRole('region', { name: 'Shared understanding' })
+  // The card's next stages are pinned to the foot of the Rounds section.
+  await screen.findByRole('region', { name: 'Shared understanding' })
 
-  await user().click(within(card).getByRole('button', { name: 'Write the spec' }))
+  await user().click(within(screen.getByRole('region', { name: 'Rounds' })).getByRole('button', { name: 'Write the spec' }))
 
-  expect(api.to('spec')).toEqual([{ id: 'run-1', round: 2, isBillingAccepted: false }])
+  expect(api.to('spec')).toEqual([{ id: 'run-1', round: 2, isBillingAccepted: false, isVisual: false }])
   const shown = await panel()
 
   expect(within(shown).getByRole('status')).toHaveTextContent(/writing the spec/)
   expect(screen.getByRole('button', { name: 'Spec' })).toHaveAttribute('aria-current', 'step')
+})
+
+// The shared understanding, judged a Cross-layer change, or one layer only.
+const summedWith = (layers: string[]) => [turnOf(null, ROUND_1), turnOf([YES, YES, YES], asReply({ ...TICKETS_SUMMARY, layers, isCrossLayer: layers.length > 1 }))]
+const visualSwitch = () => within(screen.getByRole('region', { name: 'Rounds' })).getByRole('switch', { name: 'Include architecture visuals' })
+const writeSpec = () => user().click(within(screen.getByRole('region', { name: 'Rounds' })).getByRole('button', { name: 'Write the spec' }))
+
+test('Include architecture visuals is on for a Cross-layer change, and Write the spec then runs the visual spec', async () => {
+  mount(...summedWith(['Client', 'Server']))
+  await screen.findByRole('region', { name: 'Shared understanding' })
+
+  expect(visualSwitch()).toBeChecked()
+  await writeSpec()
+
+  expect(api.to('spec')).toEqual([{ id: 'run-1', round: 2, isBillingAccepted: false, isVisual: true }])
+})
+
+test('Include architecture visuals is off for a change to one layer, and can be flipped before starting', async () => {
+  mount(...summedWith(['Server']))
+  await screen.findByRole('region', { name: 'Shared understanding' })
+
+  expect(visualSwitch()).not.toBeChecked()
+  await user().click(visualSwitch())
+  expect(visualSwitch()).toBeChecked()
+  await writeSpec()
+
+  expect(api.to('spec')).toEqual([{ id: 'run-1', round: 2, isBillingAccepted: false, isVisual: true }])
+})
+
+test('a Cross-layer change flipped off runs the plain spec', async () => {
+  mount(...summedWith(['Client', 'Server']))
+  await screen.findByRole('region', { name: 'Shared understanding' })
+
+  await user().click(visualSwitch())
+  await writeSpec()
+
+  expect(api.to('spec')).toEqual([{ id: 'run-1', round: 2, isBillingAccepted: false, isVisual: false }])
+})
+
+test('after a visual spec, Break into tickets runs the visual tickets, with no switch to say otherwise', async () => {
+  mount(...summedWith(['Server']), { ...DRAFT, isVisual: true }, publishedWith(null))
+  const shown = await toSpec()
+
+  expect(within(shown).queryByRole('switch')).toBeNull()
+  await user().click(within(shown).getByRole('button', { name: 'Break into tickets' }))
+
+  expect(api.to('tickets')).toEqual([{ id: 'run-1', round: 4, isBillingAccepted: false, isVisual: true }])
+})
+
+test('after a plain spec, Break into tickets runs the plain tickets, even for a Cross-layer change', async () => {
+  mount(...summedWith(['Client', 'Server']), DRAFT, publishedWith(null))
+  const shown = await toSpec()
+
+  await user().click(within(shown).getByRole('button', { name: 'Break into tickets' }))
+
+  expect(api.to('tickets')).toEqual([{ id: 'run-1', round: 4, isBillingAccepted: false, isVisual: false }])
 })
 
 test('the draft is shown rendered, with its title, Approve and Revise', async () => {
@@ -139,7 +196,7 @@ test('a published spec offers the next steps on its own screen, and Break into t
 
   await user().click(within(shown).getByRole('button', { name: 'Break into tickets' }))
 
-  expect(api.to('tickets')).toEqual([{ id: 'run-1', round: 4, isBillingAccepted: false }])
+  expect(api.to('tickets')).toEqual([{ id: 'run-1', round: 4, isBillingAccepted: false, isVisual: false }])
   expect(screen.getByRole('button', { name: 'Tickets' })).toHaveAttribute('aria-current', 'step')
 })
 
@@ -148,7 +205,7 @@ test('opened from a next step on the Idea page, the flyout starts that stage on 
   vi.stubGlobal('fetch', api.fetch)
   render(<GroomingFlyout project={PROJECT} idea={IDEA} isStarting={false} intent={{ stage: 'tickets', n: 1 }} onClose={() => undefined} />)
 
-  await waitFor(() => expect(api.to('tickets')).toEqual([{ id: 'run-1', round: 4, isBillingAccepted: false }]))
+  await waitFor(() => expect(api.to('tickets')).toEqual([{ id: 'run-1', round: 4, isBillingAccepted: false, isVisual: false }]))
   expect(screen.getByRole('button', { name: 'Tickets' })).toHaveAttribute('aria-current', 'step')
 })
 
@@ -192,4 +249,53 @@ test('a draft arriving moves no focus', async () => {
   await within(await panel()).findByRole('button', { name: 'Approve and publish' })
 
   expect(document.activeElement).toBe(focused)
+})
+
+// A map-architecture step, mapping before the visual spec or tickets.
+const mapping = (mapsFor: 'spec' | 'tickets'): RunTurn => ({ ...turnOf(null, null), step: 'map-architecture', mapsFor, stage: mapsFor })
+const mapped = (mapsFor: 'spec' | 'tickets', problems: string[]): RunTurn => ({
+  ...turnOf(null, asReply({ info: 'Mapped.', isFinished: false, questions: [], summary: null, tickets: null })),
+  step: 'map-architecture',
+  mapsFor,
+  stage: mapsFor,
+  mapped: { path: 'docs/architecture/model.json', problems },
+})
+const rail = () => screen.getByRole('navigation', { name: 'Stages' })
+
+test('while the architecture is mapped before a visual spec, the rail shows Mapping architecture as busy', async () => {
+  mount(...summedWith(['Client', 'Server']), mapping('spec'))
+  const shown = await toSpec()
+  const button = within(rail()).getByRole('button', { name: 'Spec', description: 'Mapping architecture' })
+
+  expect(button.querySelector('.pulse')).not.toBeNull()
+  expect(within(shown).getByRole('status')).toHaveTextContent(/mapping the architecture/)
+})
+
+test('mapping before visual tickets keeps the Tickets stage busy the same way', async () => {
+  mount(...summedWith(['Client', 'Server']), mapping('tickets'))
+  await openStage('Tickets', user())
+  const shown = await screen.findByRole('region', { name: 'Tickets' })
+
+  expect(within(rail()).getByRole('button', { name: 'Tickets', description: 'Mapping architecture' }).querySelector('.pulse')).not.toBeNull()
+  expect(within(shown).getByRole('status')).toHaveTextContent(/mapping the architecture/)
+})
+
+test('once the visual spec runs, the rail no longer says Mapping architecture', async () => {
+  mount(...summedWith(['Client', 'Server']), mapped('spec', []), { ...turnOf(null, null), step: 'spec', isVisual: true })
+  const shown = await toSpec()
+
+  expect(within(rail()).getByRole('button', { name: 'Spec' })).not.toHaveAccessibleDescription('Mapping architecture')
+  expect(within(shown).getByRole('status')).toHaveTextContent(/writing the spec/)
+  expect(within(shown).queryByRole('alert')).toBeNull()
+})
+
+test('a model the mapping gave that was dropped shows a notice naming its problems, and the spec goes on', async () => {
+  mount(...summedWith(['Client', 'Server']), mapped('spec', ['it has no mappedAt commit', 'an edge from api to nowhere ends at nowhere, which the model doesn\'t have']), { ...DRAFT, isVisual: true })
+  const shown = await toSpec()
+  const notice = within(shown).getByRole('alert')
+
+  expect(notice).toHaveTextContent(/without diagrams/)
+  expect(notice).toHaveTextContent(/no mappedAt commit/)
+  expect(notice).toHaveTextContent(/ends at nowhere/)
+  expect(within(shown).getByRole('article', { name: 'Spec draft' })).toBeInTheDocument()
 })

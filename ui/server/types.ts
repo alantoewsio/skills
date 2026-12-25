@@ -340,6 +340,20 @@ export type RunReply = {
   // Grooming's end: the shared understanding, in Markdown, given in place of
   // a Round. A later reply's summary revises it; null or absent keeps it.
   summary?: string | null
+  // With a summary: the layers of the Layer Stack the change touches, as
+  // the summary names them, each once; and whether that is more than one,
+  // a Cross-layer change, as the server judged it from them. Absent on a
+  // reply without a summary, and on one saved before they were kept.
+  layers?: string[]
+  isCrossLayer?: boolean
+  // A map-architecture turn's Architecture Model, as JSON text, for the
+  // server to check and write; never saved with the reply. Absent in every
+  // other reply.
+  model?: string
+  // A visual spec or tickets turn's diagram: the view's JSON, as text, for
+  // the server to render into a page; never saved with the reply. Absent
+  // in every other reply.
+  diagram?: string
   // Grooming's proposed tickets, given in place of a Round when the run
   // breaks the work into tickets: the board the user approves or revises.
   // A later reply's board replaces it; null or absent keeps it.
@@ -420,7 +434,24 @@ export type ProposedTicket = { key: string; title: string; body: string; blocked
 // failed back to be fixed, and `fix-checks` fixes its pull request's
 // failing checks (#86); in a groom run, `prototype` builds prototype pages.
 // In a Setup run, `setup-writes` makes the writes of the draft the user approved.
-export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec' | 'uat-plan' | 'uat-failures' | 'fix-checks' | 'prototype' | 'setup-writes'
+// `map-architecture` maps the Architecture Model before a visual spec or
+// tickets step, which starts by itself when it ends.
+// `fix-diagram` sends a visual step's diagram back to be fixed, by itself,
+// when the page's checks find problems in its JSON.
+export type TurnStep = 'tickets' | 'create-tickets' | 'spec' | 'create-spec' | 'uat-plan' | 'uat-failures' | 'fix-checks' | 'prototype' | 'setup-writes' | 'map-architecture' | 'fix-diagram'
+// The visual step a `map-architecture` turn maps for.
+export type MappedStep = 'spec' | 'tickets'
+// What became of the model a `map-architecture` turn gave: written to the
+// groom worktree at `path` when `problems` is empty; else dropped, each
+// problem said, the shape's or the write's.
+export type ModelWritten = { path: string; problems: string[] }
+// A diagram page's view: the change overlay, which the Spec stage shows, or
+// the Issue board, which the Tickets stage shows.
+export type DiagramView = 'overlay' | 'board'
+// What became of the diagram a turn gave: its page for `view`, rewritten in
+// the groom worktree unless `error` says why it couldn't be, and each
+// problem the page's red banner reports on its data (none when it has none).
+export type DiagramWritten = { view: DiagramView; problems: string[]; error: string | null }
 // The stages of an Idea's work, as the flyout's rail shows them.
 export type RunStage = 'rounds' | 'prototype' | 'spec' | 'tickets' | 'build' | 'uat'
 
@@ -510,7 +541,20 @@ export type RunTurn = {
   withdrawn?: Question[]
   // The stage step this turn runs; absent for a Round's turn.
   step?: TurnStep
-  // What a `uat-failures` turn sent: the failed steps, in words.
+  // On a `spec` or `tickets` turn: true when it ran the skill's visual
+  // variant (Include architecture visuals). Absent when it ran the plain one.
+  isVisual?: boolean
+  // On a `map-architecture` turn: the visual step that starts when it ends,
+  // and what became of the model it gave (absent until it ends).
+  mapsFor?: MappedStep
+  mapped?: ModelWritten
+  // On a turn whose reply gave a diagram: what became of it.
+  diagram?: DiagramWritten
+  // On a `fix-diagram` turn: the visual step whose diagram it fixes. What
+  // it was told is in `revise`.
+  fixes?: MappedStep
+  // What a `uat-failures` turn sent: the failed steps, in words; or what a
+  // `fix-diagram` turn sent: the diagram's problems.
   revise?: string
   // After a `create-spec` turn that published the spec: the pull request of
   // the grooming's glossary and ADR edits; null when there were none.

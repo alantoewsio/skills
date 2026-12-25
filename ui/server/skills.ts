@@ -33,6 +33,9 @@ export const PLUGIN_SKILLS = [
   'implement-spec-idea',
   'to-spec-idea',
   'to-tickets-idea',
+  'to-spec-idea-visual',
+  'to-tickets-idea-visual',
+  'map-architecture',
   'prototype',
   'to-uat-plan-idea',
   'grilling',
@@ -50,7 +53,19 @@ export const STEP_SKILLS = {
   prototype: 'prototype',
   // A Build's Generate test plan.
   'uat-plan': 'to-uat-plan-idea',
+  // Before a visual spec or tickets step, with no current Architecture Model.
+  'map-architecture': 'map-architecture',
 } as const satisfies Partial<Record<TurnStep, PluginSkill>>
+
+// The visual variant a spec or tickets step runs instead, when the user
+// leaves Include architecture visuals on (`RunTurn.isVisual`).
+export const VISUAL_STEP_SKILLS = {
+  tickets: 'to-tickets-idea-visual',
+  spec: 'to-spec-idea-visual',
+} as const satisfies Partial<Record<TurnStep, PluginSkill>>
+
+// The skill a spec or tickets step runs: the visual variant or the plain one.
+export const stepSkill = (step: keyof typeof VISUAL_STEP_SKILLS, isVisual: boolean | undefined): PluginSkill => (isVisual === true ? VISUAL_STEP_SKILLS[step] : STEP_SKILLS[step])
 
 export type SkillEntry = {
   // The plugin's skill, or the one for the Idea as it is when the run starts.

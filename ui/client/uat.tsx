@@ -8,7 +8,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react
 import { Input } from '@ui-sdk/react/input'
 import { Toggle, ToggleGroup } from '@ui-sdk/react/toggle'
 
-import { Button, Markdown } from './components.tsx'
+import { ActionBar, Button, Markdown } from './components.tsx'
 import type { SkillRun, UatPlan, UatResult, UatStep } from '../server/types.ts'
 
 // Where the Build's UAT stands, by its last turn.
@@ -174,16 +174,18 @@ export function UatPanel({ run, who, plan, error, isPending, onGenerate, onMark,
           <Checklist plan={plan} isDisabled={isPending || isWorking} onMark={onMark} />
         </>
       )}
-      <div className="stage-actions">
-        <Button className={`btn btn-small ${plan === null ? 'btn-primary' : ''}`} disabled={!canStep} onClick={onGenerate}>
-          {plan === null ? 'Generate test plan' : 'Generate it again'}
-        </Button>
-        {plan !== null && (
-          <Button className="btn btn-small btn-danger" disabled={!canStep || failed.length === 0} onClick={onSendFailures}>
-            Send failures to Build
+      <ActionBar>
+        <div className="stage-actions">
+          <Button className={`btn btn-small ${plan === null ? 'btn-primary' : ''}`} disabled={!canStep} onClick={onGenerate}>
+            {plan === null ? 'Generate test plan' : 'Generate it again'}
           </Button>
-        )}
-      </div>
+          {plan !== null && (
+            <Button className="btn btn-small btn-danger" disabled={!canStep || failed.length === 0} onClick={onSendFailures}>
+              Send failures to Build
+            </Button>
+          )}
+        </div>
+      </ActionBar>
     </div>
   )
 }

@@ -89,11 +89,9 @@ test('a row opens in place, and closes from its header, its description or Close
   await u.click(screen.getByRole('link', { name: 'the ADR' }))
   expect(screen.getByRole('button', { name: 'Offline first', expanded: true })).toBe(title)
 
-  // The accept box and the answer field never close it.
+  // The answer field never closes it.
   await u.click(screen.getByRole('textbox', { name: 'Your answer to Q1' }))
-  await u.click(accept('Q1'))
   expect(screen.getByRole('button', { name: 'Offline first', expanded: true })).toBeTruthy()
-  await u.click(accept('Q1'))
 
   await u.click(title)
   expect(document.activeElement).toBe(row('Q1'))
@@ -117,10 +115,12 @@ test('accept hides and disables the typed answer, untick restores it, and hidden
   const u = user()
 
   await u.click(await screen.findByRole('button', { name: /^Q1 / }))
-  const field = screen.getByRole('textbox', { name: 'Your answer to Q1' })
+  await u.type(screen.getByRole('textbox', { name: 'Your answer to Q1' }), 'Only on desktop')
+  await u.tab()
+  await u.click(pencil('Q1'))
+  await u.click(row('Q1'))
+  const field = document.querySelector<HTMLElement>('.qcard .composer')!
 
-  await u.type(field, 'Only on desktop')
-  await u.click(accept('Q1'))
   expect(screen.queryByRole('textbox', { name: 'Your answer to Q1' })).toBeNull()
   expect(field).toHaveAttribute('aria-disabled', 'true')
   expect(field).toHaveAttribute('contenteditable', 'false')
@@ -131,13 +131,13 @@ test('accept hides and disables the typed answer, untick restores it, and hidden
   expect(restored).toHaveTextContent('Only on desktop')
   expect(document.activeElement).toBe(restored)
 
-  await u.click(accept('Q1'))
+  // The pencil ticks it again, and moves on to Q2.
+  await u.click(pencil('Q1'))
   // The draft keeps it, hidden, so a reload can bring it back.
   await act(() => vi.advanceTimersByTimeAsync(600))
   await waitFor(() => expect(api.to('draft').at(-1)).toEqual({ id: 'run-1', round: 1, answers: [{ kind: 'accepted', hidden: 'Only on desktop' }, null, null] }))
 
   await u.click(accept('Q2'))
-  await u.click(row('Q3'))
   await u.type(screen.getByRole('textbox', { name: 'Your answer to Q3' }), 'Nightly')
   await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
 
@@ -394,7 +394,7 @@ test('Accept remaining ticks only the unanswered questions, and Undo unticks onl
   const bulk = screen.getByRole('button', { name: 'Accept remaining recommendations' })
 
   await u.click(bulk)
-  expect(accept('Q1')).not.toBeChecked()
+  expect(pencil('Q1')).toBeTruthy()
   expect(accept('Q2')).toBeChecked()
   expect(accept('Q3')).toBeChecked()
   expect(screen.queryByText(/unanswered/)).toBeNull()
@@ -510,6 +510,237 @@ test('Submit with every question answered sends without asking', async () => {
   await u.click(within(rounds()).getByRole('button', { name: 'Submit' }))
   await waitFor(() => expect(api.to('answer')).toHaveLength(1))
   expect(screen.queryByRole('alertdialog')).toBeNull()
+})
+
+// ---------------------------------------------------------------- Moving on
+// Answering the open question closes it and opens the next unanswered one.
+const opened = () => screen.queryAllByRole('button', { name: /^Close / }).map(button => button.getAttribute('aria-label')!.slice('Close '.length))
+const field = (id: string) => screen.getByRole('textbox', { name: `Your answer to ${id}` })
+
+test('ticking Accept in the open card opens the next unanswered question, focus in its answer', async () => {
+  mount()
+  const u = user()
+
+  await u.click(await screen.findByRole('button', { name: /^Q1 / }))
+  await u.click(accept('Q1'))
+  expect(opened()).toEqual(['Q2'])
+  expect(document.activeElement).toBe(field('Q2'))
+})
+
+test('typing an answer and tabbing out of the field opens the next unanswered question', async () => {
+  mount()
+  const u = user()
+
+  await u.click(await screen.findByRole('button', { name: /^Q2 / }))
+  await u.type(field('Q2'), 'Files')
+  await u.tab()
+  expect(opened()).toEqual(['Q3'])
+  expect(row('Q2')).toHaveTextContent('✎ You: Files')
+  expect(document.activeElement).toBe(field('Q3'))
+})
+
+test('leaving an empty field, or one with only spaces, does nothing', async () => {
+  mount()
+  const u = user()
+
+  await u.click(await screen.findByRole('button', { name: /^Q1 / }))
+  await u.click(field('Q1'))
+  await u.tab()
+  expect(opened()).toEqual(['Q1'])
+  await u.type(field('Q1'), '   ')
+  await u.tab()
+  expect(opened()).toEqual(['Q1'])
+})
+
+test('moving focus into the field\'s attachment controls does not move on', async () => {
+  mount()
+  const u = user()
+
+  await u.click(await screen.findByRole('button', { name: /^Q1 / }))
+  await u.type(field('Q1'), 'Like this')
+  pasteFiles(field('Q1'), png())
+  await waitFor(() => expect(thumbnails()).toHaveLength(1))
+  await u.tab({ shift: true })
+  expect(document.activeElement).toBe(thumbnails()[0])
+  expect(opened()).toEqual(['Q1'])
+})
+
+test('a chip fills the field and focuses it without moving on; leaving the field then moves on', async () => {
+  mount()
+  const u = user()
+
+  await u.click(await screen.findByRole('button', { name: /^Q1 / }))
+  await u.click(screen.getByRole('button', { name: 'Later' }))
+  expect(opened()).toEqual(['Q1'])
+  expect(document.activeElement).toBe(field('Q1'))
+  expect(field('Q1')).toHaveTextContent(/^Later$/)
+
+  // Another chip while the field holds text still stays.
+  await u.click(screen.getByRole('button', { name: 'No' }))
+  expect(opened()).toEqual(['Q1'])
+  expect(document.activeElement).toBe(field('Q1'))
+
+  await u.tab()
+  expect(opened()).toEqual(['Q2'])
+})
+
+test('bulk accept and ticking a collapsed row open no card', async () => {
+  mount()
+  const u = user()
+
+  await screen.findByText('Offline first')
+  await u.click(accept('Q1'))
+  expect(opened()).toEqual([])
+  await u.click(screen.getByRole('button', { name: 'Accept remaining recommendations' }))
+  expect(opened()).toEqual([])
+})
+
+test('next wraps round to earlier unanswered questions, skips withdrawn ones, and includes ones that propose a change', async () => {
+  const turn = turnOf(null, WITH_CHANGE)
+
+  turn.withdrawn = [ask('Q5', 'Old one')]
+  mount(runWith(turn))
+  const u = user()
+
+  await screen.findByText('Offline first')
+  await u.click(row('Q3'))
+  await u.click(accept('Q3'))
+  expect(opened()).toEqual(['Q1'])
+  await u.click(accept('Q1'))
+  // Q2 proposes a change, and is next all the same.
+  expect(opened()).toEqual(['Q2'])
+})
+
+test('with every question answered, no card is open and Submit has focus', async () => {
+  mount()
+  const u = user()
+
+  await screen.findByText('Offline first')
+  await u.click(accept('Q1'))
+  await u.click(accept('Q2'))
+  await u.click(row('Q3'))
+  await u.type(field('Q3'), 'Nightly')
+  await u.tab()
+  expect(opened()).toEqual([])
+  expect(document.activeElement).toBe(within(rounds()).getByRole('button', { name: 'Submit' }))
+})
+
+test('after a Lookup revises or adds questions, moving on still lands on an unanswered question', async () => {
+  const turn = turnOf(null, structuredClone(ROUND_1))
+
+  turn.lookups = [lookupOf('l1', 'Read the ADRs')]
+  mount(runWith(turn))
+  const u = user()
+
+  await screen.findByText('Offline first')
+  await u.click(accept('Q2'))
+  await u.click(accept('Q3'))
+  await act(() => vi.advanceTimersByTimeAsync(600))
+
+  // The Lookup revises Q3, clearing its tick, and adds Q4 after it.
+  api.change(next => {
+    const q3 = next.reply!.questions[2]!
+
+    next.reply!.questions[2] = { ...ask('Q3', 'Sync how, and when'), mark: 'updated', earlier: [{ title: q3.title, text: q3.text, recommended: q3.recommended, choices: q3.choices }] }
+    next.reply!.questions.push({ ...ask('Q4', 'Migrate old data'), mark: 'new' })
+    next.drafts = [null, { kind: 'accepted' }, null, null]
+    next.lookups = next.lookups?.map(one => ({ ...one, endedAt: '2026-12-22T12:00:00.000Z' }))
+  })
+  await act(() => vi.advanceTimersByTimeAsync(1100))
+  await waitFor(() => expect(row('Q3')).toHaveTextContent('Sync how, and when'))
+
+  await u.click(row('Q1'))
+  await u.click(accept('Q1'))
+  expect(opened()).toEqual(['Q3'])
+  await u.click(accept('Q3'))
+  expect(opened()).toEqual(['Q4'])
+})
+
+// ---------------------------------------------------------------- Own words
+// A question answered in the user's own words shows a pencil for its accept box.
+const pencil = (id: string) => screen.getByRole('button', { name: `Answered ${id} in your own words. Accept the recommendation instead` })
+
+test('the row and the card show the checkbox when empty, the green check when accepted and the pencil in own words', async () => {
+  mount()
+  const u = user()
+
+  await screen.findByText('Offline first')
+  expect(accept('Q1')).not.toBeChecked()
+  await u.click(accept('Q1'))
+  expect(accept('Q1')).toBeChecked()
+
+  await u.click(row('Q2'))
+  expect(accept('Q2')).not.toBeChecked()
+  await u.type(field('Q2'), 'Files')
+  expect(pencil('Q2')).toHaveClass('qpencil')
+  expect(screen.queryByRole('checkbox', { name: 'Accept Q2' })).toBeNull()
+  await u.tab()
+  expect(pencil('Q2').closest('.qrow')).toBeTruthy()
+  expect(row('Q2')).toHaveTextContent('✎ You: Files')
+})
+
+test('the pencil accepts and hides the text; unticking brings the text back', async () => {
+  const run = runWith(turnOf(null, ROUND_1))
+
+  run.turns[0]!.drafts = [null, { kind: 'text', text: 'Files' }, null]
+  mount(run)
+  const u = user()
+
+  await screen.findByText('Offline first')
+  await u.click(pencil('Q2'))
+  expect(accept('Q2')).toBeChecked()
+  expect(document.activeElement).toBe(accept('Q2'))
+  expect(row('Q2')).toHaveTextContent('✓ SQLite')
+  await act(() => vi.advanceTimersByTimeAsync(600))
+  await waitFor(() => expect(api.to('draft').at(-1)).toEqual({ id: 'run-1', round: 1, answers: [null, { kind: 'accepted', hidden: 'Files' }, null] }))
+
+  await u.click(accept('Q2'))
+  expect(pencil('Q2')).toBeTruthy()
+  await u.click(row('Q2'))
+  expect(field('Q2')).toHaveTextContent(/^Files$/)
+})
+
+test('the pencil in an open card accepts and moves on to the next unanswered question', async () => {
+  mount()
+  const u = user()
+
+  await u.click(await screen.findByRole('button', { name: /^Q1 / }))
+  await u.type(field('Q1'), 'Desktop only')
+  await u.click(pencil('Q1'))
+  expect(opened()).toEqual(['Q2'])
+  expect(accept('Q1')).toBeChecked()
+})
+
+test('clearing the field brings the checkbox back, and the question counts as unanswered', async () => {
+  mount()
+  const u = user()
+
+  await u.click(await screen.findByRole('button', { name: /^Q1 / }))
+  await u.type(field('Q1'), 'No')
+  expect(pencil('Q1')).toBeTruthy()
+  expect(screen.getByText('2 unanswered')).toBeTruthy()
+  await u.type(field('Q1'), '{Backspace}{Backspace}')
+  expect(accept('Q1')).not.toBeChecked()
+  expect(screen.getByText('3 unanswered')).toBeTruthy()
+})
+
+test('the pencil is named for what it does and works with Space and Enter', async () => {
+  const run = runWith(turnOf(null, ROUND_1))
+
+  run.turns[0]!.drafts = [{ kind: 'text', text: 'Desktop' }, { kind: 'text', text: 'Files' }, null]
+  mount(run)
+  const u = user()
+
+  await screen.findByText('Offline first')
+  pencil('Q1').focus()
+  await u.keyboard(' ')
+  expect(accept('Q1')).toBeChecked()
+  pencil('Q2').focus()
+  await u.keyboard('{Enter}')
+  expect(accept('Q2')).toBeChecked()
+  // The check that takes its place unticks the same way.
+  await u.keyboard(' ')
+  expect(pencil('Q2')).toBeTruthy()
 })
 
 // ---------------------------------------------------------------- The Markdown composer
@@ -628,7 +859,7 @@ test('a choice chip fills the field with that choice and clears accept', async (
   await u.click(accept(await screen.findByText('Q1').then(() => 'Q1')))
   await u.click(row('Q1'))
   await u.click(screen.getByRole('button', { name: 'Later' }))
-  expect(accept('Q1')).not.toBeChecked()
+  expect(pencil('Q1')).toBeTruthy()
   const field = screen.getByRole('textbox', { name: 'Your answer to Q1' })
 
   expect(field).toHaveTextContent(/^Later$/)
@@ -924,6 +1155,7 @@ test('a file only attached counts as an answer, and a ticked accept box hides it
   expect(screen.getByText('2 unanswered')).toBeTruthy()
 
   await u.click(accept('Q3'))
+  await u.click(row('Q3'))
   expect(thumbnails()).toHaveLength(0)
   await act(() => vi.advanceTimersByTimeAsync(600))
   await waitFor(() => expect(api.to('draft').at(-1)).toMatchObject({ answers: [null, null, { kind: 'accepted', hidden: '', attachments: [{ name: 'mock.png' }] }] }))

@@ -71,9 +71,10 @@ afterEach(() => {
 
 test('Prototype on the Shared understanding runs the prototype step and shows the Prototype stage while it works', async () => {
   mount(...SUMMED)
-  const card = await screen.findByRole('region', { name: 'Shared understanding' })
+  // The card's next stages are pinned to the foot of the Rounds section.
+  await screen.findByRole('region', { name: 'Shared understanding' })
 
-  await user().click(within(card).getByRole('button', { name: 'Prototype' }))
+  await user().click(within(screen.getByRole('region', { name: 'Rounds' })).getByRole('button', { name: 'Prototype' }))
 
   expect(api.to('prototype')).toEqual([{ id: 'run-1', round: 2, isBillingAccepted: false }])
   const shown = await panel()

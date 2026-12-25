@@ -141,6 +141,8 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 
 **When does it stop on its own?** After 24 hours with no requests and no check working. Change that under **Settings**, in **Server**: it applies to every project on the machine, from the next minute on. A check that waits for your answer doesn't keep it up: it is saved, and comes back with the server.
 
+**It says it needs a newer Node.js.** The server runs on the `node` on your PATH, and needs Node.js 22.18 or newer (on the 23 line, 23.6). Older versions can't run its TypeScript files. The command names the version it found and changes nothing: a server that is already running stays up. Upgrade Node.js, restart Claude Code so it finds the new one, and run `/dev-skills-ui` again.
+
 **The port is taken.** The command says so and changes nothing. Pick another with `/dev-skills-ui port <n>`.
 
 **Where does the test summary come from?** From the latest CI run on the default branch: the server downloads its artifact named `test-report` with `gh run download` and reads the JUnit-style XML inside. A project whose CI publishes no such artifact shows a note in place of the summary.

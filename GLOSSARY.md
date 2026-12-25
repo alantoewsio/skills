@@ -88,6 +88,10 @@ _Avoid_: chat (on its own), comment
 An **Idea**'s grooming **Skill run** taken up again after the Idea's name or description changed, to review what it has asked and been told against the new wording. It revises the open **Round**, or asks a new Round of only the questions the change affects, keeping the answers that still stand. It never changes the Idea's **Idea status**.
 _Avoid_: re-groom, regrooming
 
+**Grooming record**:
+An **Idea**'s unfinished grooming as it is saved in the project's repo, so that another machine can take it up. It holds the **Rounds**, the answers, the **Side chat**, and the drafts and edits not yet published. One machine holds it at a time; the others can only read it until they take it over.
+_Avoid_: sync, backup, session
+
 ### Architecture visuals
 
 **Architecture Model**:

@@ -6,8 +6,12 @@ const { spawn } = require('node:child_process')
 const { appendFileSync, writeFileSync } = require('node:fs')
 const { join } = require('node:path')
 
-const [run, name] = process.argv.slice(2)
-const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', run, name, 'the-harness-child'], { stdio: 'ignore', detached: true, windowsHide: true })
+const [run, name, mode] = process.argv.slice(2)
+const startChild = () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', run, name, 'the-harness-child'], { stdio: 'ignore', detached: true, windowsHide: true })
+
+const child = startChild()
+
+if (mode.endsWith('busy')) setInterval(startChild, 100)
 
 process.stdout.on('error', () => undefined)
 process.stdin.on('error', () => undefined).resume()

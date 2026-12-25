@@ -4,7 +4,9 @@
 //   app.exe --spike-run=<folder> --spike-mode=<mode>
 //
 //   guard          through today's realStreamer; the app does nothing on exit
+//   busy           as guard, with harnesses that keep starting children
 //   stop           the same, and the app stops the harnesses before it quits
+//   stop-busy      stop, with busy harnesses
 //   bare           control: started directly, as an ordinary child
 //   bare-detached  control: started directly, detached as the guard is
 
@@ -32,12 +34,12 @@ const running: Streamed[] = []
 
 const startHarness = (name: string, keepStdinOpen: boolean) => {
   if (mode.startsWith('bare')) {
-    spawn(join(bin, 'claude.exe'), [standIn, run, name], { cwd: run, env, stdio: 'pipe', windowsHide: true, detached: mode === 'bare-detached' })
+    spawn(join(bin, 'claude.exe'), [standIn, run, name, mode], { cwd: run, env, stdio: 'pipe', windowsHide: true, detached: mode === 'bare-detached' })
 
     return
   }
 
-  const started = realStreamer(['claude', standIn, run, name], {
+  const started = realStreamer(['claude', standIn, run, name, mode], {
     cwd: run,
     env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
     input: 'hello\n',
@@ -57,7 +59,7 @@ if (app.requestSingleInstanceLock()) {
   })
   app.on('quit', (_event, code) => log(`quit ${code}`))
 
-  let isStopped = mode !== 'stop'
+  let isStopped = !mode.startsWith('stop')
 
   app.on('before-quit', event => {
     if (!isStopped) {

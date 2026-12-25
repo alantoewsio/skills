@@ -1,6 +1,8 @@
 // Starts the packaged app, ends it in one way, and lists what is left.
 //
-//   node check.mjs <x64|arm64> [<repeats>] [<scenario> ...]
+//   node check.mjs <x64|arm64|node> [<repeats>] [<scenario> ...]
+//
+// With `node` it is plain-server.ts on this Node.js instead, to compare.
 //
 // Every process of a run has the run's folder in its command line. They are
 // recorded by PID and creation time while the app works, and looked up again
@@ -12,7 +14,8 @@ import { setTimeout as wait } from 'node:timers/promises'
 
 const here = import.meta.dirname
 const [arch = process.arch, repeats = '5', ...only] = process.argv.slice(2)
-const exe = join(here, 'out', `electron-exit-spike-win32-${arch}`, 'electron-exit-spike.exe')
+const isPlain = arch === 'node'
+const exe = isPlain ? process.execPath : join(here, 'out', `electron-exit-spike-win32-${arch}`, 'electron-exit-spike.exe')
 const system = file => join(process.env.SystemRoot, 'System32', file)
 
 const powershell = script =>
@@ -29,7 +32,7 @@ const processesOf = run => {
 
 const roleOf = (line, isMain) => {
   if (isMain) return 'app'
-  if (line.includes('guard.js')) return 'guard'
+  if (/guard\.[jt]s/.test(line)) return 'guard'
   if (line.includes('the-harness-child')) return 'child'
   if (line.includes('--type=')) return `app-${line.match(/--type=([\w-]+)/)[1]}`
   if (line.includes('stand-in-harness.cjs')) return 'harness'
@@ -79,6 +82,12 @@ const SCENARIOS = {
   kill: { mode: 'guard', end: killMain, leaves: [] },
   // While the guards and harnesses are still starting.
   'kill-early': { mode: 'guard', isEarly: true, end: terminate, leaves: [] },
+  // In the milliseconds in which the guards are created.
+  'kill-at-spawn': { mode: 'guard', isEarly: true, step: 2, end: terminate, leaves: [] },
+  // While the harnesses keep starting children.
+  'kill-busy': { mode: 'busy', isEarly: true, after: 1000, end: terminate, leaves: [] },
+  'close-busy': { mode: 'busy', isEarly: true, after: 500, end: closeWindow, leaves: [] },
+  'close-stop-busy': { mode: 'stop-busy', isEarly: true, after: 500, end: closeWindow, leaves: [] },
   'kill-tree': { mode: 'guard', end: main => taskkill('/F', '/T', '/PID', String(main)), leaves: [] },
   // Every process of the app's own exe, the guards included, and no harness.
   'kill-same-exe': { mode: 'guard', end: (main, all) => all.filter(one => /^(app|guard)/.test(one.role)).sort((a, b) => a.made - b.made).forEach(one => terminate(one.pid)), leaves: [] },
@@ -98,12 +107,13 @@ const SCENARIOS = {
 }
 
 const once = async (name, index) => {
-  const { mode, isEarly = false, end, leaves } = SCENARIOS[name]
+  const { mode, isEarly = false, after = 0, step = 25, end, leaves } = SCENARIOS[name]
+  const delay = after + (index % 10) * step
   const run = join(here, 'runs', `${arch}-${name}-${index}-${process.pid}`)
   mkdirSync(run, { recursive: true })
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
-  const args = [`--spike-run=${run}`, `--spike-mode=${mode}`]
+  const args = [...(isPlain ? [join(here, 'src/plain-server.ts')] : []), `--spike-run=${run}`, `--spike-mode=${mode}`]
   const app = spawn(exe, args, { cwd: here, env, detached: true, stdio: 'ignore' })
   const exited = new Promise(resolve => app.on('exit', (code, signal) => resolve(signal ?? code)))
   const log = () => (existsSync(join(run, 'app.log')) ? readFileSync(join(run, 'app.log'), 'utf8') : '')
@@ -113,7 +123,7 @@ const once = async (name, index) => {
   try {
     if (!(await until(isUp, 30_000))) throw new Error(`the app did not start: ${log()}`)
     if (isEarly) {
-      await wait(index * 40)
+      await wait(delay)
     } else {
       recorded = processesOf(run).map(one => ({ ...one, role: roleOf(one.line, one.pid === app.pid) }))
       const missing = ['app', ...(mode.startsWith('bare') ? [] : ['guard']), 'harness', 'child'].filter(role => recorded.filter(one => one.role === role).length !== (role === 'app' ? 1 : 2))
@@ -130,12 +140,20 @@ const once = async (name, index) => {
     // What is on its way out gets time, and so does what was still starting.
     await wait(isEarly ? 3000 : 500)
     const left = processesOf(run).map(one => ({ ...one, role: roleOf(one.line, one.pid === app.pid) }))
+    // Is it only slow, and what does it wait for?
+    if (left.some(one => one.role !== 'child') && isEarly) {
+      await wait(5000)
+      for (const one of left) {
+        const threads = isRunning(one.pid) ? powershell(`(Get-Process -Id ${one.pid}).Threads | ForEach-Object { "$($_.ThreadState)/$(if ($_.ThreadState -eq 'Wait') { $_.WaitReason })" }`).trim().split(/\r?\n/) : ['gone by then']
+        console.log(`       left ${one.role} ${one.pid} after 8 s more: ${count(threads)}`)
+      }
+    }
     const known = new Set(recorded.map(one => `${one.pid} ${one.made}`))
     const strange = left.filter(one => !isEarly && !known.has(`${one.pid} ${one.made}`))
     const roles = [...new Set(left.map(one => one.role))].sort()
     const isRight = roles.join() === [...leaves].sort().join() && code !== 'still running'
     const events = log().split('\n').map(line => line.split(' ').slice(1).join(' ')).filter(line => /^(window|quit|stopped|second)/.test(line)).join(' > ')
-    console.log(`${isRight ? 'ok  ' : 'FAIL'} ${arch} ${name} #${index}: recorded ${count(recorded.map(one => one.role))}; left ${count(left.map(one => one.role))}${strange.length > 0 ? ` (${strange.length} new)` : ''}; app exit ${code}; ${isEarly ? `killed ${index * 40} ms after the start` : leaves.length > 0 ? '' : `gone after ${took} ms`}${events ? `; ${events}` : ''}`)
+    console.log(`${isRight ? 'ok  ' : 'FAIL'} ${arch} ${name} #${index}: recorded ${count(recorded.map(one => one.role))}; left ${count(left.map(one => one.role))}${strange.length > 0 ? ` (${strange.length} new)` : ''}; app exit ${code}; ${isEarly ? `ended ${delay} ms after the start` : leaves.length > 0 ? '' : `gone after ${took} ms`}${events ? `; ${events}` : ''}`)
     if (index === 0) console.log(`       ${log().match(/versions (.*)/)?.[1]}`)
     return isRight
   } finally {

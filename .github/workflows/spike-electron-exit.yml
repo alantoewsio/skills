@@ -12,7 +12,7 @@ permissions:
 jobs:
   x64:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
@@ -26,12 +26,15 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: node build.mjs x64
-      - run: node check.mjs x64 5 close close-stop kill kill-early kill-tree second-start
+      - run: node check.mjs x64 job 5 close close-stop kill kill-tree kill-same-exe second-start stop-one nesting echo
       - if: always()
-        run: node check.mjs x64 3 control-bare control-detached
+        run: node check.mjs x64 job 20 kill-early kill-at-spawn kill-busy close-busy
       - if: always()
-        run: node check.mjs x64 3 kill-same-exe
+        run: node check.mjs x64 guard 3 close kill control-bare control-detached
+      # The old guard, to show that the test still finds the leak.
+      - if: always()
         continue-on-error: true
+        run: node check.mjs x64 guard 10 kill-early kill-busy
       - if: always()
         env:
           GH_TOKEN: ${{ github.token }}

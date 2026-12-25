@@ -52,15 +52,15 @@ const firstLine = (text: string): string => text.trim().split(/\r?\n/)[0] ?? ''
 
 export class CommandError extends Error {}
 
-const ok = async (deps: Deps, cwd: string, argv: string[]): Promise<string> => {
-  const result: RunResult = await deps.run(argv, { cwd })
-
+const stdoutOf = (argv: string[], result: RunResult): string => {
   if (result.code !== 0) {
     throw new CommandError(`${argv.slice(0, 3).join(' ')}: ${firstLine(result.stderr) || `exit code ${result.code}`}`)
   }
 
   return result.stdout
 }
+
+const ok = async (deps: Deps, cwd: string, argv: string[]): Promise<string> => stdoutOf(argv, await deps.run(argv, { cwd }))
 
 // Its output, or `fallback` when it fails (no tag yet, no upstream, no CI).
 const maybe = async (deps: Deps, cwd: string, argv: string[], fallback: string): Promise<string> => {
@@ -117,11 +117,11 @@ type RawIssue = Omit<Issue, 'author' | 'labels' | 'comments'> & {
 }
 
 const PR_FIELDS =
-  'number,title,state,author,headRefName,baseRefName,createdAt,updatedAt,mergedAt,additions,deletions,changedFiles,reviewDecision,isDraft,labels,body,closingIssuesReferences'
+  'number,title,state,author,headRefName,baseRefName,createdAt,updatedAt,mergedAt,additions,deletions,changedFiles,reviewDecision,isDraft,labels,body'
+const CLOSING = 'closingIssuesReferences'
 const ISSUE_FIELDS = 'number,title,state,stateReason,labels,createdAt,updatedAt,author,body,comments'
 const RUN_FIELDS = 'databaseId,name,status,conclusion,headBranch,createdAt,displayTitle'
 
-const listPrs = (deps: Deps, path: string) => ok(deps, path, ['gh', 'pr', 'list', '--state', 'all', '--limit', '200', '--json', PR_FIELDS])
 const listIssues = (deps: Deps, path: string) =>
   ok(deps, path, ['gh', 'issue', 'list', '--state', 'all', '--limit', '1000', '--json', ISSUE_FIELDS])
 const listBranches = (deps: Deps, path: string) =>
@@ -133,8 +133,8 @@ const listBranches = (deps: Deps, path: string) =>
     '--format=%(refname:short)%09%(upstream:short)%09%(upstream:track)%09%(committerdate:iso8601-strict)%09%(subject)',
   ])
 
-export const readPrs = (out: string): PR[] =>
-  json<RawPr[]>(out, []).map(raw => {
+const readPrs = (raws: RawPr[]): PR[] =>
+  raws.map(raw => {
     const pr = {
       ...raw,
       author: raw.author?.login ?? 'ghost',
@@ -148,6 +148,50 @@ export const readPrs = (out: string): PR[] =>
 
     return { ...rest, closes: closedBy(rest) }
   })
+
+type GqlClosing = { number: number; closingIssuesReferences?: { nodes?: { number: number }[] } | null }
+type GqlPrs = { data?: { repository?: { pullRequests?: { nodes?: GqlClosing[]; pageInfo?: { hasNextPage: boolean; endCursor: string } } } | null } }
+
+// The newest 200 PRs, as `gh pr list` reads below: two pages of 100.
+const CLOSING_PAGES = 2
+
+// Which Issues each PR closes, by PR number, from GraphQL. What it can't read
+// is left out: "Closes #n" in a PR's text still counts (closedBy).
+const readClosing = async (deps: Deps, entry: Entry): Promise<Map<number, { number: number }[]>> => {
+  const closing = new Map<number, { number: number }[]>()
+  const query = `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { pullRequests(first: 100, after: $after, orderBy: { field: CREATED_AT, direction: DESC }) { nodes { number ${CLOSING}(first: 100) { nodes { number } } } pageInfo { hasNextPage endCursor } } } }`
+  let after: string[] = []
+
+  for (let page = 0; page < CLOSING_PAGES; page += 1) {
+    const out = await maybe(deps, entry.path, ['gh', 'api', 'graphql', '-f', `query=${query}`, '-f', `owner=${entry.owner}`, '-f', `name=${entry.repo}`, ...after], '')
+    const prs = json<GqlPrs>(out, {}).data?.repository?.pullRequests
+
+    prs?.nodes?.forEach(node => closing.set(node.number, node.closingIssuesReferences?.nodes ?? []))
+
+    if (!prs?.pageInfo?.hasNextPage) {
+      break
+    }
+
+    after = ['-f', `after=${prs.pageInfo.endCursor}`]
+  }
+
+  return closing
+}
+
+const listPrs = async (deps: Deps, entry: Entry): Promise<PR[]> => {
+  const list = (fields: string) => ['gh', 'pr', 'list', '--state', 'all', '--limit', '200', '--json', fields]
+  const argv = list(`${PR_FIELDS},${CLOSING}`)
+  const result = await deps.run(argv, { cwd: entry.path })
+
+  // An older gh (2.54, say) has no such field and refuses the whole read.
+  if (result.code !== 0 && result.stderr.includes(`Unknown JSON field: "${CLOSING}"`)) {
+    const [out, closing] = await Promise.all([ok(deps, entry.path, list(PR_FIELDS)), readClosing(deps, entry)])
+
+    return readPrs(json<RawPr[]>(out, []).map(raw => ({ ...raw, closingIssuesReferences: closing.get(raw.number) })))
+  }
+
+  return readPrs(json<RawPr[]>(stdoutOf(argv, result), []))
+}
 
 const readIssues = (out: string): Issue[] =>
   json<RawIssue[]>(out, []).map(raw => ({
@@ -330,14 +374,14 @@ export const loadProject = async (deps: Deps, entry: Entry, options: { fetch: bo
   const path = entry.path
   const main = entry.defaultBranch
 
-  const [current, status, counts, branchOut, commitOut, runOut, prOut, issueOut, labelOut, tag, problem] = await Promise.all([
+  const [current, status, counts, branchOut, commitOut, runOut, prs, issueOut, labelOut, tag, problem] = await Promise.all([
     ok(deps, path, ['git', 'rev-parse', '--abbrev-ref', 'HEAD']),
     ok(deps, path, ['git', 'status', '--porcelain']),
     aheadBehind(deps, path, main),
     listBranches(deps, path),
     maybe(deps, path, ['git', 'log', `origin/${main}`, '-12', '--format=%h%x09%an%x09%aI%x09%s'], ''),
     maybe(deps, path, ['gh', 'run', 'list', '--branch', main, '--limit', '10', '--json', RUN_FIELDS], '[]'),
-    listPrs(deps, path),
+    listPrs(deps, entry),
     listIssues(deps, path),
     maybe(deps, path, ['gh', 'label', 'list', '--limit', '200', '--json', 'name,color,description'], '[]'),
     maybe(deps, path, ['git', 'describe', '--tags', '--abbrev=0', `origin/${main}`], ''),
@@ -354,7 +398,6 @@ export const loadProject = async (deps: Deps, entry: Entry, options: { fetch: bo
     id: databaseId,
     ...run,
   }))
-  const prs = readPrs(prOut)
   const rawIssues = readIssues(issueOut)
   const branches = readBranches(branchOut)
   const tagName = tag.trim()
@@ -462,8 +505,8 @@ export class NotFound extends Error {}
 // GraphQL call the project load doesn't make.
 export const loadIdeaTickets = async (deps: Deps, entry: Entry, id: number): Promise<IdeaTickets> => {
   const path = entry.path
-  const [prOut, issueOut, branchOut] = await Promise.all([
-    listPrs(deps, path),
+  const [prs, issueOut, branchOut] = await Promise.all([
+    listPrs(deps, entry),
     listIssues(deps, path),
     listBranches(deps, path),
   ])
@@ -478,7 +521,7 @@ export const loadIdeaTickets = async (deps: Deps, entry: Entry, id: number): Pro
   const bodyChildren = issues.filter(one => bodyParents(one.body).some(n => idea.linked.includes(n))).map(one => one.number)
   const native = await readNativeLinks(deps, entry, [...new Set([...idea.linked, ...bodyChildren])])
 
-  return ideaTickets(idea, issues, readPrs(prOut), readBranches(branchOut), native)
+  return ideaTickets(idea, issues, prs, readBranches(branchOut), native)
 }
 
 type RawView = {

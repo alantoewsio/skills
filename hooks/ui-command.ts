@@ -164,6 +164,36 @@ async function node($: EngineInterface, context: Context, args: string[]): Promi
   return { ok: exitCode === 0 && output.error === undefined, output }
 }
 
+// The server is TypeScript that Node runs as it is. Node does that without a
+// flag from 22.18, and from 23.6 on the 23 line.
+const canRunServer = (version: string): boolean => {
+  const [major = 0, minor = 0] = version.split('.').map(Number)
+
+  return major === 22 ? minor >= 18 : major === 23 ? minor >= 6 : major > 23
+}
+
+// Why this machine's Node can't run the server, or null when it can. Asked
+// first, because an old Node's own error names only a line inside Node.
+async function nodeProblem($: EngineInterface): Promise<string | null> {
+  const needs = 'The dev-skills UI needs Node.js 22.18 or newer (on 23, 23.6)'
+  const next = 'restart Claude Code, then run /dev-skills-ui again.'
+  let version: string | undefined
+
+  try {
+    const { exitCode, stdout } = await $.process.run(['node', '--version'], { timeoutMs: 10_000 })
+
+    version = exitCode === 0 ? /^v(\d+\.\d+\.\d+)/.exec(stdout.trim())?.[1] : undefined
+  } catch {
+    version = undefined
+  }
+
+  if (version === undefined) {
+    return `${needs}, and \`node\` could not be run. Install Node.js, ${next}`
+  }
+
+  return canRunServer(version) ? null : `${needs}, and this machine has ${version}. Upgrade Node.js, ${next}`
+}
+
 async function openProject(
   $: EngineInterface,
   context: Context,
@@ -182,6 +212,12 @@ async function openProject(
   if (isSame && saved !== null) {
     settings = saved
   } else {
+    const problem = await nodeProblem($)
+
+    if (problem !== null) {
+      return problem
+    }
+
     if (running !== null && saved !== null) {
       await stopServer($, saved)
     }
@@ -247,6 +283,12 @@ export async function runUiCommand($: EngineInterface, args: string): Promise<st
   const context: Context = { dataDir, main: `${$.plugin.root}/ui/server/main.ts`, version: version ?? '0.0.0' }
 
   if (request.kind === 'forget') {
+    const problem = await nodeProblem($)
+
+    if (problem !== null) {
+      return problem
+    }
+
     const root = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { timeoutMs: 10_000 })
     const path = root.exitCode === 0 ? root.stdout.trim() : ''
     const forgotten = await node($, context, ['forget', '--data', dataDir, '--path', path])

@@ -14,7 +14,7 @@ const SETTINGS = `${DATA}/ui-settings.json`
 
 const machine = (
   on: On,
-  options: { version?: string; running?: Server; settings?: object; foreignPorts?: number[]; isGitRepo?: boolean } = {},
+  options: { version?: string; running?: Server; settings?: object; foreignPorts?: number[]; isGitRepo?: boolean; node?: string | null } = {},
 ) => {
   const state = {
     version: options.version ?? '1.4.0',
@@ -100,6 +100,14 @@ const machine = (
 
     if (argv[0] === 'git') {
       return options.isGitRepo === false ? result('', 128) : result('/work/app\n')
+    }
+
+    if (options.node === null) {
+      throw new Error('spawn node ENOENT')
+    }
+
+    if (argv[1] === '--version') {
+      return result(`${options.node ?? 'v24.0.0'}\n`)
     }
 
     const [, , command, ...rest] = argv
@@ -268,6 +276,55 @@ test('a taken port asked for is not remembered', async ($, on) => {
 
   expect(await run($, 'port 5000')).toMatch(/^Port 5000 is taken/)
   expect(settings().port).toBe(4747)
+})
+
+for (const old of ['v22.11.0', 'v22.17.1', 'v23.5.0', 'v20.19.0']) {
+  test(`Node ${old} can't run the server: it says so and starts nothing`, async ($, on) => {
+    const { state } = machine(on, { node: old })
+
+    expect(await run($)).toBe(
+      `The dev-skills UI needs Node.js 22.18 or newer (on 23, 23.6), and this machine has ${old.slice(1)}. Upgrade Node.js, restart Claude Code, then run /dev-skills-ui again.`,
+    )
+    expect(state.starts).toEqual([])
+    expect(state.opened).toEqual([])
+    expect(state.files.size).toBe(0)
+  })
+}
+
+for (const enough of ['v22.18.0', 'v23.6.0', 'v24.0.0']) {
+  test(`Node ${enough} starts the server`, async ($, on) => {
+    const { state } = machine(on, { node: enough })
+
+    expect(await run($)).toMatch(/^Started the dev-skills UI/)
+    expect(state.starts.length).toBe(1)
+  })
+}
+
+test('with no Node on the PATH it says so and starts nothing', async ($, on) => {
+  const { state } = machine(on, { node: null })
+
+  expect(await run($)).toMatch(/^The dev-skills UI needs Node\.js 22\.18 or newer \(on 23, 23\.6\), and `node` could not be run\./)
+  expect(state.files.size).toBe(0)
+})
+
+test('a Node too old for a restart leaves the running server up', async ($, on) => {
+  const token = 'a'.repeat(48)
+  const { state } = machine(on, {
+    node: 'v22.11.0',
+    settings: { host: '127.0.0.1', port: 4747, token },
+    running: { host: '127.0.0.1', port: 4747, version: '1.4.0', token },
+  })
+
+  expect(await run($, 'port 5000')).toMatch(/needs Node\.js 22\.18 or newer/)
+  expect(state.stops).toBe(0)
+  expect(state.server?.port).toBe(4747)
+})
+
+test('forget on a Node too old names the Node, not the project', async ($, on) => {
+  const { state } = machine(on, { node: 'v22.11.0' })
+
+  expect(await run($, 'forget')).toMatch(/needs Node\.js 22\.18 or newer/)
+  expect(state.forgotten).toEqual([])
 })
 
 test('stop stops the server', async ($, on) => {

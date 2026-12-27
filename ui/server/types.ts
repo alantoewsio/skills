@@ -165,6 +165,20 @@ export type TestSummary = {
   failures: { name: string; file: string }[]
 }
 
+// Why a page couldn't load, and what to do about it.
+export type ProblemStep = { text: string; command: string | null }
+export type Problem = {
+  title: string
+  // The error as it came.
+  detail: string | null
+  // Where the steps' commands are run.
+  folder: string | null
+  steps: ProblemStep[]
+  // Whether restarting the server may help: 'button' when the page can do
+  // it, 'stop' when it takes a server started from a new session.
+  restart: 'button' | 'stop' | null
+}
+
 export type Local = {
   path: string
   currentBranch: string

@@ -5,19 +5,120 @@
 import * as React from 'react'
 import { toast } from '@ui-sdk/react/toast'
 
-import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, LaunchConfig, LaunchView, MergeProblem, PermissionModeId, PrDetail, Project, ProjectSummary, RunnableSkill, RunsOverview, ServerSettings, SkillRun, SkillRunSettings, StageTokens, StartProblem, Tokens, TurnStep, UatRead, UatResult, UnfinishedRun, Waiting } from '../server/types.ts'
+import type { ActionResult, Answer, Attachment, Drafts, HarnessId, HarnessStatus, IdeaTickets, LaunchConfig, LaunchView, MergeProblem, PermissionModeId, PrDetail, Problem, Project, ProjectSummary, RunnableSkill, RunsOverview, ServerSettings, SkillRun, SkillRunSettings, StageTokens, StartProblem, Tokens, TurnStep, UatRead, UatResult, UnfinishedRun, Waiting } from '../server/types.ts'
 
 export type { ActionResult, IdeaTickets, PrDetail, Project, ProjectSummary }
 
+// A read that failed, with what to do about it.
+class ReadError extends Error {
+  readonly problem: Problem
+
+  constructor(message: string, problem: Problem) {
+    super(message)
+    this.problem = problem
+  }
+}
+
+const NO_SERVER = "The dev-skills UI's server isn't answering."
+
+const noServer = (): ReadError =>
+  new ReadError(NO_SERVER, {
+    title: "The UI's server isn't running",
+    detail: null,
+    folder: null,
+    steps: [{ text: "It was stopped, or it ended after its idle time. In a Claude Code session in the project's folder, run:", command: '/dev-skills-ui' }],
+    restart: null,
+  })
+
+// An error that came without a problem, as from an older server.
+const unexplained = (detail: string): Problem => ({
+  title: "The UI couldn't read this",
+  detail,
+  folder: null,
+  steps: [
+    { text: 'Choose Try again: a passing problem is gone the next time.', command: null },
+    { text: 'If it stays, choose Restart the UI. That starts its server afresh.', command: null },
+  ],
+  restart: 'button',
+})
+
 const read = async <T>(path: string): Promise<T> => {
-  const answer = await fetch(path, { headers: { accept: 'application/json' } })
-  const body = (await answer.json()) as T & { error?: string }
+  const answer = await fetch(path, { headers: { accept: 'application/json' } }).catch((error: unknown) => {
+    // What fetch throws when nothing answers.
+    throw error instanceof TypeError ? noServer() : error
+  })
+  const body = (await answer.json()) as T & { error?: string; problem?: Problem }
 
   if (!answer.ok) {
-    throw new Error(body.error ?? `HTTP ${answer.status}`)
+    const message = body.error ?? `HTTP ${answer.status}`
+
+    throw new ReadError(message, body.problem ?? unexplained(message))
   }
 
   return body
+}
+
+// Which server process answers; null when none does.
+const serverInstance = async (): Promise<string | null> => {
+  try {
+    const answer = await fetch('/_/health', { cache: 'no-store', signal: AbortSignal.timeout(2_000) })
+
+    return answer.ok ? (((await answer.json()) as { instance?: string }).instance ?? 'unnamed') : null
+  } catch {
+    return null
+  }
+}
+
+const SERVER_POLL_MS = 300
+const SERVER_WAIT_MS = 20_000
+
+const waitFor = async (isDone: (instance: string | null) => boolean): Promise<boolean> => {
+  for (const end = Date.now() + SERVER_WAIT_MS; Date.now() < end; ) {
+    if (isDone(await serverInstance())) {
+      return true
+    }
+
+    await new Promise(resolve => setTimeout(resolve, SERVER_POLL_MS))
+  }
+
+  return false
+}
+
+// Why the server refused `verb`, or null when it is on its way.
+const askServer = async (verb: 'restart' | 'stop'): Promise<string | null> => {
+  try {
+    const answer = await fetch(`/_/api/${verb}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
+
+    if (answer.ok) {
+      return null
+    }
+
+    // An older server has no restart.
+    return answer.status === 404 ? `The running server can't ${verb} itself.` : (((await answer.json()) as { error?: string }).error ?? `HTTP ${answer.status}`)
+  } catch {
+    return NO_SERVER
+  }
+}
+
+// 'back' once a new server answers in place of this one, 'lost' when none
+// does, or why the running one stays.
+export const restartServer = async (): Promise<'back' | 'lost' | { why: string }> => {
+  const before = await serverInstance()
+
+  if (before === null) {
+    return 'lost'
+  }
+
+  const why = await askServer('restart')
+
+  return why !== null ? { why } : (await waitFor(now => now !== null && now !== before)) ? 'back' : 'lost'
+}
+
+// Null once no server answers, or why it still does.
+export const stopServer = async (): Promise<string | null> => {
+  const why = await askServer('stop')
+
+  return why === NO_SERVER ? null : (why ?? ((await waitFor(now => now === null)) ? null : 'The server is still running.'))
 }
 
 // Bumped after every write, on focus and on Refresh: every resource refetches.
@@ -37,13 +138,14 @@ const useGeneration = () =>
     () => generation,
   )
 
-export type Resource<T> = { data: T | null; error: string | null; isLoading: boolean }
+// `problem` explains `error`, for a page that couldn't load.
+export type Resource<T> = { data: T | null; error: string | null; problem: Problem | null; isLoading: boolean }
 
 // Reads `path`, again whenever the generation moves; the last data stays
 // on screen while a refetch runs. `first` is the path for the first read.
 const useResource = <T>(path: string | null, first?: string): Resource<T> => {
   const generationNow = useGeneration()
-  const [state, setState] = React.useState<Resource<T> & { path: string | null }>({ data: null, error: null, isLoading: true, path })
+  const [state, setState] = React.useState<Resource<T> & { path: string | null }>({ data: null, error: null, problem: null, isLoading: true, path })
   const seen = React.useRef<string | null>(null)
 
   React.useEffect(() => {
@@ -55,10 +157,12 @@ const useResource = <T>(path: string | null, first?: string): Resource<T> => {
     const isFirst = seen.current !== path
 
     seen.current = path
-    setState(previous => ({ ...previous, isLoading: true, ...(previous.path === path ? {} : { data: null, error: null, path }) }))
+    setState(previous => ({ ...previous, isLoading: true, ...(previous.path === path ? {} : { data: null, error: null, problem: null, path }) }))
     read<T>(isFirst && first !== undefined ? first : path).then(
-      data => isCurrent && setState({ data, error: null, isLoading: false, path }),
-      (error: Error) => isCurrent && setState(previous => ({ ...previous, error: error.message, isLoading: false })),
+      data => isCurrent && setState({ data, error: null, problem: null, isLoading: false, path }),
+      (error: Error) =>
+        isCurrent &&
+        setState(previous => ({ ...previous, error: error.message, problem: error instanceof ReadError ? error.problem : unexplained(error.message), isLoading: false })),
     )
 
     return () => {
@@ -66,7 +170,7 @@ const useResource = <T>(path: string | null, first?: string): Resource<T> => {
     }
   }, [path, first, generationNow])
 
-  return state.path === path ? state : { data: null, error: null, isLoading: true }
+  return state.path === path ? state : { data: null, error: null, problem: null, isLoading: true }
 }
 
 export const useProjects = () => useResource<ProjectSummary[]>('/_/api/projects')

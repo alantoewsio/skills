@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -75,9 +75,9 @@ const setUp = async (plan: Record<string, unknown>, harness: 'claude' | 'codex' 
   await writeFile(join(data, 'ui-registry.json'), registryWith({ slug: 'app', path: project }))
   await writeFile(join(data, 'skill-run-settings.json'), JSON.stringify({ machine: { enabled: true, harness } }))
 
-  const serve = async () => {
+  const serve = async (main = MAIN) => {
     const port = await freePort()
-    const server = spawn(process.execPath, [MAIN, 'serve', '--data', data, '--host', '127.0.0.1', '--port', String(port)], {
+    const server = spawn(process.execPath, [main, 'serve', '--data', data, '--host', '127.0.0.1', '--port', String(port)], {
       env: { PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, SystemRoot: process.env.SystemRoot, STAND_IN: planFile, HANG: hang },
       stdio: 'ignore',
       windowsHide: true,
@@ -98,12 +98,57 @@ const setUp = async (plan: Record<string, unknown>, harness: 'claude' | 'codex' 
   }
 
   return {
+    root,
     serve,
     planFile,
     hanging: () => until('the listed command', async () => JSON.parse(await readFile(hang, 'utf8')) as number[]),
     pids: () => until('the harness', async () => JSON.parse(await readFile(`${planFile}.pids`, 'utf8')) as number[]),
   }
 }
+
+// A server that restarted itself is no child of the test: it is asked to stop.
+test('a server asked to restart is replaced by a new one at the same address, with the same token', async () => {
+  const { serve } = await setUp({ calls: [] })
+  const first = await serve()
+  const before = (await first.call('health')).instance
+
+  assert.deepEqual(await first.call('api/restart', {}), { restarting: true })
+  const now = await until('the new server', async () => {
+    const health = await first.call('health')
+
+    return health.instance === before ? null : health
+  })
+
+  try {
+    assert.equal(now.app, 'dev-skills-ui')
+    await until('the old server to end', async () => first.server.exitCode !== null)
+    // Not a project: the stand-in git here never answers.
+    assert.equal((await first.call('api/server-settings')).error, undefined)
+  } finally {
+    await first.call('api/stop', {})
+  }
+
+  await until('the new server to end', async () => first.call('health').then(() => false, () => true))
+})
+
+test("a server whose files on disk can't start refuses to restart, and stays", async () => {
+  // A copy of the plugin's server, broken after it started.
+  const { serve, root } = await setUp({ calls: [] })
+  const plugin = join(root, 'plugin')
+  const source = fileURLToPath(new URL('../../../', import.meta.url))
+
+  await cp(join(source, 'ui', 'server'), join(plugin, 'ui', 'server'), { recursive: true })
+  await cp(join(source, 'hooks'), join(plugin, 'hooks'), { recursive: true })
+  const only = await serve(join(plugin, 'ui', 'server', 'main.ts'))
+  const before = (await only.call('health')).instance
+
+  await writeFile(join(plugin, 'ui', 'server', 'app.ts'), 'export const createApp = (')
+  const refused = await only.call('api/restart', {})
+
+  assert.match(String(refused.error), /still running: .*SyntaxError/)
+  await wait(200)
+  assert.equal((await only.call('health')).instance, before)
+})
 
 const gone = (pids: readonly number[]) => until('the processes to end', async () => !pids.some(isRunning))
 

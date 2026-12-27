@@ -50,13 +50,27 @@ export const TRACKER_DOC = 'docs/agents/issue-tracker.md'
 
 const firstLine = (text: string): string => text.trim().split(/\r?\n/)[0] ?? ''
 
-export class CommandError extends Error {}
+// A command that failed, with all it printed as its error.
+export class CommandError extends Error {
+  readonly argv: readonly string[]
+  readonly cwd: string
+  readonly stderr: string
+  readonly isNotFound: boolean
+
+  constructor(argv: readonly string[], cwd: string, result: RunResult) {
+    super(`${argv.slice(0, 3).join(' ')}: ${firstLine(result.stderr) || `exit code ${result.code}`}`)
+    this.argv = argv
+    this.cwd = cwd
+    this.stderr = result.stderr
+    this.isNotFound = result.isNotFound === true
+  }
+}
 
 const ok = async (deps: Deps, cwd: string, argv: string[]): Promise<string> => {
   const result: RunResult = await deps.run(argv, { cwd })
 
   if (result.code !== 0) {
-    throw new CommandError(`${argv.slice(0, 3).join(' ')}: ${firstLine(result.stderr) || `exit code ${result.code}`}`)
+    throw new CommandError(argv, cwd, result)
   }
 
   return result.stdout
@@ -79,6 +93,11 @@ const json = <T>(text: string, fallback: T): T => {
 
 export const fetchProject = (deps: Deps, path: string): Promise<string> =>
   maybe(deps, path, ['git', 'fetch', '--quiet', '--prune', 'origin'], '')
+
+// The branch checked out, or HEAD when detached. Before the first commit HEAD
+// names a branch that doesn't exist yet, which only symbolic-ref can read.
+const currentBranch = async (deps: Deps, path: string): Promise<string> =>
+  (await maybe(deps, path, ['git', 'rev-parse', '--abbrev-ref', 'HEAD'], '')) || ok(deps, path, ['git', 'symbolic-ref', '--short', 'HEAD'])
 
 // How far the local default branch is ahead of and behind its GitHub copy.
 const aheadBehind = async (deps: Deps, path: string, branch: string): Promise<{ ahead: number; behind: number }> => {
@@ -331,7 +350,7 @@ export const loadProject = async (deps: Deps, entry: Entry, options: { fetch: bo
   const main = entry.defaultBranch
 
   const [current, status, counts, branchOut, commitOut, runOut, prOut, issueOut, labelOut, tag, problem] = await Promise.all([
-    ok(deps, path, ['git', 'rev-parse', '--abbrev-ref', 'HEAD']),
+    currentBranch(deps, path),
     ok(deps, path, ['git', 'status', '--porcelain']),
     aheadBehind(deps, path, main),
     listBranches(deps, path),
@@ -534,7 +553,8 @@ export const identify = async (
   const [owner = '', repo = ''] = (view?.nameWithOwner ?? '').split('/')
 
   if (owner !== '' && repo !== '') {
-    return { path, owner, repo, url: view?.url ?? `https://github.com/${owner}/${repo}`, defaultBranch: view?.defaultBranchRef?.name ?? 'main' }
+    // An empty repo's default branch has the name ''.
+    return { path, owner, repo, url: view?.url ?? `https://github.com/${owner}/${repo}`, defaultBranch: view?.defaultBranchRef?.name || 'main' }
   }
 
   const head = (await maybe(deps, path, ['git', 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], '')).trim()

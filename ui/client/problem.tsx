@@ -6,7 +6,7 @@ import * as React from 'react'
 
 import { invalidate, restartServer, stopServer } from './api.ts'
 import { Button, CopyCommand } from './components.tsx'
-import type { Problem } from '../server/types.ts'
+import type { Problem, ProblemStep } from '../server/types.ts'
 
 type Phase =
   | { kind: 'shown' }
@@ -25,6 +25,31 @@ function StartAgain({ children }: { children: React.ReactNode }) {
       </p>
       <CopyCommand command="/dev-skills-ui" />
     </div>
+  )
+}
+
+// What to do about a problem, with each command to copy.
+export function ProblemSteps({ steps, folder }: { steps: readonly ProblemStep[]; folder: string | null }) {
+  return (
+    <>
+      {folder !== null && steps.some(step => step.command !== null) && (
+        <p className="muted">
+          Run the commands in a terminal in <code>{folder}</code>.
+        </p>
+      )}
+      <ol className="problem-steps">
+        {steps.map(step => (
+          <li key={step.text}>
+            {step.text}
+            {step.command !== null && (
+              <div>
+                <CopyCommand command={step.command} />
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </>
   )
 }
 
@@ -74,23 +99,7 @@ export function ProblemPage({ problem }: { problem: Problem }) {
         </pre>
       )}
       <h3>How to fix it</h3>
-      {problem.folder !== null && problem.steps.some(step => step.command !== null) && (
-        <p className="muted">
-          Run the commands in a terminal in <code>{problem.folder}</code>.
-        </p>
-      )}
-      <ol className="problem-steps">
-        {problem.steps.map(step => (
-          <li key={step.text}>
-            {step.text}
-            {step.command !== null && (
-              <div>
-                <CopyCommand command={step.command} />
-              </div>
-            )}
-          </li>
-        ))}
-      </ol>
+      <ProblemSteps steps={problem.steps} folder={problem.folder} />
       <div className="problem-actions">
         <Button className="btn" disabled={isBusy} onClick={invalidate}>
           Try again

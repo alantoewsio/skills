@@ -4,7 +4,7 @@
 import { CommandError } from './project.ts'
 import type { Problem, ProblemStep } from './types.ts'
 
-const step = (text: string, command: string | null = null): ProblemStep => ({ text, command })
+export const step = (text: string, command: string | null = null): ProblemStep => ({ text, command })
 const TRY_AGAIN = step('Then choose Try again.')
 
 // A command as someone would type it.

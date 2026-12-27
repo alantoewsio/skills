@@ -13,6 +13,7 @@ import { BUILD } from './build.tsx'
 
 // The skills whose runs the grooming flyout shows.
 const isInFlyout = (skill: string | undefined): boolean => skill === GROOM || skill === BUILD
+import { ProblemPage } from './problem.tsx'
 import { go, href, useRoute } from './router.ts'
 import type { Section } from './router.ts'
 import { SettingsBlock } from './settings.tsx'
@@ -38,7 +39,7 @@ import {
   openPrs,
 } from './views.tsx'
 import type { StateFilter } from './views.tsx'
-import type { PR } from '../server/types.ts'
+import type { PR, Problem } from '../server/types.ts'
 
 const SECTIONS: { key: Section; label: string }[] = [
   { key: 'status', label: 'Status' },
@@ -95,9 +96,13 @@ export function App() {
       </nav>
       <main className="a-main">
         {route.slug === null ? (
-          <Home projects={projects.data} error={projects.error} />
+          <Home projects={projects.data} problem={projects.problem} />
         ) : project.data === null ? (
-          <p className={project.error ? 'notice' : 'loading'}>{project.error ?? 'Reading the project from git and GitHub…'}</p>
+          project.problem === null ? (
+            <p className="loading">Reading the project from git and GitHub…</p>
+          ) : (
+            <ProblemPage key={route.slug} problem={project.problem} />
+          )
         ) : project.data.missing ? (
           <MissingProject project={project.data} />
         ) : (
@@ -121,11 +126,11 @@ function ProjectFacts({ project }: { project: ProjectSummary }) {
   return behind === null ? <span className="badge sync-ok">default branch in sync</span> : <span className="badge sync-behind" title={behind}>{project.behind?.branch} {project.behind?.count} behind</span>
 }
 
-function Home({ projects, error }: { projects: ProjectSummary[] | null; error: string | null }) {
+function Home({ projects, problem }: { projects: ProjectSummary[] | null; problem: Problem | null }) {
   const directory = useProjectDirectory(projects ?? [], 10)
 
   if (projects === null) {
-    return <p className={error ? 'notice' : 'loading'}>{error ?? 'Reading the projects…'}</p>
+    return problem === null ? <p className="loading">Reading the projects…</p> : <ProblemPage problem={problem} />
   }
 
   return (

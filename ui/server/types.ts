@@ -165,6 +165,20 @@ export type TestSummary = {
   failures: { name: string; file: string }[]
 }
 
+// Why a page couldn't load, and what to do about it.
+export type ProblemStep = { text: string; command: string | null }
+export type Problem = {
+  title: string
+  // The error as it came.
+  detail: string | null
+  // Where the steps' commands are run.
+  folder: string | null
+  steps: ProblemStep[]
+  // Whether restarting the server may help: 'button' when the page can do
+  // it, 'stop' when it takes a server started from a new session.
+  restart: 'button' | 'stop' | null
+}
+
 export type Local = {
   path: string
   currentBranch: string
@@ -600,7 +614,14 @@ export type SkillRun = {
 // `lookups`: Lookups of the open Round still run, so it may yet change.
 // `unfinished`: the project's run of that project-level entry hasn't ended,
 // and there is at most one at a time.
-export type StartProblem = { reason: 'off' | 'not-ready' | 'billing' | 'idea' | 'lookups' | 'unfinished' | 'changed'; error: string }
+// `no-base`: GitHub lacks the default branch a worktree starts from. It
+// comes with `steps` that fix it, their commands run in `folder`.
+export type StartProblem = {
+  reason: 'off' | 'not-ready' | 'billing' | 'idea' | 'lookups' | 'unfinished' | 'changed' | 'no-base'
+  error: string
+  folder?: string
+  steps?: ProblemStep[]
+}
 
 // An Idea's latest run, if it has one, and the ended runs of its chain
 // before it, oldest first. `problem` says why a saved one can't be shown.

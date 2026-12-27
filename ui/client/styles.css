@@ -166,6 +166,10 @@ h1 { font-size: 20px; margin: 0; } h2 { font-size: 17px; margin: 0 0 6px; } h3 {
 .status-facts { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-start; }
 .project-facts { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .missing { padding: 24px; }
+.problem { padding: 24px; max-width: 760px; }
+.problem-detail { margin: 10px 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); white-space: pre-wrap; overflow-wrap: anywhere; }
+.problem-steps { padding-left: 20px; } .problem-steps li { margin: 0 0 10px; } .problem-steps .btn { margin-top: 6px; max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.problem-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; }
 
 /* ---------------- Workspace layout: tabs, sidebar, list beside detail */
 .a-shell { display: grid; grid-template-columns: 200px 1fr; grid-template-rows: auto 1fr; height: 100vh; }

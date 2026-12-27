@@ -13,7 +13,7 @@ test('a request without the cookie gets 401, but /_/health answers anyone', asyn
   const health = await fetch(`${server.url}/_/health`)
 
   assert.equal(health.status, 200)
-  assert.deepEqual(await health.json(), { app: 'dev-skills-ui', version: '9.9.9', host: '127.0.0.1', port: 4747 })
+  assert.deepEqual(await health.json(), { app: 'dev-skills-ui', version: '9.9.9', host: '127.0.0.1', port: 4747, instance: 'server-1' })
 })
 
 test('the token in the opened URL sets an HTTP-only cookie once and leaves the address', async () => {

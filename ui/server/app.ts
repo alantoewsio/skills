@@ -10,6 +10,7 @@ import { HARNESS_IDS, harnessStatuses } from './harness-list.ts'
 import { createLaunches, launchConfig, launchRefusal, parseCommand, saveCommand } from './launch.ts'
 import { projectFile, TEXT_TYPE } from './project-file.ts'
 import { identify, loadIdeaTickets, loadPrDetail, loadProject, loadWaiting, NotFound, summarize } from './project.ts'
+import { noProject, notSignedIn, problemOf } from './problems.ts'
 import { forget, readRegistry, register, touch, writeRegistry } from './registry.ts'
 import { SKILLS } from './skills.ts'
 import type { SkillRegistry } from './skills.ts'
@@ -143,7 +144,7 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     const path = url.pathname
 
     if (path === '/_/health') {
-      return reply(200, { app: APP_NAME, version: deps.version, host: deps.host, port: deps.port })
+      return reply(200, { app: APP_NAME, version: deps.version, host: deps.host, port: deps.port, instance: deps.instance })
     }
 
     // The token from the opened URL: set the cookie once, then drop it from
@@ -169,7 +170,9 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     const bearer = request.headers.authorization?.replace(/^Bearer\s+/i, '')
 
     if (cookieOf(request.headers.cookie) !== deps.token && bearer !== deps.token) {
-      return reply(401, { error: 'Not signed in. Run /dev-skills-ui in a Claude Code session to open the UI.' })
+      const error = 'Not signed in. Run /dev-skills-ui in a Claude Code session to open the UI.'
+
+      return reply(401, { error, problem: notSignedIn(error) })
     }
 
     if (method === 'POST' && !isSameOrigin(request)) {
@@ -228,6 +231,12 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
       return reply(200, { stopping: true })
     }
 
+    if (method === 'POST' && head === 'restart') {
+      const why = await deps.restart()
+
+      return why === null ? reply(200, { restarting: true }) : reply(409, { error: why })
+    }
+
     if (method === 'GET' && head === 'harnesses' && slug === undefined) {
       return reply(200, await harnessStatuses(deps))
     }
@@ -258,7 +267,9 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     const entry = slug === undefined ? undefined : await entryFor(slug)
 
     if (entry === undefined) {
-      return reply(404, { error: `No project at /${slug ?? ''}/.` })
+      const error = `No project at /${slug ?? ''}/.`
+
+      return reply(404, { error, problem: noProject(error) })
     }
 
     if (method === 'GET' && sub === undefined) {
@@ -649,7 +660,10 @@ export const createApp = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     try {
       result = await route(request)
     } catch (error) {
-      result = reply(500, { error: error instanceof Error ? error.message : String(error) })
+      result = reply(500, {
+        error: error instanceof Error ? error.message : String(error),
+        problem: problemOf(error, await deps.isOutdated().catch(() => false)),
+      })
     }
 
     response.writeHead(result.status, {

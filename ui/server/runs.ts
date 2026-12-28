@@ -23,6 +23,7 @@ import type { Entry } from './registry.ts'
 import { parseChain } from './saved-run.ts'
 import { attachmentProblem, attachmentType, boardOf, isImageType, prototypeBranch, prototypeFolder, prototypesOf, SETUP_WRITES, setupDraftOf, specOf } from './shared.ts'
 import { setupDraftProblem } from './setup-draft.ts'
+import { missingStart } from './start-point.ts'
 import { afterTurn, changedSinceDraft, reidentify, withBefore, writeDraft } from './setup-writes.ts'
 import { addTokens, NO_TOKENS, stageTokens } from './tokens.ts'
 import { readSettings } from './settings.ts'
@@ -1180,7 +1181,7 @@ export const createRuns = (deps: Deps, skills: SkillRegistry = SKILLS) => {
     const place = await worktree(entry, run)
 
     if (typeof place === 'string') {
-      return { reason: 'not-ready', error: `Nothing was started: ${place}.` }
+      return (await missingStart(deps, entry)) ?? { reason: 'not-ready', error: `Nothing was started: ${place}.` }
     }
 
     // A Build keeps where it works and what its lines count against.

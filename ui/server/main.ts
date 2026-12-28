@@ -8,13 +8,17 @@
 //     the server itself, in the foreground; it stops after the idle hours set in
 //     Settings (24 unless changed).
 //     Stopping it ends every Skill run's harness; the runs stay saved.
+//   node main.ts check --data <dir>
+//     loads the server and its settings without starting it, so a restart
+//     knows the files on disk work before the running server stops.
 //   node main.ts open <url>       opens the URL in the default browser.
 //   node main.ts forget --data <dir> --path <folder>
 //     drops a project from the registry, whether or not the server runs.
 
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createServer as createNetServer } from 'node:net'
 import { dirname, extname, join, normalize, sep } from 'node:path'
@@ -27,7 +31,8 @@ import { runProgram } from './run-program.ts'
 import { realStreamer } from './stream-program.ts'
 import { forget, readRegistry, writeRegistry } from './registry.ts'
 
-const here = dirname(fileURLToPath(import.meta.url))
+const MAIN = fileURLToPath(import.meta.url)
+const here = dirname(MAIN)
 const pluginRoot = join(here, '..', '..')
 const clientDir = join(here, '..', 'dist')
 
@@ -84,7 +89,26 @@ const asset = async (path: string) => {
 // anyway, and their guards (guard.ts) with it. /dev-skills-ui waits 3 seconds.
 const CLOSE_MS = 2_000
 
+// When the newest of the UI's own files changed: the server's, the hooks
+// module it shares, and the built page.
+const newestFile = async (): Promise<number> => {
+  const server = (await readdir(here)).filter(name => name.endsWith('.ts')).map(name => join(here, name))
+  const times = await Promise.all([...server, join(pluginRoot, 'hooks', 'backlog.ts'), join(clientDir, 'index.html')].map(async file => (await stat(file)).mtimeMs))
+
+  return Math.max(...times)
+}
+
+const launchServer = (dataDir: string, host: string, port: number) =>
+  spawn(process.execPath, [MAIN, 'serve', '--data', dataDir, '--host', host, '--port', String(port)], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  }).unref()
+
 const serve = (dataDir: string, host: string, port: number) => {
+  const startedAt = Date.now()
+  let isStopping = false
+  let willRestart = false
   const server = createServer()
   const app = createApp({
     run: runProgram,
@@ -99,15 +123,49 @@ const serve = (dataDir: string, host: string, port: number) => {
     host,
     port,
     stop: () => void stop(),
+    restart,
+    instance: randomUUID(),
+    isOutdated: async () => (await newestFile()) > startedAt,
     asset,
   })
 
   // The harnesses end first: a new server can't start while this one holds
   // the port, so it never meets a harness of the old one.
-  const stop = async () => {
+  const stop = async (isRestart = false) => {
+    // The latest request decides whether a new server follows.
+    willRestart = isRestart
+
+    if (isStopping) {
+      return
+    }
+
+    isStopping = true
     await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, CLOSE_MS))])
-    server.close(() => process.exit(0))
+    server.close(() => {
+      // The port is free from here on.
+      if (willRestart) {
+        launchServer(dataDir, host, port)
+      }
+
+      process.exit(0)
+    })
     server.closeAllConnections()
+  }
+
+  // The new files are tried first: if they can't start, this server stays.
+  async function restart(): Promise<string | null> {
+    const tried = await runProgram([process.execPath, MAIN, 'check', '--data', dataDir], { cwd: here })
+
+    if (tried.code !== 0) {
+      const lines = tried.stderr.split(/\r?\n/).filter(line => line.trim() !== '')
+
+      return `The new server can't start, so this one is still running: ${(lines.find(line => /Error\b/.test(line)) ?? lines[0] ?? `exit code ${tried.code}`).trim()}`
+    }
+
+    // The answer reaches the page first.
+    setTimeout(() => void stop(true), 50)
+
+    return null
   }
 
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
@@ -152,13 +210,7 @@ const start = async (dataDir: string, host: string, port: number) => {
     return
   }
 
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', '--data', dataDir, '--host', host, '--port', String(port)], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-  })
-
-  child.unref()
+  launchServer(dataDir, host, port)
 
   for (let tries = 0; tries < 50; tries += 1) {
     if (await health(host, port)) {
@@ -198,6 +250,10 @@ const main = async () => {
       return serve(dataDir, host, port)
     case 'start':
       return start(dataDir, host, port)
+    case 'check':
+      readToken(dataDir)
+
+      return print({ ok: true })
     case 'open':
       return open(args[0] ?? '')
     case 'forget': {

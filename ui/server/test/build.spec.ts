@@ -12,9 +12,9 @@ import { fileURLToPath } from 'node:url'
 
 import { realStreamer } from '../stream-program.ts'
 import { projectFiles } from './fixture.ts'
-import { fake, registryWith, when } from './harness.ts'
+import { fail, fake, registryWith, when } from './harness.ts'
 import { install } from './real-programs.ts'
-import type { Fake } from './harness.ts'
+import type { Answer, Fake } from './harness.ts'
 import { TICKETS_ROUND_1, TICKETS_SUMMARY } from './grilling-rounds.ts'
 import { answers, idea, read, result, runOf, server, SETTINGS, settled, start, tell, use } from './run-driver.ts'
 import type { RunsOverview, SkillRun } from '../types.ts'
@@ -260,6 +260,49 @@ test('a worktree that cannot be made starts nothing', async () => {
   assert.equal(answer.status, 409)
   assert.match(((await answer.json()) as { error: string }).error, /invalid reference/)
   assert.equal(on.programs.length, 0)
+})
+
+// GitHub has no default branch, so a worktree has nothing to start from.
+const NO_BASE = [
+  when(['git', 'worktree', 'add'], { code: 128, stdout: '', stderr: 'fatal: invalid reference: origin/main' }),
+  when(['git', 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main'], fail('')),
+]
+
+const refusal = async (skill: 'groom' | 'build', ...answers: Answer[]) => {
+  const on = await server({ answers: [...answers, ...NO_BASE] })
+  const answer = await start(on, { skill, idea: 42 })
+
+  assert.equal(answer.status, 409)
+  assert.equal(on.programs.length, 0)
+
+  return (await answer.json()) as { reason: string; error: string; folder: string; steps: { command: string | null }[] }
+}
+const commandsOf = (problem: { steps: { command: string | null }[] }) => problem.steps.map(step => step.command).filter(command => command !== null)
+
+for (const skill of ['groom', 'build'] as const) {
+  test(`${skill} in a project with no commits says to commit and push first, with the commands`, async () => {
+    const problem = await refusal(skill, when(['git', 'rev-parse', '--verify', '--quiet', 'HEAD'], fail('')))
+
+    assert.equal(problem.reason, 'no-base')
+    assert.match(problem.error, /no commits yet/)
+    assert.doesNotMatch(problem.error, /invalid reference/)
+    assert.equal(problem.folder, '/repo/app')
+    assert.deepEqual(commandsOf(problem), ['git add -A', 'git commit -m "First commit"', 'git push -u origin HEAD:main'])
+  })
+}
+
+test('with commits that were never pushed, it says to push them', async () => {
+  const problem = await refusal('groom')
+
+  assert.match(problem.error, /GitHub has no main branch/)
+  assert.deepEqual(commandsOf(problem), ['git push -u origin main'])
+})
+
+test("when GitHub can't be asked, it says so with git's reason, and not that the branch is missing", async () => {
+  const problem = await refusal('groom', when(['git', 'ls-remote'], fail('fatal: Could not resolve host: github.com')))
+
+  assert.match(problem.error, /couldn't be reached/)
+  assert.match(problem.error, /Could not resolve host/)
 })
 
 test("a Build's worktree is used again by the next Build of the Idea", async () => {

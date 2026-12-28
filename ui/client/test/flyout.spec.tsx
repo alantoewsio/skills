@@ -963,3 +963,22 @@ test('files pasted into the Side chat field show as thumbnails and go with the m
   expect(api.to('reply')[0]).toMatchObject({ text: 'Like this?', attachments: [{ name: 'mock.png', type: 'image/png' }] })
   expect(within(chat()).queryAllByRole('link', { name: 'mock.png' })).toHaveLength(0)
 })
+
+test('a groom run with no commit on GitHub to start from shows the commands that fix it', async () => {
+  api = fakeApi(null)
+  const steps = [{ text: 'Push the branch:', command: 'git push -u origin main' }]
+
+  vi.stubGlobal('fetch', async (path: string, init?: RequestInit) =>
+    init?.method === 'POST' && path.endsWith('/runs')
+      ? new Response(JSON.stringify({ reason: 'no-base', error: 'GitHub has no main branch yet.', folder: '/repo/app', steps }), { status: 409 })
+      : api.fetch(path, init),
+  )
+  render(<GroomingFlyout project={PROJECT} idea={IDEA} isStarting onClose={() => undefined} />)
+
+  const alert = await screen.findByRole('alert')
+
+  expect(alert).toHaveTextContent('GitHub has no main branch yet.')
+  expect(alert).toHaveTextContent('/repo/app')
+  expect(within(alert).getByRole('button', { name: /git push -u origin main/ })).toBeVisible()
+  expect(within(alert).queryByRole('link', { name: 'Settings' })).toBeNull()
+})

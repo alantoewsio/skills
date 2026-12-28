@@ -47,6 +47,14 @@ export type Deps = {
   port: number
   // Called by POST /_/api/stop, after the answer is sent.
   stop: () => void
+  // Replaces this server with a new one at the same address, from the files
+  // on disk. Null once that is under way; else why it can't, and this
+  // server goes on.
+  restart: () => Promise<string | null>
+  // Names this server process, so a page can tell its successor from it.
+  instance: string
+  // Whether the UI's own files changed since this server started.
+  isOutdated: () => Promise<boolean>
   // A built client file by its path under the client folder, or null.
   asset: (path: string) => Promise<{ body: Buffer | string; type: string } | null>
 }

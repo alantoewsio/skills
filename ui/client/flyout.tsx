@@ -13,6 +13,7 @@ import { useHarnesses, useIdeaRun, useSettings, useUatPlan } from './api.ts'
 import { BUILD, BuildBand, BuildPanel, buildUnavailable, isBuildGoing, nextHarness } from './build.tsx'
 import { UatActions } from './uat-actions.tsx'
 import { Button, ProjectFiles } from './components.tsx'
+import { ProblemSteps } from './problem.tsx'
 import { ComposerFilesContext } from './composer.tsx'
 import { chatGroups, openRound, roundsOf, runningLookups, summaryOf } from './grooming.ts'
 import { OpenRound, PastRound } from './questions.tsx'
@@ -276,13 +277,23 @@ export const useDuring = () => {
   return { trouble, isPending, during }
 }
 
+// Why the last click started nothing, and the steps that fix it, if known.
+function TroubleText({ trouble }: { trouble: Trouble }) {
+  return (
+    <>
+      {trouble.error}
+      {trouble.reason !== undefined && trouble.steps !== undefined && <ProblemSteps steps={trouble.steps} folder={trouble.folder ?? null} />}
+    </>
+  )
+}
+
 // Why the last click started nothing, with Settings when that is where to
 // fix it, and Go on anyway for the billing question.
 export function TroubleNotice({ trouble, slug, isPending }: { trouble: Trouble | null; slug: string; isPending: boolean }) {
   return (
     trouble !== null && (
       <div className="notice" role="alert">
-        {trouble.error} {trouble.reason === 'off' || trouble.reason === 'not-ready' ? <a href={href(slug, 'settings')}>Settings</a> : null}
+        <TroubleText trouble={trouble} /> {trouble.reason === 'off' || trouble.reason === 'not-ready' ? <a href={href(slug, 'settings')}>Settings</a> : null}
         {trouble.anyway !== undefined && (
           <div className="run-actions">
             <Button className="btn btn-small" disabled={isPending} onClick={trouble.anyway}>
@@ -496,7 +507,7 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
 
   const troubleNotice = trouble !== null && (
     <div className="notice" role="alert">
-      {trouble.error}
+      <TroubleText trouble={trouble} />
       {trouble.anyway !== undefined && (
         <div className="run-actions">
           <Button className="btn btn-small" disabled={isPending} onClick={trouble.anyway}>
@@ -592,7 +603,7 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
                           <>
                             {trouble !== null && (
                               <div className="notice" role="alert">
-                                {trouble.error}
+                                <TroubleText trouble={trouble} />
                                 {trouble.anyway !== undefined && (
                                   <div className="run-actions">
                                     <Button className="btn btn-small" disabled={isPending} onClick={trouble.anyway}>
@@ -633,7 +644,7 @@ export function GroomingFlyout({ project, idea, isStarting, intent = null, onClo
                           <>
                             {trouble !== null && (
                               <div className="notice" role="alert">
-                                {trouble.error}
+                                <TroubleText trouble={trouble} />
                               </div>
                             )}
                             <BuildPanel

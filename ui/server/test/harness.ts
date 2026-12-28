@@ -44,6 +44,7 @@ export type Fake = {
   get: (path: string) => Promise<Response>
   post: (path: string, body: unknown) => Promise<Response>
   stopped: () => boolean
+  restarts: () => number
   // Moves the server's clock on.
   pass: (minutes: number) => void
   // What main.ts asks before it stops an idle server, in minutes.
@@ -59,13 +60,14 @@ const normal = (path: string) => path.replaceAll('\\', '/')
 // The fake starts with `answers` (the first that answers wins), any files,
 // a gh/git that answers everything else with empty success, and no codex.
 export const fake = async (
-  options: { answers?: Answer[]; files?: Record<string, string>; dataDir?: string; now?: string; token?: string; env?: Record<string, string>; stream?: Streamer; pluginRoot?: string; skills?: SkillRegistry } = {},
+  options: { answers?: Answer[]; files?: Record<string, string>; dataDir?: string; now?: string; token?: string; env?: Record<string, string>; stream?: Streamer; pluginRoot?: string; skills?: SkillRegistry; isOutdated?: boolean; restartProblem?: string } = {},
 ): Promise<Fake> => {
   const files = new Map(Object.entries(options.files ?? {}).map(([path, text]) => [normal(path), text]))
   const ran: Fake['ran'] = []
   const programs: Program[] = []
   const answers = [...(options.answers ?? [])]
   let isStopped = false
+  let restarts = 0
   let passed = 0
   let temps = 0
 
@@ -180,6 +182,13 @@ export const fake = async (
     stop: () => {
       isStopped = true
     },
+    restart: async () => {
+      restarts += 1
+
+      return options.restartProblem ?? null
+    },
+    instance: 'server-1',
+    isOutdated: async () => options.isOutdated ?? false,
     asset: async path => (path === 'index.html' ? { body: '<!doctype html><div id="root"></div>', type: 'text/html' } : null),
   }
 
@@ -202,6 +211,7 @@ export const fake = async (
     post: (path, body) =>
       fetch(`${url}${path}`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) }),
     stopped: () => isStopped,
+    restarts: () => restarts,
     pass: minutes => {
       passed += minutes * 60_000
     },

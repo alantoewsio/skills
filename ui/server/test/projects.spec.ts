@@ -124,6 +124,37 @@ test('Status compares the local repo with GitHub and lists CI and recent commits
   assert.equal(project.trackerProblem, null)
 })
 
+test('a project with no commits yet opens on its unborn branch', async () => {
+  // What git answers before the first commit.
+  const unborn = "fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree."
+  const server = await fake({
+    files: projectFiles(),
+    answers: [
+      when(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], { code: 128, stdout: 'HEAD\n', stderr: unborn }),
+      when(['git', 'symbolic-ref', '--short', 'HEAD'], 'trunk\n'),
+      ...repo({ branches: [], dirty: ['AGENTS.md'] }),
+    ],
+  })
+  const answer = await server.get('/_/api/projects/app')
+  const project = (await answer.json()) as Project
+
+  assert.equal(answer.status, 200)
+  assert.equal(project.local.currentBranch, 'trunk')
+  assert.equal(project.local.dirtyFiles, 1)
+  assert.deepEqual(project.branches, [])
+})
+
+test('an empty GitHub repo, which names no default branch, is registered with main', async () => {
+  const view = JSON.stringify({ nameWithOwner: 'acme/app', url: 'https://github.com/acme/app', defaultBranchRef: { name: '' } })
+  const server = await fake({ files: folders, answers: [when(['gh', 'repo', 'view'], view)] })
+
+  await server.post('/_/api/register', { path: '/work/a/app' })
+
+  const saved = JSON.parse(server.files.get(`${DATA}/ui-registry.json`) ?? '') as { projects: { defaultBranch: string }[] }
+
+  assert.equal(saved.projects[0]?.defaultBranch, 'main')
+})
+
 test('Branches mark an upstream that is gone and a branch with none', async () => {
   const server = await fake({
     files: projectFiles(),

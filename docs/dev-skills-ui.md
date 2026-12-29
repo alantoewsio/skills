@@ -83,13 +83,15 @@ For grooming, building or shipping, run the skills in Claude Code as usual: the 
 
 | You type | What happens |
 | --- | --- |
-| `/dev-skills-ui` | Starts the server on localhost if it is not running, adds this project, and opens its page. |
+| `/dev-skills-ui` | Starts the server on localhost if it is not running, adds this project, and opens its page. With the desktop app installed, opens this project in the app instead. |
 | `/dev-skills-ui listen` | Listens on every network address, so other machines can reach it. |
 | `/dev-skills-ui listen <ip>` | Listens on that one address. Anything that is not an IP address falls back to localhost, with a note. |
 | `/dev-skills-ui port <n>` | Uses port `n`, and remembers it. Combine it with `listen`. |
 | `/dev-skills-ui stop` | Stops the server. |
 | `/dev-skills-ui stop rotate` | Stops the server and makes a new access token, so every open page has to be reopened from Claude Code. |
 | `/dev-skills-ui forget` | Takes this project off the homepage. |
+
+**Why did it open the desktop app?** The UI is moving to its own app, [alantoewsio/dev-skills-ui](https://github.com/alantoewsio/dev-skills-ui). Once that app is installed on Windows, `/dev-skills-ui` with nothing after it opens the project there, in the window that is already open if there is one, and starts no server and needs no Node.js. Every option in the table above still goes to the plugin's own UI in the browser, so `/dev-skills-ui port <n>` opens that one, and `/dev-skills-ui stop` stops its server if it was left running.
 
 **Who can open it?** Only a browser holding the access token. The page `/dev-skills-ui` opens carries the token in its address once; the server trades it for a cookie and drops it from the address. Every write must also come from the page itself.
 

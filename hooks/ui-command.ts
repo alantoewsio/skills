@@ -1,5 +1,8 @@
-// /dev-skills-ui: starts the dev-skills UI server (ui/server/main.ts), or
-// reopens it, and opens the browser on the current project. One server per
+// /dev-skills-ui: opens the dev-skills UI on the current project. Where the
+// desktop app (alantoewsio/dev-skills-ui) is installed, the plain command
+// opens that. Otherwise, and for every option, it is the plugin's own UI:
+// it starts the server (ui/server/main.ts), or reopens it, and opens the
+// browser. One server per
 // machine; its settings (address, port, token) and the project registry live
 // in the plugin's data folder. register.tsx registers the command; this
 // module decides and acts. Functions that take `$` are declarations: the
@@ -268,6 +271,49 @@ async function openProject(
   return lines.join('\n')
 }
 
+// The desktop app's program, where its installer says it put it; null when
+// the app is not installed. The key is the installer's AppId, and Windows
+// is the only system the app has an installer for.
+const APP_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\dev-skills-ui_is1'
+
+async function findApp($: EngineInterface): Promise<string | null> {
+  try {
+    const { exitCode, stdout } = await $.process.run(['reg', 'query', APP_KEY, '/v', 'InstallLocation'], { timeoutMs: 10_000 })
+    const folder = exitCode === 0 ? /InstallLocation\s+REG_SZ\s+(.+)/.exec(stdout)?.[1]?.trim() : undefined
+
+    if (folder === undefined) {
+      return null
+    }
+
+    const program = `${folder.replace(/[\\/]+$/, '')}\\dev-skills.exe`
+
+    return (await $.fs.exists(program)) ? program : null
+  } catch {
+    return null
+  }
+}
+
+// Opens the app on this folder's project. An app that is open already takes
+// the folder and shows it in its own window.
+async function openApp($: EngineInterface, program: string): Promise<string> {
+  const root = await $.process.run(['git', 'rev-parse', '--show-toplevel'], { timeoutMs: 10_000 })
+  const folder = root.exitCode === 0 ? root.stdout.trim() : null
+  // `start` returns at once and leaves the app running. The folder goes as
+  // the working directory, so cmd never reads its name.
+  const started = await $.process.run(
+    ['cmd', '/c', 'start', '', program, ...(folder === null ? [] : ['.'])],
+    folder === null ? { timeoutMs: 10_000 } : { cwd: folder, timeoutMs: 10_000 },
+  )
+
+  if (started.exitCode !== 0) {
+    return `The dev-skills UI app didn't start: ${firstLine(started.stderr) || `exit code ${started.exitCode}`}`
+  }
+
+  return folder === null
+    ? 'Opened the dev-skills UI app. This folder is not in a git repository, so there is no project to open.'
+    : 'Opened this project in the dev-skills UI app.'
+}
+
 // What the command prints: display-only, so the token in a fallback link
 // never reaches the model.
 export async function runUiCommand($: EngineInterface, args: string): Promise<string> {
@@ -275,6 +321,16 @@ export async function runUiCommand($: EngineInterface, args: string): Promise<st
 
   if (request.kind === 'usage') {
     return request.message
+  }
+
+  // The plain command goes to the app when it is installed. An option asks
+  // for the plugin's own UI, which is the one that has them.
+  if (request.kind === 'open' && request.host === LOCALHOST && request.port === null) {
+    const program = await findApp($)
+
+    if (program !== null) {
+      return openApp($, program)
+    }
   }
 
   const env = await $.process.hookEnv()

@@ -14,7 +14,7 @@ const SETTINGS = `${DATA}/ui-settings.json`
 
 const machine = (
   on: On,
-  options: { version?: string; running?: Server; settings?: object; foreignPorts?: number[]; isGitRepo?: boolean; node?: string | null } = {},
+  options: { version?: string; running?: Server; settings?: object; foreignPorts?: number[]; isGitRepo?: boolean; node?: string | null; app?: string; isAppFileThere?: boolean; appExitCode?: number } = {},
 ) => {
   const state = {
     version: options.version ?? '1.4.0',
@@ -25,6 +25,7 @@ const machine = (
     stops: 0,
     registered: [] as string[],
     forgotten: [] as string[],
+    appStarts: [] as { argv: string[]; cwd: string | undefined }[],
   }
   const reach = (host: string) => (host === '0.0.0.0' ? '127.0.0.1' : host)
   const settings = () => JSON.parse(state.files.get(SETTINGS) ?? '{}') as { host: string; port: number; token: string }
@@ -51,6 +52,7 @@ const machine = (
 
     return { value: text }
   })
+  on('fs.exists', (_, e) => ({ value: options.isAppFileThere !== false && String(e.path) === `${options.app}\\dev-skills.exe` }))
   on('fs.write', (_, e) => {
     state.files.set(String(e.path).replaceAll('\\', '/').replace(/^[A-Za-z]:/, ''), e.text)
 
@@ -100,6 +102,17 @@ const machine = (
 
     if (argv[0] === 'git') {
       return options.isGitRepo === false ? result('', 128) : result('/work/app\n')
+    }
+
+    // The desktop app: where its installer put it, and its start.
+    if (argv[0] === 'reg') {
+      return options.app === undefined ? result('', 1) : result(`\r\nHKEY_CURRENT_USER\\${argv[2]?.slice(5)}\r\n    InstallLocation    REG_SZ    ${options.app}\\\r\n\r\n`)
+    }
+
+    if (argv[0] === 'cmd') {
+      state.appStarts.push({ argv, cwd: e.init?.cwd })
+
+      return result('', options.appExitCode ?? 0)
     }
 
     if (options.node === null) {
@@ -369,4 +382,53 @@ test('anything else prints the usage and runs nothing', async ($, on) => {
   expect(await run($, 'port eighty')).toMatch(/^Usage: \/dev-skills-ui/)
   expect(await run($, 'stop now')).toMatch(/^Usage/)
   expect(state.starts).toEqual([])
+})
+
+// The desktop app, where it is installed.
+const APP = 'C:\\Users\\me\\AppData\\Local\\Programs\\dev-skills UI'
+const startOf = (folder: string | undefined) => ({ argv: ['cmd', '/c', 'start', '', `${APP}\\dev-skills.exe`, ...(folder === undefined ? [] : ['.'])], cwd: folder })
+
+test('with the app installed it opens the app on the project, and no server or browser', async ($, on) => {
+  const { state } = machine(on, { app: APP })
+
+  expect(await run($)).toBe('Opened this project in the dev-skills UI app.')
+  expect(state.appStarts).toEqual([startOf('/work/app')])
+  expect(state.starts).toEqual([])
+  expect(state.opened).toEqual([])
+  expect(state.files.size).toBe(0)
+})
+
+test('with the app installed and no Node it still opens the app', async ($, on) => {
+  const { state } = machine(on, { app: APP, node: null })
+
+  expect(await run($)).toBe('Opened this project in the dev-skills UI app.')
+  expect(state.appStarts.length).toBe(1)
+})
+
+test('outside a git repository it opens the app with no project, and says why', async ($, on) => {
+  const { state } = machine(on, { app: APP, isGitRepo: false })
+
+  expect(await run($)).toBe('Opened the dev-skills UI app. This folder is not in a git repository, so there is no project to open.')
+  expect(state.appStarts).toEqual([startOf(undefined)])
+})
+
+test('an app that was removed by hand counts as not installed', async ($, on) => {
+  const { state } = machine(on, { app: APP, isAppFileThere: false })
+
+  expect(await run($)).toMatch(/Opened http:\/\/localhost:4747\/app\/ in your browser/)
+  expect(state.appStarts).toEqual([])
+})
+
+test('an app that fails to start is reported', async ($, on) => {
+  machine(on, { app: APP, appExitCode: 1 })
+
+  expect(await run($)).toBe("The dev-skills UI app didn't start: exit code 1")
+})
+
+test('an option still goes to the plugin\'s own UI with the app installed', async ($, on) => {
+  const { state } = machine(on, { app: APP })
+
+  expect(await run($, 'port 5000')).toMatch(/Started the dev-skills UI on localhost:5000/)
+  expect(await run($, 'stop')).toBe('Stopped the dev-skills UI.')
+  expect(state.appStarts).toEqual([])
 })

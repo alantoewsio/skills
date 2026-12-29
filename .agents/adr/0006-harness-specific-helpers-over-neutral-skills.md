@@ -7,7 +7,7 @@ The first helper is a Claude Code mod (the dev-skills pane, `hooks/` and `types/
 ## Considered Options
 
 - **Keep the repo text-only.** Rejected: the failures are about the chat surface itself (remembering the next step, following a structured process in a linear transcript, extending a process with your own Steps), and text cannot fix them.
-- **Ship the UI as its own plugin or repo.** Rejected: the user wants one install that brings everything, and a mod degrades safely (no surface, no pane) where it cannot draw.
+- **Ship the UI as its own plugin or repo.** Rejected: the user wants one install that brings everything, and a mod degrades safely (no surface, no pane) where it cannot draw. This still holds for the pane; [ADR 0014](./0014-the-dev-skills-ui-is-its-own-app-in-its-own-repo.md) moves the dev-skills UI to a repo of its own.
 - **Build an MCP App first, for both Claude and Codex.** Rejected for now: Codex Desktop widgets were reported broken in August 2026, and an inline card scrolls away with the chat instead of staying in view.
 
 ## Consequences

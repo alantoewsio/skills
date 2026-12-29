@@ -7,7 +7,7 @@ The rest of 0006 still holds: no skill depends on the UI or mentions it, and del
 ## Considered Options
 
 - **Trim the UI to what 0006 allows** (the Idea Backlog plus read-only browsing). Rejected: approving or rejecting a PR without leaving the flow is most of what the UI is for.
-- **Make it a separate project**, a general GitHub client that knows about Ideas. Rejected for the reason 0006 rejected a separate UI plugin: one install should bring the skills and their UI together.
+- **Make it a separate project**, a general GitHub client that knows about Ideas. Rejected for the reason 0006 rejected a separate UI plugin: one install should bring the skills and their UI together. [ADR 0014](./0014-the-dev-skills-ui-is-its-own-app-in-its-own-repo.md) later moves the UI to a repo of its own, still not as a general GitHub client.
 
 ## Consequences
 

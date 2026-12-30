@@ -396,7 +396,7 @@ export const register: Register = on => {
     })
     await $.command.register({
       name: 'dev-skills-ui',
-      description: "Open the dev-skills UI in your browser on this project: status, branches, PRs, Issues and Ideas",
+      description: "Open the dev-skills UI on this project: status, branches, PRs, Issues and Ideas",
       argumentHint: '[listen [<ip>]] [port <n>] | stop [rotate] | forget',
     })
 
